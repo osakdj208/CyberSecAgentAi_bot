@@ -25,6 +25,10 @@ JSON_ROUTES = {
         "first_seen": {"time": "2009-01-01T00:00:00"}}},
     "ip-api.com": {"status": "success", "proxy": False, "hosting": True,
                    "mobile": False},
+    "ipinfo.io": {"ip": "8.8.8.8", "city": "Mountain View",
+                  "region": "California", "country": "US",
+                  "org": "AS15169 Google LLC",
+                  "timezone": "America/Los_Angeles"},
     "internetdb.shodan.io": {
         "ports": [22, 80, 443], "hostnames": ["scanme.nmap.org"],
         "cpes": ["cpe:/a:apache:http_server:2.4.7",
@@ -105,6 +109,18 @@ class IpDeepCardTests(unittest.TestCase):
         self.assertIn("example.com", card)
         self.assertNotIn("in-addr.arpa", card)
         self.assertIn("غير مُدرج", card)
+        # Ownership verdict: RDAP name wins as owner label, the
+        # hosting flag drives the class, and the two independent
+        # geolocation sources agree on city + ASN.
+        self.assertIn("حكم الملكية والنوع", card)
+        self.assertIn("المالك المسجّل للكتلة: GOOGLE LLC", card)
+        self.assertIn("استضافة/مركز بيانات", card)
+        self.assertIn("تطابق المصادر", card)
+        self.assertIn("لا تربط عنواناً سكنياً أو مشتركاً باسم شخص",
+                      card)
+        # The verdict block sits at the top, right after the title.
+        self.assertLess(card.index("حكم الملكية والنوع"),
+                        card.index("الموقع التقريبي"))
 
     def test_tor_exit_and_listed(self):
         card = run_lookup("1.2.3.4", [("Spamhaus ZEN", "listed"),
@@ -152,6 +168,83 @@ class IpDeepCardTests(unittest.TestCase):
         self.assertIn("بطاقة بحث عميق — 8.8.8.8", card)
         self.assertIn("تعذّر جلب القائمة الرسمية", card)
         self.assertIn("تعذّر جلب مؤشرات التصنيف", card)
+
+    def test_residential_isp_card(self):
+        routes = {
+            "ipwho.is": {"success": True, "type": "IPv4",
+                         "city": "Sanaa", "country": "Yemen",
+                         "connection": {
+                             "asn": 30873,
+                             "org": "Public Telecommunication "
+                                    "Corporation",
+                             "isp": "Public Telecommunication "
+                                    "Corporation"}},
+            "network-info": {"data": {"prefix": "176.123.16.0/21",
+                                      "asns": ["30873"]}},
+            "as-overview": {"data": {
+                "holder": "PTC-YemenNet Public Telecommunication "
+                          "Corporation"}},
+            "announced-prefixes": {"data": {
+                "prefixes": [{"prefix": "176.123.16.0/21"}]}},
+            "routing-status": {"data": {
+                "visibility": {"v4": {"ris_peers_seeing": 322,
+                                      "total_ris_peers": 323}},
+                "first_seen": {"time": "2019-07-04T00:00:00"}}},
+            "ip-api.com": {"status": "success", "proxy": False,
+                           "hosting": False, "mobile": False},
+            "ipinfo.io": {"ip": "176.123.16.1", "city": "Sanaa",
+                          "country": "YE",
+                          "org": "AS30873 Public Telecommunication "
+                                 "Corporation"},
+            "rdap.org": {"name": "YE-PTC",
+                         "events": [{"eventAction": "registration",
+                                     "eventDate": "2019-08-14"}],
+                         "entities": [{"roles": ["abuse"],
+                                       "vcardArray": [
+                                           "vcard",
+                                           [["email", {}, "text",
+                                             "abuse@yemen.net.ye"]]]}]},
+            "rpki-validation": {"data": {"status": "valid"}},
+        }
+
+        def fake2(url, timeout=12):
+            for key, doc in routes.items():
+                if key in url:
+                    return doc
+            raise RuntimeError("no route")
+
+        bot._LIST_CACHES.clear()
+        with mock.patch.object(bot, "_bot_get_json", fake2), \
+             mock.patch.object(bot, "_bot_get_text", fake_text), \
+             mock.patch.object(bot, "_ptr_lookup", return_value=None), \
+             mock.patch.object(bot, "_dnsbl_lookup", return_value=[]), \
+             mock.patch.object(bot, "_TOR_EXIT_CACHE",
+                               {"at": 10**12, "ips": set()}):
+            card = bot.ip_deep_lookup("176.123.16.1")
+        self.assertIn("المالك المسجّل للكتلة: YE-PTC", card)
+        self.assertIn("مشغّل اتصالات/مزود إنترنت — كتلة مشتركين",
+                      card)
+        self.assertIn("ثقة متوسطة", card)
+        self.assertIn("تطابق المصادر", card)
+        self.assertIn("322 من 323", card)
+
+    def test_verdict_classifier(self):
+        v = bot._ip_ownership_verdict(
+            "CLOUDFLARENET", "Cloudflare Inc", {"status": "success"},
+            ["cdn"])
+        self.assertTrue(any("CDN" in line for line in v))
+        self.assertTrue(any("ثقة عالية" in line for line in v))
+        v = bot._ip_ownership_verdict(
+            "AS62240 Clouvider Limited", "Clouvider Limited",
+            {"status": "success", "proxy": True, "hosting": True},
+            [])
+        self.assertTrue(any("بروكسي/VPN" in line for line in v))
+        self.assertTrue(any("ثقة عالية" in line for line in v))
+        v = bot._ip_ownership_verdict(
+            None, "", None, [])
+        self.assertTrue(any("مشغّل اتصالات" in line for line in v))
+        self.assertTrue(any("ثقة أولية" in line for line in v))
+        self.assertFalse(any("المالك المسجّل" in line for line in v))
 
     def test_dnsbl_states(self):
         # Spamhaus-style refusal answers must read as blocked.
