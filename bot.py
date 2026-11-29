@@ -1839,13 +1839,90 @@ def _greynoise(ip):
         return None
 
 
+def _ipinfo_lookup(ip):
+    """Second, independent geolocation source (ipinfo.io), used to
+    corroborate the primary source — agreement raises confidence,
+    disagreement is reported honestly, never hidden."""
+    try:
+        d = _bot_get_json(f"https://ipinfo.io/{ip}/json", timeout=12)
+    except Exception:
+        return None
+    if not isinstance(d, dict) or d.get("error") or d.get("bogon"):
+        return None
+    return d if d.get("ip") else None
+
+
+_CDN_HINTS = ("cloudflare", "akamai", "fastly", "cloudfront",
+              "edgecast", "stackpath", "cdn77", "gcore", "keycdn",
+              "bunnycdn", "limelight", "edgio")
+_HOSTING_HINTS = ("hosting", "datacenter", "data center", "hetzner",
+                  "ovh", "digitalocean", "linode", "vultr",
+                  "clouvider", "leaseweb", "contabo", "m247",
+                  "datacamp", "choopa", "hostinger")
+
+
+def _ip_ownership_verdict(owner_label, names_blob, flags, shodan_tags):
+    """Explicit ownership/usage verdict synthesized from the passive
+    signals the card already collects. Attribution is to the
+    registered network owner — an organization — never to an
+    individual: public registries name networks, not subscribers.
+    Returns the verdict lines (without the section header)."""
+    blob = (names_blob or "").lower()
+    tags = {str(t).lower() for t in (shodan_tags or [])}
+    flags = flags or {}
+    evidence = 0
+    if flags.get("proxy"):
+        kind = "🔴 بروكسي/VPN أو خدمة تمويه — الوجه الظاهر ليس وجه المشترك"
+        evidence += 1
+        if any(h in blob for h in _HOSTING_HINTS):
+            evidence += 1
+    elif "cdn" in tags or any(h in blob for h in _CDN_HINTS):
+        kind = ("شبكة توزيع محتوى (CDN) — عقدة مشتركة تخدم آلاف "
+                "المواقع، ليست أصل أيٍّ منها")
+        evidence += 1 if "cdn" in tags else 0
+        evidence += 1 if any(h in blob for h in _CDN_HINTS) else 0
+    elif flags.get("hosting") or any(h in blob for h in _HOSTING_HINTS):
+        kind = "استضافة/مركز بيانات — عنوان خادم لا اتصال منزلي"
+        evidence += 1 if flags.get("hosting") else 0
+        evidence += 1 if any(h in blob for h in _HOSTING_HINTS) else 0
+    elif flags.get("mobile"):
+        kind = "شبكة جوال — كتلة مشتركين متنقّلين عند مشغّل"
+        evidence += 1
+    else:
+        kind = ("مشغّل اتصالات/مزود إنترنت — كتلة مشتركين "
+                "(سكني على الأرجح)")
+        if flags.get("status") == "success" and not (
+                flags.get("proxy") or flags.get("hosting") or
+                flags.get("mobile")):
+            # A successful classification lookup that found no
+            # proxy/hosting/mobile markers is positive evidence
+            # for an ordinary subscriber connection.
+            evidence += 1
+    confidence = ("عالية" if evidence >= 2 else
+                  "متوسطة" if evidence == 1 else "أولية")
+    out = []
+    if owner_label:
+        out.append(f"  المالك المسجّل للكتلة: {owner_label}")
+    out.append(f"  نوع العنوان: {kind} (ثقة {confidence})")
+    out.append("  النسبة هنا للشبكة المالكة ومؤسستها فقط — السجلّات "
+               "العامة لا تربط عنواناً سكنياً أو مشتركاً باسم شخص، "
+               "ومن يدّعي ذلك يعتمد بيانات مسرّبة.")
+    return out
+
+
 def ip_deep_lookup(text):
     """Deep passive card for any public IP: identity/ASN/BGP routing
     (RIPEstat), geolocation/ISP (ipwho.is), reverse DNS, classification
     indicators (Tor official list; proxy/hosting/mobile via ip-api),
     domains hosted on the address (public records), and mail
-    reputation (DNSBL). Public records only — no active probing; port
-    scanning stays behind the admin-approval gate as always."""
+    reputation (DNSBL). An explicit ownership/usage verdict is
+    synthesized from these signals (registered network owner +
+    address class + confidence), and a second independent
+    geolocation source (ipinfo.io) corroborates city/ASN — agreement
+    and disagreement are both reported. Attribution is to networks
+    and organizations only, never to individual subscribers.
+    Public records only — no active probing; port scanning stays
+    behind the admin-approval gate as always."""
     try:
         ip = validate_target(text)
     except ValueError as exc:
@@ -1855,6 +1932,7 @@ def ip_deep_lookup(text):
     if ptr:
         lines.append(f"الاسم العكسي (PTR): {ptr}")
     basics = None
+    owner_org = None
     try:
         got = _bot_get_json(f"https://ipwho.is/{ip}")
         if isinstance(got, dict) and got.get("success"):
@@ -1868,11 +1946,14 @@ def ip_deep_lookup(text):
         if loc:
             lines.append(f"الموقع التقريبي: {loc}")
         org = conn.get("isp") or conn.get("org")
+        owner_org = org
         if org:
             lines.append(f"المزوّد/المنظمة: {org}")
         if basics.get("type"):
             lines.append(f"نوع العنوان: {basics['type']}")
+    geo2 = _ipinfo_lookup(ip)
     asn = None
+    asn_holder = None
     prefix = None
     try:
         ni = (_bot_get_json(
@@ -1894,6 +1975,7 @@ def ip_deep_lookup(text):
             holder = ov.get("holder")
         except Exception:
             pass
+        asn_holder = holder
         try:
             ap = (_bot_get_json(
                 "https://stat.ripe.net/data/announced-prefixes/data.json"
@@ -1944,6 +2026,7 @@ def ip_deep_lookup(text):
             lines.append(f"تاريخ تسجيل الشبكة: {rdap['registered']}")
         if rdap.get("abuse"):
             lines.append(f"بريد الإبلاغ عن الإساءة: {rdap['abuse']}")
+    shodan_tags = []
     shodan = _shodan_internetdb(ip)
     if shodan:
         lines.append("👁️ ما يكشفه العنوان عن نفسه "
@@ -1969,6 +2052,7 @@ def ip_deep_lookup(text):
             lines.append("  أسماء مضيف معروفة: " +
                          "، ".join(hostnames[:6]))
         tags = shodan.get("tags") or []
+        shodan_tags = tags
         if tags:
             lines.append("  وسوم Shodan: " + "، ".join(tags[:6]))
         vulns = shodan.get("vulns") or []
@@ -2076,6 +2160,44 @@ def ip_deep_lookup(text):
         if blocked:
             lines.append("  (قوائم رفضت الاستعلام عبر مُحلّل عام: " +
                          "، ".join(blocked) + " — الرفض ليس إدراجاً)")
+    owner_label = None
+    if rdap and rdap.get("name"):
+        owner_label = rdap["name"]
+    elif asn_holder:
+        owner_label = asn_holder
+    elif owner_org:
+        owner_label = owner_org
+    names_blob = " ".join(str(x) for x in (
+        owner_org, asn_holder, (rdap or {}).get("name"),
+        (grey or {}).get("name")) if x)
+    verdict = _ip_ownership_verdict(owner_label, names_blob, flags,
+                                    shodan_tags)
+    geo_line = None
+    if geo2 and basics:
+        city1 = (basics.get("city") or "").strip()
+        city2 = (geo2.get("city") or "").strip()
+        org2 = geo2.get("org") or ""
+        asn2 = None
+        if org2.startswith("AS"):
+            token = org2.split()[0][2:]
+            if token.isdigit():
+                asn2 = token
+        asn_agree = (asn2 is None or asn is None or
+                     asn2 == str(asn))
+        if city1 and city2 and city1.lower() == city2.lower() \
+                and asn_agree:
+            geo_line = ("  🔎 تطابق المصادر: مصدران جغرافيان "
+                        "مستقلان (ipwho وipinfo) متفقان على المدينة "
+                        "والنظام المستقل — ثقة أعلى بالموقع التقريبي")
+        elif city1 and city2 and city1.lower() != city2.lower():
+            geo_line = (f"  🔎 تباين المصادر: مصدر جغرافي ثانٍ "
+                        f"(ipinfo) يذكر «{city2}» بدل «{city1}» — "
+                        "قواعد الموقع تختلف أحياناً، والموقع تقريبي "
+                        "دائماً")
+    block = ["🧭 حكم الملكية والنوع:"] + verdict
+    if geo_line:
+        block.append(geo_line)
+    lines[1:1] = block
     lines.append("ملاحظة: استخبارات سلبية من سجلّات عامة وفهارس مسح "
                  "عامة لحظة الطلب، بلا أي مسح نشط منّا — فحص المنافذ "
                  "والثغرات الفعلي المباشر يتم من «طلب فحص جديد» "
