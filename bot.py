@@ -49,7 +49,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.8"
+BOT_VERSION = "v12.9"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -170,6 +170,17 @@ CATALOG_NOTE = (
     "مفروضة بالاختبارات. كشف فقط: البوت لا يجرّب أي مفتاح ولا "
     "يستخدمه ولا يتحقّق من صلاحيته، والقيم لا تظهر إلا مقنّعة "
     "(أول 4 + آخر 4) ولا تُخزَّن ولا تُسجَّل أبداً. "
+    "(22) تسرّبات GitHub العامة: بحث في فهارس كود عامة مفتوحة "
+    "(Sourcegraph وgrep.app) عن أي نطاق — النطاق وحده ومقترناً "
+    "بكلمات سرّية (api_key وsecret وpassword وtoken وconfig)، "
+    "بحدّ أقصى ستة استعلامات لكل مصدر وعشرين نتيجة — كل نتيجة "
+    "بمستودعها وملفها وسطرها، والأسرار المطابقة لأنماط كشف "
+    "التسرّب (نفس عائلات البند 21) تظهر مقنّعة فقط (أول 4 + "
+    "آخر 4) ولا تُخزَّن ولا تُجرَّب، ومقتطفات الكود الخام لا "
+    "تُعرض أبداً. بحث GitHub الرسمي في الكود يتطلب مصادقة ولا "
+    "يستخدم البوت أي رمز وصول شخصي — مستودعات GitHub العامة "
+    "مشمولة عبر فهرس Sourcegraph العام لها، وفشل أي مصدر "
+    "يُعلن كما هو ولا تُختلق نتائج. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -1322,6 +1333,7 @@ MAIN_KB = kb([
     [("🏅 بطاقة TLS عميقة", "tls_card"), ("👆 بصمة التقنيات", "tech_card")],
     [("🎫 محلّل JWT", "jwt_tool")],
     [("🔑 كشف تسرّب المفاتيح", "secrets_card")],
+    [("🔎 تسرّبات GitHub", "gh_leaks")],
     [("🎓 ركن التدريب", "training")],
     [("📚 مكتبة الأوامر", "library"), ("📊 بطاقة تقدّمي", "my_progress")],
     [("📋 طلباتي", "my_requests"), ("🩺 حالة المحرك", "health")],
@@ -5251,6 +5263,222 @@ def secrets_card_lookup(text):
     return "\n".join(lines)
 
 
+# ---- GitHub public leaks (bot v12.9): search PUBLIC code indexes
+# ---- for the queried domain, bare and paired with secret keywords.
+# ---- Sources are unauthenticated public indexes verified live at
+# ---- build time: Sourcegraph's public GraphQL search (works) and
+# ---- grep.app's public API (attempted; its failure is reported,
+# ---- never papered over). GitHub's own code-search API requires
+# ---- authentication and the bot holds NO personal token, so
+# ---- public GitHub repositories are covered through Sourcegraph's
+# ---- public index of them. Raw snippets are NEVER rendered: only
+# ---- v12.8-masked findings (first 4 + last 4) reach a card, and a
+# ---- found value is never used, tested, stored, or logged.
+
+_GHLEAKS_MAX_FINDINGS = 20
+_GHLEAKS_PER_QUERY = 10
+_GHLEAKS_TIMEOUT = 20
+_GHLEAKS_KEYWORDS = ("api_key", "secret", "password", "token",
+                     "config")
+_GHLEAKS_SG_URL = "https://sourcegraph.com/.api/graphql"
+_GHLEAKS_GREPAPP_URL = "https://grep.app/api/search"
+_GHLEAKS_SG_QUERY = (
+    "query($q:String!){search(query:$q,version:V2){results{"
+    "matchCount,results{__typename,... on FileMatch{file{path},"
+    "repository{name},lineMatches{preview,lineNumber}}}}}}")
+
+
+def ghleaks_build_queries(domain):
+    """Bounded query set: the bare domain, then the domain paired
+    with each secret keyword — six queries per source at most."""
+    queries = [domain]
+    queries.extend(f"{domain} {kw}" for kw in _GHLEAKS_KEYWORDS)
+    return queries
+
+
+def _ghleaks_sourcegraph(query_text):
+    """One Sourcegraph public GraphQL search -> normalized matches
+    [{repo, path, lines: [(line_number|None, preview_text)]}].
+    Raises on any transport/API failure (honest-failure rule)."""
+    q = f"context:global {query_text} count:{_GHLEAKS_PER_QUERY}"
+    body = json.dumps({"query": _GHLEAKS_SG_QUERY,
+                       "variables": {"q": q}}).encode()
+    req = urllib.request.Request(
+        _GHLEAKS_SG_URL, data=body, method="POST",
+        headers={"Content-Type": "application/json",
+                 "User-Agent": _BROWSER_UA,
+                 "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=_GHLEAKS_TIMEOUT) as resp:
+        data = json.loads(resp.read().decode("utf-8", "replace"))
+    if not isinstance(data, dict) or data.get("errors"):
+        raise RuntimeError("sourcegraph API error")
+    results = (((data.get("data") or {}).get("search") or {})
+               .get("results") or {})
+    out = []
+    for item in results.get("results") or []:
+        if item.get("__typename") != "FileMatch":
+            continue
+        lines = []
+        for lm in item.get("lineMatches") or []:
+            ln = lm.get("lineNumber")
+            lines.append(((ln + 1) if isinstance(ln, int) else None,
+                          lm.get("preview") or ""))
+        out.append({
+            "repo": (item.get("repository") or {}).get("name") or "?",
+            "path": (item.get("file") or {}).get("path") or "?",
+            "lines": lines})
+    return out
+
+
+def _ghleaks_grepapp(query_text):
+    """One grep.app public API search -> normalized matches.
+    Raises on any transport/API failure (honest-failure rule)."""
+    url = (_GHLEAKS_GREPAPP_URL + "?" +
+           urllib.parse.urlencode({"q": query_text}))
+    req = urllib.request.Request(
+        url, headers={"User-Agent": _BROWSER_UA,
+                      "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=_GHLEAKS_TIMEOUT) as resp:
+        data = json.loads(resp.read().decode("utf-8", "replace"))
+    hits = ((data.get("hits") or {}).get("hits")) or []
+    out = []
+    for hit in hits[:_GHLEAKS_PER_QUERY]:
+        snippet = ((hit.get("content") or {}).get("snippet")) or ""
+        text = html.unescape(re.sub(r"<[^>]+>", "", snippet))
+        lines = [(None, ln) for ln in text.splitlines() if ln.strip()]
+        out.append({
+            "repo": ((hit.get("repo") or {}).get("raw")) or "?",
+            "path": ((hit.get("path") or {}).get("raw")) or "?",
+            "lines": lines})
+    return out
+
+
+def ghleaks_collect(domain, sg_fetch=None, grep_fetch=None):
+    """Run the bounded query set over both public indexes.
+    Returns (findings, sources): findings carry MASKED values only,
+    typed (secret-pattern) findings first; sources maps each index
+    name to True (answered) or False (failed — reported, and its
+    queries stop at the first failure)."""
+    fetchers = (("Sourcegraph", sg_fetch or _ghleaks_sourcegraph),
+                ("grep.app", grep_fetch or _ghleaks_grepapp))
+    sources = {name: False for name, _ in fetchers}
+    dead = set()
+    typed, plain = [], []
+    seen_typed = set()
+    seen_plain = set()
+    typed_files = set()
+    for query in ghleaks_build_queries(domain):
+        for name, fetcher in fetchers:
+            if name in dead:
+                continue
+            try:
+                matches = fetcher(query)
+                sources[name] = True
+            except Exception:
+                dead.add(name)
+                continue
+            for match in matches:
+                file_key = (match["repo"], match["path"])
+                file_typed = []
+                for line_no, line_text in match["lines"]:
+                    for found in secrets_scan_text(line_text,
+                                                   match["path"]):
+                        key = (match["repo"], match["path"],
+                               found["masked"], found["type"])
+                        if key in seen_typed:
+                            continue
+                        seen_typed.add(key)
+                        file_typed.append({
+                            "repo": match["repo"],
+                            "path": match["path"], "source": name,
+                            "line": line_no, "type": found["type"],
+                            "severity": found["severity"],
+                            "masked": found["masked"],
+                            "fix": found["fix"]})
+                if file_typed:
+                    typed.extend(file_typed)
+                    typed_files.add(file_key)
+                elif file_key not in seen_plain:
+                    seen_plain.add(file_key)
+                    plain.append({
+                        "repo": match["repo"], "path": match["path"],
+                        "source": name,
+                        "line": (match["lines"][0][0]
+                                 if match["lines"] else None),
+                        "type": None, "severity": None,
+                        "masked": None, "fix": None})
+        if len(typed) + len(plain) >= _GHLEAKS_MAX_FINDINGS * 2:
+            break
+    plain = [p for p in plain
+             if (p["repo"], p["path"]) not in typed_files]
+    typed.sort(key=lambda item: _SEV_RANK[item["severity"]])
+    findings = (typed + plain)[:_GHLEAKS_MAX_FINDINGS]
+    return findings, sources
+
+
+def ghleaks_card_lookup(text):
+    """GitHub public-leaks card: domain mentions and secret-pattern
+    findings in public code indexes, masked, nothing stored."""
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urllib.parse.urlparse(raw).hostname or ""
+    try:
+        domain = validate_host(raw)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    findings, sources = ghleaks_collect(domain)
+    if not any(sources.values()):
+        return ("❌ تعذّر الوصول إلى فهارس الكود العامة الآن "
+                "(Sourcegraph وgrep.app) — لا فحص ولا تخمين؛ "
+                "أعد المحاولة لاحقاً.")
+    lines = [f"🔎 تسرّبات GitHub العامة — {domain}"]
+    status = []
+    for name in ("Sourcegraph", "grep.app"):
+        status.append(f"{name}: "
+                      + ("أجاب ✓" if sources[name] else "تعذّر ✖"))
+    lines.append("  المصادر: " + " · ".join(status))
+    typed = [f for f in findings if f["type"]]
+    plain = [f for f in findings if not f["type"]]
+    if not findings:
+        lines.append("\n✅ لا تسرّبات ظاهرة في فهارس الكود العامة "
+                     "المفحوصة.")
+    else:
+        lines.append(f"  النتائج المعروضة: {len(findings)} "
+                     f"(منها {len(typed)} بأنماط أسرار معروفة، "
+                     f"و{len(plain)} ذِكراً للنطاق في كود عام)")
+        for item in typed:
+            lines.append("")
+            lines.append(f"{item['severity']} — {item['type']}")
+            lines.append(f"  المستودع: {item['repo']} "
+                         f"[{item['source']}]")
+            where = f"  الملف: {item['path']}"
+            if item["line"]:
+                where += f" — السطر {item['line']}"
+            lines.append(where)
+            lines.append(f"  القيمة (مقنّعة): {item['masked']}")
+            lines.append(f"  الإصلاح: {item['fix']}")
+        for item in plain:
+            lines.append("")
+            lines.append("ℹ️ ذِكر للنطاق في كود عام "
+                         "(بلا نمط سرّي مطابق)")
+            lines.append(f"  المستودع: {item['repo']} "
+                         f"[{item['source']}]")
+            where = f"  الملف: {item['path']}"
+            if item["line"]:
+                where += f" — السطر {item['line']}"
+            lines.append(where)
+    lines.append("\nملاحظة: الفهارس العامة تغطي جزءاً فقط من "
+                 "الكود العام المنشور، وغياب النتيجة ليس ضماناً "
+                 "بالخلوّ من التسرّب. بحث GitHub الرسمي في الكود "
+                 "يتطلب مصادقة — والبوت لا يستخدم أي رمز وصول "
+                 "شخصي؛ مستودعات GitHub العامة مشمولة هنا عبر "
+                 "فهرس Sourcegraph العام لها. القيم المعروضة "
+                 "مقنّعة (أول 4 + آخر 4) ولا تُخزَّن ولا تُجرَّب "
+                 "ولا تُستخدَم، ومقتطفات الكود الخام لا تُعرض "
+                 "أبداً.")
+    return "\n".join(lines)
+
+
 # ---- JWT analyzer: LOCAL decode only. The token is a secret: it is
 # ---- never stored, never logged, and never echoed beyond a mask.
 
@@ -5410,6 +5638,14 @@ SECRETS_PROMPT = ("🔑 كشف تسرّب المفاتيح: أرسل اسم ال
                   "وأسرار مثبّتة في الكود.\nكشف فقط: لا أجرّب أي "
                   "مفتاح ولا أستخدمه، والقيم تظهر مقنّعة ولا "
                   "تُخزَّن.")
+GHLEAKS_PROMPT = ("🔎 تسرّبات GitHub العامة: أرسل اسم النطاق "
+                  "(مثال: example.com) وسأبحث في فهارس الكود "
+                  "العامة (Sourcegraph وgrep.app) عن كود منشور "
+                  "علناً مرتبط بنطاقك: مفاتيح API وكلمات مرور "
+                  "وملفات إعدادات وأسرار مطابقة لأنماط كشف "
+                  "التسرّب.\nكشف فقط: القيم تظهر مقنّعة ولا "
+                  "تُخزَّن ولا تُجرَّب، ومقتطفات الكود الخام لا "
+                  "تُعرض أبداً.")
 JWT_PROMPT = ("🎫 محلّل JWT: الصق رمز JWT وسأفكّ ترميزه وأدقّقه "
               "محلياً بالكامل: الخوارزمية والانتهاء وحقول حساسة "
               "الأسماء.\n⚠️ الصق فقط رموز اختبار تخصّك أنت — لا "
@@ -5468,6 +5704,10 @@ def handle_message(msg):
     if text.startswith("/secrets"):
         STATE[chat_id] = {"step": "secrets_await_target"}
         send(chat_id, SECRETS_PROMPT)
+        return
+    if text.startswith("/ghleaks"):
+        STATE[chat_id] = {"step": "gh_await_domain"}
+        send(chat_id, GHLEAKS_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -5803,6 +6043,16 @@ def handle_message(msg):
             card = secrets_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "gh_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ البحث في فهارس الكود العامة عن "
+                      "تسرّبات مرتبطة بالنطاق…")
+        try:
+            card = ghleaks_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال البحث: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "jwt_await_token":
@@ -6181,6 +6431,9 @@ def handle_callback(cb):
     elif data == "secrets_card":
         STATE[chat_id] = {"step": "secrets_await_target"}
         send(chat_id, SECRETS_PROMPT)
+    elif data == "gh_leaks":
+        STATE[chat_id] = {"step": "gh_await_domain"}
+        send(chat_id, GHLEAKS_PROMPT)
     elif data == "phone_card":
         STATE[chat_id] = {"step": "phone_await_number"}
         send(chat_id, "📱 بطاقة رقم هاتف: أرسل الرقم بالصيغة الدولية "
