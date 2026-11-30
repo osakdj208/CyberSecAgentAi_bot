@@ -45,6 +45,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
+BOT_VERSION = "v12.3"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية. "
@@ -96,6 +97,11 @@ CATALOG_NOTE = (
     "جوال من ip-api، وGreyNoise)، نطاقات مستضافة على العنوان، "
     "وسمعة بريد DNSBL — استخبارات سلبية من سجلّات عامة فقط، بلا أي "
     "فحص نشط (الفحص المباشر يبقى بموافقة الأدمن). "
+    "(12) ركن التدريب: دليل إرشادي لمسار لعبة OverTheWire Bandit "
+    "التعليمية العامة (مستويات ٠–٩: هدف كل مستوى ومفهومه والأوامر "
+    "الجديرة بالتعلّم) + تتبّع تقدّم يُصرّح به المستخدم بنفسه — "
+    "إرشاد ومحتوى فقط: البوت لا يتصل بخادم اللعبة ولا ينفّذ أي أمر "
+    "ولا يطلب أو يخزّن أي كلمة مرور. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -137,6 +143,11 @@ def db():
         """CREATE TABLE IF NOT EXISTS tg_updates(
                update_id INTEGER PRIMARY KEY, payload TEXT,
                processed INTEGER DEFAULT 0, received_at REAL)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS training_progress(
+               user_id INTEGER PRIMARY KEY, level INTEGER DEFAULT 0,
+               updated_at REAL)"""
     )
     return conn
 
@@ -1191,6 +1202,7 @@ MAIN_KB = kb([
     [("🪪 بطاقة حساب تيليجرام", "tg_card")],
     [("📱 بطاقة رقم هاتف", "phone_card")],
     [("🔍 بحث عميق في IP", "ip_deep")],
+    [("🎓 ركن التدريب", "training")],
     [("📋 طلباتي", "my_requests"), ("🩺 حالة المحرك", "health")],
     [("🧰 كتالوج الأدوات", "catalog")],
 ])
@@ -1207,6 +1219,218 @@ AUTH_SECRETS = {}
 # keyed by request id: (header_name, header_value). Same memory-only
 # lifecycle as AUTH_SECRETS: never persisted, dropped at use or rejection.
 PASS_SECRETS = {}
+
+
+# ---------------------------------------------------------------- training
+# Training corner (bot v12.3): a guidance-only path through the public
+# OverTheWire Bandit wargame, mirroring OverTheWire's own public per-level
+# documentation (goal + commands worth learning). The bot NEVER connects
+# to the game server, never executes commands, and never asks for,
+# receives, or stores any password: the player connects from their own
+# terminal and uses each level password inside the game only. The sole
+# credential shown is bandit0/bandit0, which OverTheWire itself publishes
+# as the game's public entry point. Progress is a self-declared level
+# counter per user (SQLite) — no secrets are involved anywhere.
+
+TRAINING_HOST = "bandit.labs.overthewire.org"
+TRAINING_PORT = 2220
+
+TRAINING_LEVELS = [
+    {
+        "title": "الدخول وقراءة ملف",
+        "goal": "سجّل الدخول إلى خادم اللعبة عبر SSH بحساب bandit0، ثم اقرأ "
+                "ملف «readme» في المجلد الرئيسي — فيه كلمة مرور المستوى التالي.",
+        "concept": "الاتصال الآمن بخادم بعيد عبر SSH، واستعراض الملفات وقراءتها.",
+        "commands": ["ssh bandit0@bandit.labs.overthewire.org -p 2220",
+                     "ls", "cat readme"],
+    },
+    {
+        "title": "ملف اسمه شرطة",
+        "goal": "كلمة المرور في ملف اسمه «-» (شرطة واحدة) في المجلد الرئيسي.",
+        "concept": "اسم ملف يبدو كخيار من خيارات الأمر؛ سبقُ الاسم بمساره "
+                   "«./» يفرّق بين الاسم والخيار.",
+        "commands": ["ls", "cat ./-"],
+    },
+    {
+        "title": "اسم فيه مسافات",
+        "goal": "كلمة المرور في ملف اسمه «spaces in this filename».",
+        "concept": "الأسماء ذات المسافات: علامتا التنصيص، أو شرطة عكسية قبل "
+                   "كل مسافة، أو الإكمال التلقائي بزر Tab.",
+        "commands": ["ls", 'cat "spaces in this filename"',
+                     "cat spaces\\ in\\ this\\ filename"],
+    },
+    {
+        "title": "الملف المخفي",
+        "goal": "كلمة المرور في ملف مخفي داخل مجلد «inhere».",
+        "concept": "الملفات المخفية تبدأ بنقطة ولا تظهر في العرض العادي؛ "
+                   "خيار «-a» يُظهر الكل، وأمر «cd» للتنقّل بين المجلدات.",
+        "commands": ["cd inhere", "ls -a", "cat <اسم الملف المخفي>"],
+    },
+    {
+        "title": "الملف المقروء الوحيد",
+        "goal": "مجلد «inhere» مليء بالملفات، وكلمة المرور في الملف الوحيد "
+                "المقروء بشرياً (نصّي) بينها.",
+        "concept": "أمر «file» يميّز نوع كل ملف: نص ASCII مقروء مقابل بيانات "
+                   "ثنائية لا تُقرأ.",
+        "commands": ["cd inhere", "ls", "file *", "cat <الملف النصي>"],
+    },
+    {
+        "title": "البحث بالخصائص",
+        "goal": "كلمة المرور في ملف داخل «inhere» بخصائص محددة: مقروء، حجمه "
+                "1033 بايتاً بالضبط، وغير قابل للتنفيذ.",
+        "concept": "البحث بالخصائص مع «find»: الحجم والنوع والأذونات مرشّحات "
+                   "تختصر مئات الملفات إلى واحد.",
+        "commands": ["find inhere -type f -readable -size 1033c ! -executable",
+                     "cat <الملف المطابق>"],
+    },
+    {
+        "title": "البحث على الخادم كله",
+        "goal": "كلمة المرور في ملف بمكان ما على الخادم كله: مالكه المستخدم "
+                "bandit7 ومجموعته bandit6 وحجمه 33 بايتاً.",
+        "concept": "«find» من جذر النظام مع مرشّحات المالك والمجموعة والحجم، "
+                   "وإسكات رسائل الأذونات بـ«2>/dev/null».",
+        "commands": ["find / -type f -user bandit7 -group bandit6 -size 33c 2>/dev/null",
+                     "cat <الملف المطابق>"],
+    },
+    {
+        "title": "البحث داخل النص",
+        "goal": "كلمة المرور في ملف «data.txt» على السطر المجاور لكلمة "
+                "«millionth».",
+        "concept": "«grep» يبحث داخل محتوى الملفات ويطبع السطور المطابقة فقط.",
+        "commands": ["grep millionth data.txt"],
+    },
+    {
+        "title": "السطر الفريد",
+        "goal": "ملف «data.txt» مليء بسطور مكررة، وكلمة المرور هي السطر "
+                "الوحيد الذي يظهر مرة واحدة فقط.",
+        "concept": "الفرز بـ«sort» ثم كشف الفريد بـ«uniq»، موصولَين بخط "
+                   "أنابيب «|» يمرّر ناتج أمر إلى الذي يليه.",
+        "commands": ["sort data.txt | uniq -u"],
+    },
+    {
+        "title": "سلاسل في ملف ثنائي",
+        "goal": "في ملف «data.txt» سلاسل نصية مقروءة قليلة وسط بيانات "
+                "ثنائية، وكلمة المرور إحداها وتسبقها علامات «=» متتالية.",
+        "concept": "«strings» يستخرج السلاسل النصية من ملف ثنائي، و«grep» "
+                   "يرشّحها بعلامة مميزة.",
+        "commands": ["strings data.txt | grep ==="],
+    },
+]
+
+
+def training_get_level(user_id):
+    """Self-declared Bandit progress: how many levels the user completed
+    (= the level they are currently on). 0 for a new or unknown user."""
+    if not user_id:
+        return 0
+    with db() as c:
+        row = c.execute(
+            "SELECT level FROM training_progress WHERE user_id=?",
+            (user_id,)).fetchone()
+    return int(row["level"]) if row else 0
+
+
+def training_set_level(user_id, level):
+    level = max(0, min(int(level), len(TRAINING_LEVELS)))
+    with db() as c:
+        c.execute(
+            "INSERT OR REPLACE INTO training_progress VALUES (?,?,?)",
+            (user_id, level, time.time()))
+    return level
+
+
+def training_mark_done(user_id, level):
+    """Mark level `level` as completed; progress only moves forward."""
+    return training_set_level(
+        user_id, max(training_get_level(user_id), int(level) + 1))
+
+
+def training_kb():
+    return kb([
+        [("📖 دليل المستويات", "tr_levels"), ("📈 تقدّمي", "tr_progress")],
+        [("🏠 القائمة الرئيسية", "main_menu")],
+    ])
+
+
+def training_levels_kb():
+    rows = []
+    for i in range(0, len(TRAINING_LEVELS), 2):
+        row = [(f"المستوى {i}", f"tr_level:{i}")]
+        if i + 1 < len(TRAINING_LEVELS):
+            row.append((f"المستوى {i + 1}", f"tr_level:{i + 1}"))
+        rows.append(row)
+    rows.append([("🎓 ركن التدريب", "training")])
+    return kb(rows)
+
+
+def training_level_kb(level):
+    return kb([
+        [("✅ أنجزت هذا المستوى", f"tr_done:{level}")],
+        [("📖 كل المستويات", "tr_levels"), ("🎓 ركن التدريب", "training")],
+    ])
+
+
+def training_progress_kb(current):
+    rows = []
+    if current < len(TRAINING_LEVELS):
+        rows.append([(f"▶️ افتح المستوى {current}", f"tr_level:{current}")])
+    rows.append([("🔁 إعادة تعيين تقدّمي", "tr_reset")])
+    rows.append([("🎓 ركن التدريب", "training")])
+    return kb(rows)
+
+
+def training_home_text(user_id):
+    current = training_get_level(user_id)
+    if current >= len(TRAINING_LEVELS):
+        progress_line = "🏆 تقدّمك: أكملت كل المستويات العشرة — أحسنت!"
+    elif current:
+        progress_line = (f"📈 تقدّمك: أكملت {current} من "
+                         f"{len(TRAINING_LEVELS)} — مستواك الحالي: {current}")
+    else:
+        progress_line = "📈 تقدّمك: لم تبدأ بعد — ابدأ بالمستوى ٠."
+    return (
+        "🎓 ركن التدريب — مسار OverTheWire Bandit\n\n"
+        "لعبة حربية تعليمية عامة ومجانية من OverTheWire: سلسلة مستويات "
+        "على خادم لينكس حقيقي، كل مستوى يعلّمك مهارة سطر أوامر جديدة "
+        "(SSH، الملفات المخفية، البحث بالخصائص، grep، الأنابيب…). "
+        "كلمة مرور كل مستوى مخبّأة في الخادم نفسه، وبها تدخل المستوى "
+        "التالي.\n\n"
+        "دوري هنا إرشادي فقط: أريك هدف كل مستوى ومفهومه والأوامر "
+        "الجديرة بالتعلّم، وأتتبّع تقدّمك الذي تُصرّح به بنفسك. "
+        "أنا لا أتصل بخادم اللعبة أبداً، ولا أنفّذ أي أمر، ولا أطلب "
+        "منك أو أخزّن أي كلمة مرور — اللعب كله يجري من طرفيتك أنت.\n\n"
+        "🔌 بيانات الاتصال العامة (ينشرها OverTheWire نفسه):\n"
+        f"المضيف: {TRAINING_HOST}\n"
+        f"المنفذ: {TRAINING_PORT}\n"
+        "أول حساب: bandit0 وكلمة مروره bandit0 (نقطة الدخول العامة "
+        "للعبة)، والأمر:\n"
+        f"ssh bandit0@{TRAINING_HOST} -p {TRAINING_PORT}\n\n"
+        + progress_line)
+
+
+def training_level_text(level):
+    item = TRAINING_LEVELS[level]
+    commands = "\n".join(f"• {c}" for c in item["commands"])
+    return (
+        f"🎓 Bandit — المستوى {level}: {item['title']}\n\n"
+        f"🎯 الهدف: {item['goal']}\n\n"
+        f"💡 المفهوم الجديد: {item['concept']}\n\n"
+        f"⌨️ أوامر جديرة بالتعلّم:\n{commands}\n\n"
+        "نفّذها بنفسك داخل جلستك على خادم اللعبة؛ كلمة مرور المستوى "
+        "التالي تبقى عندك في ملاحظاتك الخاصة — لا ترسلها إلى البوت.")
+
+
+def training_progress_text(user_id):
+    current = training_get_level(user_id)
+    total = len(TRAINING_LEVELS)
+    if current >= total:
+        return ("📈 تقدّمك في Bandit: 🏆 أكملت المستويات العشرة كلها "
+                "(٠–٩). راجع أي مستوى من الدليل متى شئت.")
+    title = TRAINING_LEVELS[current]["title"]
+    return (f"📈 تقدّمك في Bandit: أكملت {current} من {total} مستويات.\n"
+            f"مستواك الحالي: {current} — {title}.\n"
+            "التقدّم يُحفظ كما تُصرّح به بنفسك بزر «أنجزت هذا المستوى» "
+            "في صفحة كل مستوى.")
 
 
 # ---------------------------------------------------------------- tg card
@@ -2226,6 +2450,9 @@ def handle_message(msg):
     if text.startswith("/catalog"):
         send(chat_id, "🧰 " + CATALOG_NOTE, MAIN_KB)
         return
+    if text.startswith("/training"):
+        send(chat_id, training_home_text(user.get("id")), training_kb())
+        return
 
     if state and state["step"] == "await_ip":
         try:
@@ -2841,6 +3068,50 @@ def handle_callback(cb):
         show_my_requests(chat_id, user.get("id"))
     elif data == "catalog":
         send(chat_id, "🧰 " + CATALOG_NOTE, MAIN_KB)
+    elif data == "main_menu":
+        STATE.pop(chat_id, None)
+        send(chat_id, "اختر من القائمة:", MAIN_KB)
+    elif data == "training":
+        send(chat_id, training_home_text(user.get("id")), training_kb())
+    elif data == "tr_levels":
+        send(chat_id, "📖 دليل مستويات Bandit (٠–٩) — اختر مستوى لعرض "
+                      "هدفه ومفهومه وأوامره:", training_levels_kb())
+    elif data.startswith("tr_level:"):
+        try:
+            level = int(data.split(":", 1)[1])
+        except ValueError:
+            level = -1
+        if 0 <= level < len(TRAINING_LEVELS):
+            send(chat_id, training_level_text(level), training_level_kb(level))
+        else:
+            send(chat_id, "❌ مستوى غير معروف.", training_kb())
+    elif data.startswith("tr_done:"):
+        try:
+            level = int(data.split(":", 1)[1])
+        except ValueError:
+            level = -1
+        if not 0 <= level < len(TRAINING_LEVELS):
+            send(chat_id, "❌ مستوى غير معروف.", training_kb())
+        else:
+            current = training_mark_done(user.get("id"), level)
+            if current >= len(TRAINING_LEVELS):
+                send(chat_id, f"🏆 أحسنت! أنجزت المستوى {level} وبذلك "
+                              "أكملت كل المستويات العشرة في هذا الدليل.",
+                     training_progress_kb(current))
+            else:
+                send(chat_id, f"✅ سجّلت إنجاز المستوى {level}. "
+                              f"تقدّمك الآن: {current} من "
+                              f"{len(TRAINING_LEVELS)} — التالي: المستوى "
+                              f"{current}.",
+                     training_progress_kb(current))
+    elif data == "tr_progress":
+        current = training_get_level(user.get("id"))
+        send(chat_id, training_progress_text(user.get("id")),
+             training_progress_kb(current))
+    elif data == "tr_reset":
+        training_set_level(user.get("id"), 0)
+        send(chat_id, "🔁 أُعيد تعيين تقدّمك في Bandit إلى الصفر. "
+                      "ابدأ من المستوى ٠ متى شئت.", training_kb())
     elif data.startswith("wdepth:"):
         state = STATE.get(chat_id)
         if not state or state.get("step") != "w_await_depth":
