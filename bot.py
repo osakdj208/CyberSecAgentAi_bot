@@ -49,7 +49,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.7"
+BOT_VERSION = "v12.8"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -159,6 +159,17 @@ CATALOG_NOTE = (
     "وأين يتدرّب الطالب بيديه في المختبرات المشروعة — بلا أي "
     "تعليمات تشغيل هجومية أو أوامر أدوات هجوم أو حمولات، "
     "والتقدّم فيها بالترتيب 1–8 يُصرّح به الطالب بنفسه. "
+    "(21) كشف تسرّب المفاتيح: فحص محدود للملفات العامة المنشورة "
+    "لأي موقع — الصفحة الرئيسية وملفات JS المرتبطة بها على المضيف "
+    "نفسه فقط (15 ملفاً كحدّ أقصى) — بحثاً عن أنماط أسرار مكشوفة "
+    "بخمس عشرة عائلة أنماط معلنة: مفاتيح AWS وGoogle/Firebase "
+    "وStripe وGitHub وSlack وSendGrid وTwilio وMailgun، المفاتيح "
+    "الخاصة، رموز JWT، روابط قواعد البيانات ببيانات اعتماد، "
+    "وبيانات Authorization والأسرار المثبّتة في الكود — مع "
+    "استبعاد القيم النائبة (example/dummy/your-/test…) بقاعدة "
+    "مفروضة بالاختبارات. كشف فقط: البوت لا يجرّب أي مفتاح ولا "
+    "يستخدمه ولا يتحقّق من صلاحيته، والقيم لا تظهر إلا مقنّعة "
+    "(أول 4 + آخر 4) ولا تُخزَّن ولا تُسجَّل أبداً. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -1310,6 +1321,7 @@ MAIN_KB = kb([
     [("📧 تدقيق بريد", "email_audit")],
     [("🏅 بطاقة TLS عميقة", "tls_card"), ("👆 بصمة التقنيات", "tech_card")],
     [("🎫 محلّل JWT", "jwt_tool")],
+    [("🔑 كشف تسرّب المفاتيح", "secrets_card")],
     [("🎓 ركن التدريب", "training")],
     [("📚 مكتبة الأوامر", "library"), ("📊 بطاقة تقدّمي", "my_progress")],
     [("📋 طلباتي", "my_requests"), ("🩺 حالة المحرك", "health")],
@@ -4918,6 +4930,327 @@ def tech_card_lookup(text):
     return "\n".join(lines)
 
 
+# ---- secrets leak scan (bot v12.8): bounded measurement of publicly
+# ---- served files — the homepage plus its same-host JS files only.
+# ---- Detection ONLY: a found value is never used, tested, stored,
+# ---- or logged; it is masked (first 4 + last 4 chars) at capture
+# ---- time and only the mask ever reaches a card or a test fixture.
+
+_SECRETS_MAX_FILES = 15        # JS files per scan (homepage excluded)
+_SECRETS_MAX_BYTES = 768000    # ~750 KB read cap per file
+_SECRETS_MAX_SHOWN = 20        # findings rendered per card
+
+_SEV_HIGH = "🔴 عالٍ"
+_SEV_MED = "🟠 متوسط"
+_SEV_LOW = "🟡 منخفض"
+_SEV_RANK = {_SEV_HIGH: 0, _SEV_MED: 1, _SEV_LOW: 2}
+
+# Placeholder values are NOT leaks: documentation samples, dummies
+# and template tokens are excluded by rule (test-enforced).
+_SECRETS_PLACEHOLDER_RE = re.compile(
+    r"example|sample|dummy|xxxx|your[-_ ]|changeme|change[-_ ]me|"
+    r"placeholder|fake|demo|test", re.I)
+_SECRETS_STOP_VALUES = {"undefined", "null", "none", "nil", "true",
+                         "false", "redacted"}
+
+_SECRET_PATTERNS = [
+    {"id": "aws_id",
+     "label": "مفتاح وصول AWS (Access Key ID)",
+     "re": re.compile(
+         r"\b(?:AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|ALTA|ANPA|ANVA|AROA)"
+         r"[0-9A-Z]{16}\b"),
+     "sev": _SEV_HIGH, "group": 0,
+     "fix": "عطّل مفتاح الوصول هذا ودوّره فوراً من وحدة تحكّم AWS "
+            "IAM وراجع سجلّات استخدامه، وقيّد الصلاحيات بالحدّ "
+            "الأدنى — وانقل الأسرار إلى متغيّرات بيئة/مدير أسرار."},
+    {"id": "aws_secret",
+     "label": "سرّ وصول AWS (Secret Access Key)",
+     "re": re.compile(
+         r"aws_secret(?:_access_key)?\s*[:=]\s*[\"']"
+         r"([A-Za-z0-9/+=]{40})[\"']", re.I),
+     "sev": _SEV_HIGH, "group": 1,
+     "fix": "دوّر سرّ الوصول فوراً من وحدة تحكّم AWS IAM وعطّل "
+            "القديم وراجع سجلّات الاستخدام — وانقله إلى متغيّرات "
+            "بيئة/مدير أسرار."},
+    {"id": "private_key",
+     "label": "مفتاح خاص مكشوف (Private Key)",
+     "re": re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"),
+     "sev": _SEV_HIGH, "group": 0,
+     "fix": "اعتبر هذا المفتاح مخترَقاً: ولّد زوج مفاتيح جديداً "
+            "وأبطِل القديم في كل خادم وخدمة تستخدمه، ولا تنشر "
+            "المفاتيح الخاصة في أي كود."},
+    {"id": "stripe_secret",
+     "label": "مفتاح Stripe سرّي حيّ (sk/rk_live)",
+     "re": re.compile(r"\b(?:sk|rk)_live_[0-9A-Za-z]{16,99}\b"),
+     "sev": _SEV_HIGH, "group": 0,
+     "fix": "دوّر المفتاح فوراً من لوحة Stripe — المفاتيح الحيّة "
+            "تمنح وصولاً مالياً — وانقله إلى خادم خلفي عبر "
+            "متغيّرات بيئة."},
+    {"id": "stripe_pub",
+     "label": "مفتاح Stripe للنشر (pk_live)",
+     "re": re.compile(r"\bpk_live_[0-9A-Za-z]{16,99}\b"),
+     "sev": _SEV_LOW, "group": 0,
+     "fix": "مفتاح نشر مُصمَّم للعرض أصلاً؛ تأكّد فقط أنه ليس "
+            "مفتاحاً سرّياً (sk_live) وراجع قيود استخدامه في لوحة "
+            "Stripe."},
+    {"id": "github",
+     "label": "رمز وصول GitHub",
+     "re": re.compile(
+         r"\b(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,255}|"
+         r"github_pat_[A-Za-z0-9_]{22,255})\b"),
+     "sev": _SEV_HIGH, "group": 0,
+     "fix": "أبطِل الرمز فوراً من إعدادات GitHub وأصدر بديلاً "
+            "بصلاحيات أضيق ومدة أقصر — وانقله إلى متغيّرات "
+            "بيئة/أسرار CI."},
+    {"id": "slack",
+     "label": "رمز Slack",
+     "re": re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+     "sev": _SEV_HIGH, "group": 0,
+     "fix": "أبطِل الرمز من إدارة تطبيق Slack ودوّره وراجع "
+            "صلاحيات التطبيق — وانقله إلى متغيّرات بيئة."},
+    {"id": "sendgrid",
+     "label": "مفتاح SendGrid API",
+     "re": re.compile(
+         r"\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b"),
+     "sev": _SEV_HIGH, "group": 0,
+     "fix": "دوّر مفتاح API من لوحة SendGrid وقيّد صلاحياته "
+            "بالإرسال فقط — وانقله إلى متغيّرات بيئة."},
+    {"id": "db_uri",
+     "label": "رابط قاعدة بيانات ببيانات اعتماد",
+     "re": re.compile(
+         r"\b(?:mongodb\+srv|mongodb|postgres|postgresql|mysql|"
+         r"redis|amqp)://[^\s\"'/:@]+:[^\s\"'@/]+@[^\s\"']{3,}"),
+     "sev": _SEV_HIGH, "group": 0,
+     "fix": "غيّر كلمة مرور قاعدة البيانات فوراً وأزل بيانات "
+            "الاعتماد من الكود وقيّد الوصول الشبكي إلى القاعدة — "
+            "واستخدم متغيّرات بيئة."},
+    {"id": "google",
+     "label": "مفتاح Google API",
+     "re": re.compile(r"\bAIza[0-9A-Za-z\-_]{35}\b"),
+     "sev": _SEV_MED, "group": 0,
+     "fix": "قيّد المفتاح من Google Cloud Console (قيود التطبيقات "
+            "والواجهات المسموحة) ودوّره إن تعذّر تقييده؛ وإن كان "
+            "مفتاح خادم سرّياً فانقله إلى الخلفية."},
+    {"id": "jwt",
+     "label": "رمز JWT مكشوف",
+     "re": re.compile(
+         r"\beyJ[A-Za-z0-9_-]{6,}\.eyJ[A-Za-z0-9_-]{6,}\."
+         r"[A-Za-z0-9_-]{6,}\b"),
+     "sev": _SEV_MED, "group": 0,
+     "fix": "تحقّق أن الرمز ليس مفتاحاً عاماً مقصوداً (مثل anon "
+            "key)؛ إن كان رمز جلسة أو خدمة فدوّر سرّ التوقيع "
+            "واحتفظ به في الخادم فقط."},
+    {"id": "twilio",
+     "label": "مفتاح Twilio API (SK…)",
+     "re": re.compile(r"\bSK[0-9a-f]{32}\b"),
+     "sev": _SEV_MED, "group": 0,
+     "fix": "دوّر مفتاح API من لوحة Twilio وانقله إلى متغيّرات "
+            "بيئة الخادم."},
+    {"id": "mailgun",
+     "label": "مفتاح Mailgun API",
+     "re": re.compile(r"\bkey-[0-9a-f]{32}\b"),
+     "sev": _SEV_MED, "group": 0,
+     "fix": "دوّر المفتاح من لوحة Mailgun وقيّد استخدامه بنطاق "
+            "الإرسال — وانقله إلى متغيّرات بيئة."},
+    {"id": "auth_header",
+     "label": "بيانات اعتماد مثبّتة (Authorization)",
+     "re": re.compile(
+         r"authorization\s*[:=]\s*[\"'](basic|bearer)\s+"
+         r"([A-Za-z0-9+/=._\-]{8,})[\"']", re.I),
+     "sev": _SEV_MED, "group": 2,
+     "fix": "أزل بيانات الاعتماد المثبّتة من الكود ودوّرها "
+            "فوراً، واستخدم جلب الرموز عبر خادم وسيط بدل تثبيتها "
+            "في الواجهة."},
+    {"id": "generic",
+     "label": "سرّ مثبّت في الكود",
+     "re": re.compile(
+         r"\b(api[_-]?key|apikey|client[_-]?secret|secret|"
+         r"password|passwd|auth[_-]?token|access[_-]?token)\b"
+         r"\s*[:=]\s*[\"']([^\"']{8,128})[\"']", re.I),
+     "sev": _SEV_MED, "group": 2,
+     "fix": "إن كانت القيمة حقيقية فدوّرها فوراً وانقلها إلى "
+            "متغيّرات بيئة/مدير أسرار؛ لا تُثبَّت الأسرار في كود "
+            "الواجهة أبداً."},
+]
+
+
+def _secret_is_placeholder(value):
+    low = (value or "").strip().lower()
+    if low in _SECRETS_STOP_VALUES:
+        return True
+    if len(set(value)) <= 1:          # "aaaaaaaa", "********"
+        return True
+    return bool(_SECRETS_PLACEHOLDER_RE.search(value))
+
+
+def _mask_secret(value):
+    """First 4 + last 4 chars only; shorter values mask harder.
+    The full value must never survive into a card, a log, or disk."""
+    v = value or ""
+    if len(v) > 10:
+        return v[:4] + "…" + v[-4:]
+    if len(v) > 4:
+        return v[:2] + "…" + v[-2:]
+    return "••••"
+
+
+def secrets_scan_text(text, source):
+    """Scan one file's text -> findings carrying MASKED values only.
+    Deduped per (source, masked value, length): the same secret
+    matched by a specific family first is not re-reported by the
+    generic family."""
+    findings = []
+    seen = set()
+    for fam in _SECRET_PATTERNS:
+        group = fam.get("group", 0)
+        for match in fam["re"].finditer(text):
+            value = match.group(group) or ""
+            if not value or _secret_is_placeholder(value):
+                continue
+            masked = _mask_secret(value)
+            dedup = (source, masked, len(value))
+            if dedup in seen:
+                continue
+            seen.add(dedup)
+            label, sev = fam["label"], fam["sev"]
+            if fam["id"] == "google":
+                window = text[max(0, match.start() - 500):
+                              match.start() + 200]
+                if "firebase" in window.lower():
+                    label = "مفتاح Firebase / Google API"
+            elif fam["id"] == "generic":
+                varname = (match.group(1) or "").lower()
+                label = f"سرّ مثبّت في الكود ({varname})"
+                if "password" in varname or "passwd" in varname:
+                    sev = _SEV_HIGH
+            elif fam["id"] == "auth_header":
+                if (match.group(1) or "").lower() == "basic":
+                    sev = _SEV_HIGH
+            findings.append({
+                "type": label, "severity": sev, "source": source,
+                "line": text.count("\n", 0, match.start(group)) + 1,
+                "masked": masked, "fix": fam["fix"]})
+    return findings
+
+
+def _secrets_fetch(url):
+    """One polite GET for the secrets scan (browser UA, 12s,
+    <=5 redirects, ~750 KB read cap). HTTP error pages are scanned
+    too — their public files are equally exposed; only transport
+    failures raise."""
+    req = urllib.request.Request(url, headers={
+        "User-Agent": _BROWSER_UA,
+        "Accept": "text/html,application/javascript,*/*"})
+    opener = urllib.request.build_opener(_RedirectLimiter())
+    try:
+        resp = opener.open(req, timeout=12)
+    except urllib.error.HTTPError as exc:
+        resp = exc
+    with resp:
+        raw = resp.read(_SECRETS_MAX_BYTES + 1)
+        return {"final_url": resp.geturl(),
+                "status": getattr(resp, "status", None) or getattr(
+                    resp, "code", None),
+                "body": raw.decode("utf-8", "replace")}
+
+
+def _secrets_short_source(url):
+    path = urllib.parse.urlparse(url).path or "/"
+    return path if len(path) <= 60 else "…" + path[-57:]
+
+
+def secrets_card_lookup(text):
+    """Secrets leak card: homepage + same-host JS files, detection
+    only, values masked, nothing stored."""
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        url = raw[:600]
+        host_part = urllib.parse.urlparse(url).hostname or ""
+        if not host_part:
+            return "❌ أرسل رابطاً صحيحاً أو اسم نطاق (مثال: example.com)."
+    else:
+        try:
+            host_part = validate_host(raw)
+        except ValueError as exc:
+            return f"❌ {exc}"
+        url = "https://" + host_part
+    try:
+        home = _secrets_fetch(url)
+    except Exception as exc:
+        return ("❌ تعذّبت زيارة الصفحة الآن "
+                f"({type(exc).__name__}) — لا فحص ولا تخمين؛ "
+                "أعد المحاولة لاحقاً.")
+    final_url = home["final_url"]
+    base_netloc = urllib.parse.urlparse(final_url).netloc
+    sources = [("الصفحة الرئيسية", home["body"])]
+    srcs = re.findall(r"<script[^>]+src\s*=\s*[\"']([^\"']+)[\"']",
+                      home["body"], re.I)
+    js_urls = []
+    for src in srcs:
+        full = urllib.parse.urljoin(final_url, src.strip())
+        parsed = urllib.parse.urlparse(full)
+        if parsed.scheme not in ("http", "https"):
+            continue
+        if parsed.netloc != base_netloc:
+            continue
+        if full not in js_urls:
+            js_urls.append(full)
+    js_urls = js_urls[:_SECRETS_MAX_FILES]
+    failed = 0
+    files_scanned = 1
+    for js_url in js_urls:
+        try:
+            fetched = _secrets_fetch(js_url)
+        except Exception:
+            failed += 1
+            continue
+        files_scanned += 1
+        sources.append((_secrets_short_source(js_url),
+                        fetched["body"]))
+    findings = []
+    for source_label, body in sources:
+        findings.extend(secrets_scan_text(body, source_label))
+    findings.sort(key=lambda item: _SEV_RANK[item["severity"]])
+    lines = [f"🔑 كشف تسرّب المفاتيح — {host_part}"]
+    lines.append(f"  الصفحة: {final_url}"[:200])
+    lines.append(f"  الملفات المفحوصة: {files_scanned} "
+                 f"(الصفحة الرئيسية + {files_scanned - 1} ملف JS)")
+    if failed:
+        lines.append(f"  تعذّر جلب {failed} ملف JS — فُحص ما أمكن "
+                     "فقط، والنتيجة جزئية.")
+    if not findings:
+        lines.append("\n✅ لا تسرّب ظاهر في الملفات العامة "
+                     "المفحوصة.")
+    else:
+        counts = {_SEV_HIGH: 0, _SEV_MED: 0, _SEV_LOW: 0}
+        for item in findings:
+            counts[item["severity"]] += 1
+        lines.append(f"  النتائج: {len(findings)} — "
+                     f"🔴 عالٍ: {counts[_SEV_HIGH]} · "
+                     f"🟠 متوسط: {counts[_SEV_MED]} · "
+                     f"🟡 منخفض: {counts[_SEV_LOW]}")
+        for item in findings[:_SECRETS_MAX_SHOWN]:
+            lines.append("")
+            lines.append(f"{item['severity']} — {item['type']}")
+            lines.append(f"  المصدر: {item['source']} — "
+                         f"السطر {item['line']}")
+            lines.append(f"  القيمة (مقنّعة): {item['masked']}")
+            lines.append(f"  الإصلاح: {item['fix']}")
+        extra = len(findings) - _SECRETS_MAX_SHOWN
+        if extra > 0:
+            lines.append(f"\n… و{extra} نتيجة إضافية لم تُعرض "
+                         "اختصاراً.")
+    lines.append("\nملاحظة: الكشف يعني وجود نمط سرّي مكشوف في "
+                 "ملفات عامة فقط — البوت لا يجرّب أي مفتاح ولا "
+                 "يستخدمه ولا يتحقّق من صلاحيته، والقيم تظهر "
+                 "مقنّعة ولا تُخزَّن ولا تُسجَّل. الفحص شمل الصفحة "
+                 "الرئيسية وملفات JS المرتبطة بها على المضيف نفسه "
+                 "فقط (15 ملفاً كحدّ أقصى) لحظة الطلب؛ وغياب "
+                 "النتيجة لا يضمن خلوّ بقية الملفات أو الخادم من "
+                 "التسرّب.")
+    return "\n".join(lines)
+
+
 # ---- JWT analyzer: LOCAL decode only. The token is a secret: it is
 # ---- never stored, never logged, and never echoed beyond a mask.
 
@@ -5068,6 +5401,15 @@ TECH_PROMPT = ("👆 بصمة التقنيات: أرسل اسم النطاق أ�
                "مهذّبة وأعرض تقنياتها المعلنة: الخادم ونظام إدارة "
                "المحتوى والأطر والمكتبات وأدوات التحليل — كل "
                "كشف موسوم بدليله.")
+SECRETS_PROMPT = ("🔑 كشف تسرّب المفاتيح: أرسل اسم النطاق أو رابط "
+                  "الصفحة (مثال: example.com) وسأفحص ملفاتها العامة "
+                  "— الصفحة الرئيسية وملفات JS المرتبطة بها على "
+                  "المضيف نفسه فقط — بحثاً عن أنماط أسرار مكشوفة: "
+                  "مفاتيح AWS وStripe وGitHub وGoogle، مفاتيح "
+                  "خاصة، روابط قواعد بيانات ببيانات اعتماد، "
+                  "وأسرار مثبّتة في الكود.\nكشف فقط: لا أجرّب أي "
+                  "مفتاح ولا أستخدمه، والقيم تظهر مقنّعة ولا "
+                  "تُخزَّن.")
 JWT_PROMPT = ("🎫 محلّل JWT: الصق رمز JWT وسأفكّ ترميزه وأدقّقه "
               "محلياً بالكامل: الخوارزمية والانتهاء وحقول حساسة "
               "الأسماء.\n⚠️ الصق فقط رموز اختبار تخصّك أنت — لا "
@@ -5122,6 +5464,10 @@ def handle_message(msg):
     if text.startswith("/jwt"):
         STATE[chat_id] = {"step": "jwt_await_token"}
         send(chat_id, JWT_PROMPT)
+        return
+    if text.startswith("/secrets"):
+        STATE[chat_id] = {"step": "secrets_await_target"}
+        send(chat_id, SECRETS_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -5447,6 +5793,16 @@ def handle_message(msg):
             card = tech_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال البصمة: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "secrets_await_target":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ فحص الملفات العامة بحثاً عن أنماط "
+                      "سرّية مكشوفة…")
+        try:
+            card = secrets_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "jwt_await_token":
@@ -5822,6 +6178,9 @@ def handle_callback(cb):
     elif data == "jwt_tool":
         STATE[chat_id] = {"step": "jwt_await_token"}
         send(chat_id, JWT_PROMPT)
+    elif data == "secrets_card":
+        STATE[chat_id] = {"step": "secrets_await_target"}
+        send(chat_id, SECRETS_PROMPT)
     elif data == "phone_card":
         STATE[chat_id] = {"step": "phone_await_number"}
         send(chat_id, "📱 بطاقة رقم هاتف: أرسل الرقم بالصيغة الدولية "
