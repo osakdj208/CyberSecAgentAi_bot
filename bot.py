@@ -18,14 +18,18 @@ Stdlib only: no pip installs needed. Config comes from environment variables
 (see .env.example). Secrets are never hard-coded and never logged.
 """
 import base64
+import datetime
 import hashlib
 import hmac
 import html
+import http.client
 import ipaddress
 import json
 import os
 import re
+import socket
 import sqlite3
+import ssl
 import subprocess
 import sys
 import threading
@@ -45,7 +49,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.5"
+BOT_VERSION = "v12.6"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -126,6 +130,24 @@ CATALOG_NOTE = (
     "DMARC وسياسته ونسبة تطبيقه، مفاتيح DKIM بين المحددات "
     "الشائعة (مع تنبيه أن الغياب من القائمة ليس نفياً قاطعاً)، "
     "وMTA-STS/TLS-RPT، وحكم عام ختامي. "
+    "(17) بطاقة TLS عميقة: قياس نشط خفيف ومحدود (حفنة مصافحات TLS "
+    "مهذّبة بمهلات صارمة) لإعدادات TLS العامة لأي مضيف: البروتوكولات "
+    "المفعّلة (1.0–1.3)، التشفير المتفاوَض عليه، تفاصيل الشهادة "
+    "(المصدِر والأسماء البديلة والصلاحية وحجم المفتاح والتوقيع "
+    "الذاتي وتطابق الاسم)، حالة سلسلة الثقة، وجود HSTS، ودرجة "
+    "حرفية من A+ إلى F بقواعد معلنة في الشيفرة — وكل بند يتعذّر "
+    "قياسه يُعلَن «تعذّر الفحص» ولا يُخمَّن أبداً. "
+    "(18) بصمة التقنيات: زيارة واحدة مهذّبة لصفحة الموقع العامة: "
+    "الخادم، نظام إدارة المحتوى (والإصدار فقط إن كان معلناً في "
+    "الصفحة نفسها)، الأطر ولغات البرمجة، مكتبات JavaScript، أدوات "
+    "التحليل والتتبّع، وشبكات CDN — كل كشف موسوم بنوع دليله "
+    "(ترويسة/وسم تعريف/مسار/كوكيز)، وغياب الدليل لا يعني غياب "
+    "التقنية. "
+    "(19) محلّل JWT محلي: فكّ ترميز أي رمز JWT يلصقه المستخدم "
+    "وتدقيقه محلياً بالكامل (الخوارزمية، المُصدِر والجمهور، أزمنة "
+    "الإصدار والانتهاء وحالتها الحية، وأسماء حقول حساسة) — بلا أي "
+    "اتصال شبكي وبلا محاولة كسر أو تزوير، والرمز لا يُخزَّن ولا "
+    "يُسجَّل ولا يظهر في أي رد إلا مقنّعاً. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -1275,6 +1297,8 @@ MAIN_KB = kb([
     [("🔍 بحث عميق في IP", "ip_deep")],
     [("🌐 بطاقة نطاق فورية", "domain_card")],
     [("📧 تدقيق بريد", "email_audit")],
+    [("🏅 بطاقة TLS عميقة", "tls_card"), ("👆 بصمة التقنيات", "tech_card")],
+    [("🎫 محلّل JWT", "jwt_tool")],
     [("🎓 ركن التدريب", "training")],
     [("📚 مكتبة الأوامر", "library"), ("📊 بطاقة تقدّمي", "my_progress")],
     [("📋 طلباتي", "my_requests"), ("🩺 حالة المحرك", "health")],
@@ -3514,6 +3538,869 @@ def domain_card_lookup(text):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.6 pack
+# Advanced measurement pack (bot v12.6): three instant tools in the
+# v12.2/v12.5 card tradition. (1) A deep TLS card: bounded, polite
+# handshake probing of a host's PUBLIC TLS configuration (the SSL Labs
+# measurement class) with an A+..F grade from a documented rule table.
+# (2) A tech fingerprint from ONE polite GET of the public page.
+# (3) A JWT analyzer that decodes LOCALLY only — no network, no
+# signature attacks, no cracking — and never stores, logs, or echoes
+# the token beyond a 10-char mask. Pure stdlib; no subprocess, no
+# exploitation or injection of any kind anywhere in this section.
+
+_BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+               "AppleWebKit/537.36 (KHTML, like Gecko) "
+               "Chrome/126.0 Safari/537.36")
+
+# ---- minimal X.509 DER reader (stdlib ssl gives no key size and an
+# ---- empty dict for unverifiable certs, so the fields are read here)
+
+def _der_read(data, pos):
+    """One DER TLV at pos -> (tag, content_bytes, next_pos)."""
+    if pos >= len(data):
+        raise ValueError("der truncated")
+    tag = data[pos]
+    pos += 1
+    if tag & 0x1F == 0x1F:  # multi-byte tag number
+        while pos < len(data) and data[pos] & 0x80:
+            pos += 1
+        pos += 1
+    if pos >= len(data):
+        raise ValueError("der truncated")
+    first = data[pos]
+    pos += 1
+    if first & 0x80:
+        nbytes = first & 0x7F
+        if nbytes == 0 or nbytes > 4 or pos + nbytes > len(data):
+            raise ValueError("der bad length")
+        length = int.from_bytes(data[pos:pos + nbytes], "big")
+        pos += nbytes
+    else:
+        length = first
+    end = pos + length
+    if end > len(data):
+        raise ValueError("der truncated")
+    return tag, data[pos:end], end
+
+
+def _der_children(content):
+    out, pos = [], 0
+    while pos < len(content):
+        tag, val, pos = _der_read(content, pos)
+        out.append((tag, val))
+    return out
+
+
+def _oid_str(content):
+    if not content:
+        return ""
+    parts = [content[0] // 40, content[0] % 40]
+    val = 0
+    for byte in content[1:]:
+        val = (val << 7) | (byte & 0x7F)
+        if not byte & 0x80:
+            parts.append(val)
+            val = 0
+    return ".".join(str(p) for p in parts)
+
+
+def _name_parts(name_content):
+    """RDNSequence content -> (cn, org, display)."""
+    cn = org = None
+    names = []
+    for tag, set_content in _der_children(name_content):
+        if tag != 0x31:  # SET
+            continue
+        for atag, aval in _der_children(set_content):
+            if atag != 0x30:  # SEQUENCE AttributeTypeAndValue
+                continue
+            pair = _der_children(aval)
+            if len(pair) != 2:
+                continue
+            oid = _oid_str(pair[0][1])
+            val = pair[1][1].decode("utf-8", "replace")
+            if oid == "2.5.4.3":
+                cn = val
+            elif oid == "2.5.4.10":
+                org = val
+            if val:
+                names.append(val)
+    return cn, org, (org or cn or (", ".join(names) if names else None))
+
+
+def _cert_time(tag, raw):
+    s = raw.decode("ascii", "replace").strip()
+    try:
+        if tag == 0x17:  # UTCTime YYMMDDHHMMSSZ
+            yy = int(s[0:2])
+            year = 2000 + yy if yy < 50 else 1900 + yy
+            rest = s[2:]
+        else:            # GeneralizedTime YYYYMMDDHHMMSSZ
+            year = int(s[0:4])
+            rest = s[4:]
+        return datetime.datetime(
+            year, int(rest[0:2]), int(rest[2:4]), int(rest[4:6]),
+            int(rest[6:8]), int(rest[8:10]),
+            tzinfo=datetime.timezone.utc)
+    except Exception:
+        return None
+
+
+_EC_CURVES = {"1.2.840.10045.3.1.7": ("P-256", 256),
+              "1.3.132.0.34": ("P-384", 384),
+              "1.3.132.0.35": ("P-521", 521)}
+
+
+def parse_cert_der(der):
+    """Extract the display fields of an X.509 certificate from its DER
+    bytes: subject/issuer, validity window, SAN dNSNames, and public
+    key type/size. Returns None when the bytes do not parse."""
+    try:
+        tag, cert_content, _ = _der_read(der, 0)
+        if tag != 0x30:
+            return None
+        top = _der_children(cert_content)
+        tbs = _der_children(top[0][1])
+        idx = 1 if tbs and tbs[0][0] == 0xA0 else 0  # optional version
+        issuer = _name_parts(tbs[idx + 2][1])
+        validity = _der_children(tbs[idx + 3][1])
+        not_before = _cert_time(validity[0][0], validity[0][1])
+        not_after = _cert_time(validity[1][0], validity[1][1])
+        subject = _name_parts(tbs[idx + 4][1])
+        spki = _der_children(tbs[idx + 5][1])
+        alg = _der_children(spki[0][1])
+        alg_oid = _oid_str(alg[0][1])
+        key_type = key_bits = key_label = None
+        if alg_oid == "1.2.840.113549.1.1.1":  # rsaEncryption
+            bitstr = spki[1][1]
+            _, rsa_content, _ = _der_read(bitstr[1:], 0)
+            modulus = _der_children(rsa_content)[0][1]
+            key_type = "RSA"
+            key_bits = int.from_bytes(modulus, "big").bit_length()
+            key_label = f"RSA {key_bits} بت"
+        elif alg_oid == "1.2.840.10045.2.1":  # id-ecPublicKey
+            curve_oid = _oid_str(alg[1][1]) if len(alg) > 1 else ""
+            name, bits = _EC_CURVES.get(curve_oid, ("EC", None))
+            key_type, key_bits = "EC", bits
+            key_label = f"EC {name}" + (f" ({bits} بت)" if bits else "")
+        elif alg_oid == "1.3.101.112":  # Ed25519
+            key_type, key_bits, key_label = "Ed25519", 255, "Ed25519"
+        sans = []
+        for etag, econtent in tbs[idx + 6:]:
+            if etag != 0xA3:  # extensions [3]
+                continue
+            for _, ext_seq in _der_children(econtent):
+                for ext in _der_children(ext_seq):
+                    parts = _der_children(ext[1])
+                    if len(parts) < 2 or _oid_str(parts[0][1]) != "2.5.29.17":
+                        continue
+                    for gtag, gval in _der_children(
+                            _der_children(parts[-1][1])[0][1]):
+                        if gtag == 0x82:  # dNSName
+                            sans.append(gval.decode("ascii", "replace"))
+        return {
+            "subject_cn": subject[0], "subject_org": subject[1],
+            "subject": subject[2],
+            "issuer_cn": issuer[0], "issuer_org": issuer[1],
+            "issuer": issuer[2],
+            "not_before": not_before, "not_after": not_after,
+            "sans": sans, "key_type": key_type, "key_bits": key_bits,
+            "key_label": key_label,
+            "self_signed": bool(subject[2]) and subject[2] == issuer[2],
+        }
+    except Exception:
+        return None
+
+
+def _tls_name_matches(host, sans, cn):
+    names = list(sans) if sans else ([cn] if cn else [])
+    host = (host or "").lower()
+    for name in names:
+        name = name.lower()
+        if name == host:
+            return True
+        if name.startswith("*."):
+            suffix = name[1:]  # ".example.com"
+            label = host[:-len(suffix)] if host.endswith(suffix) else ""
+            if label and "." not in label:
+                return True
+    return False
+
+
+# ---- TLS probing: strict bounds (<=8 connections, 8s each, 45s total)
+
+_TLS_PROBE_TIMEOUT = 8
+_TLS_TOTAL_BUDGET = 45
+_TLS_PROTOCOLS = [("TLS 1.0", ssl.TLSVersion.TLSv1),
+                  ("TLS 1.1", ssl.TLSVersion.TLSv1_1),
+                  ("TLS 1.2", ssl.TLSVersion.TLSv1_2),
+                  ("TLS 1.3", ssl.TLSVersion.TLSv1_3)]
+
+
+def _tls_handshake(host, port, version=None, verify=False):
+    """One bounded TLS handshake -> {version, cipher, cipher_bits, der}.
+    With verify=True the platform trust store + hostname are enforced
+    and a verification failure raises SSLCertVerificationError."""
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    if verify:
+        ctx.check_hostname = True
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        ctx.load_default_certs()
+    else:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    if version is not None:
+        ctx.minimum_version = version
+        ctx.maximum_version = version
+        try:
+            # Client-side leniency only, so old protocol versions can
+            # be MEASURED where the local OpenSSL policy would
+            # otherwise refuse to even offer them (testssl.sh does
+            # the same); it weakens nothing on the server.
+            ctx.set_ciphers("ALL:@SECLEVEL=0")
+        except ssl.SSLError:
+            pass
+    with socket.create_connection((host, port),
+                                  timeout=_TLS_PROBE_TIMEOUT) as raw:
+        with ctx.wrap_socket(raw, server_hostname=host) as ssock:
+            cipher = ssock.cipher()
+            return {"version": ssock.version(),
+                    "cipher": cipher[0] if cipher else None,
+                    "cipher_bits": cipher[2] if cipher else None,
+                    "der": ssock.getpeercert(binary_form=True)}
+
+
+def _tls_probe_one(host, port, version):
+    """One pinned-version probe -> enabled / rejected / failed.
+    A handshake rejection means the server does not offer the
+    version; a timeout or network error means the item could not be
+    measured and is reported as failed — never read as 'disabled'."""
+    try:
+        result = _tls_handshake(host, port, version=version)
+        return {"status": "enabled", "cipher": result["cipher"]}
+    except ssl.SSLError:
+        return {"status": "rejected"}
+    except (ConnectionResetError, BrokenPipeError):
+        return {"status": "rejected"}
+    except Exception:
+        return {"status": "failed"}
+
+
+def _tls_hsts(host, port=443):
+    """One polite HTTPS GET; returns (present, header_value)."""
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    conn = http.client.HTTPSConnection(host, port,
+                                       timeout=_TLS_PROBE_TIMEOUT,
+                                       context=ctx)
+    try:
+        conn.request("GET", "/", headers={"User-Agent": _BROWSER_UA,
+                                          "Accept": "*/*"})
+        resp = conn.getresponse()
+        value = resp.getheader("Strict-Transport-Security")
+        resp.read(1024)
+        return value is not None, value
+    finally:
+        conn.close()
+
+
+def tls_probe(host, port=443):
+    """Assemble the full TLS measurement for one host within the
+    strict bounds. Every unmeasurable item stays explicitly unknown."""
+    started = time.time()
+
+    def in_budget():
+        return time.time() - started < _TLS_TOTAL_BUDGET
+
+    probe = {"host": host,
+             "default": {"ok": False},
+             "protocols": {},
+             "cert": None,
+             "verify": {"ok": None},
+             "hsts": {"ok": False, "present": None, "value": None}}
+    try:
+        result = _tls_handshake(host, port)
+    except Exception as exc:
+        probe["default"] = {"ok": False, "error": type(exc).__name__}
+        return probe
+    probe["default"] = {"ok": True, "version": result["version"],
+                        "cipher": result["cipher"],
+                        "cipher_bits": result["cipher_bits"]}
+    cert = parse_cert_der(result["der"]) if result.get("der") else None
+    if cert:
+        now = datetime.datetime.now(datetime.timezone.utc)
+        cert["expired"] = bool(cert["not_after"] and cert["not_after"] < now)
+        cert["not_yet_valid"] = bool(
+            cert["not_before"] and cert["not_before"] > now)
+        cert["days_left"] = (
+            (cert["not_after"] - now).days if cert["not_after"] else None)
+        cert["name_mismatch"] = not _tls_name_matches(
+            host, cert["sans"], cert["subject_cn"])
+    probe["cert"] = cert
+    if in_budget():
+        try:
+            _tls_handshake(host, port, verify=True)
+            probe["verify"] = {"ok": True}
+        except ssl.SSLCertVerificationError as exc:
+            probe["verify"] = {"ok": False, "message": str(exc)[:160]}
+        except Exception:
+            probe["verify"] = {"ok": None}
+    for name, version in _TLS_PROTOCOLS:
+        probe["protocols"][name] = (
+            _tls_probe_one(host, port, version) if in_budget()
+            else {"status": "failed"})
+    if in_budget():
+        try:
+            present, value = _tls_hsts(host, port)
+            probe["hsts"] = {"ok": True, "present": present,
+                             "value": value}
+        except Exception:
+            probe["hsts"] = {"ok": False, "present": None, "value": None}
+    return probe
+
+
+_TLS_GRADE_ORDER = ["F", "D", "C", "B", "A", "A+"]
+_TLS_WEAK_CIPHER_TOKENS = ("RC4", "3DES", "DES-CBC", "NULL", "EXPORT",
+                           "MD5", "ADH", "AECDH", "ANON")
+
+
+def _grade_cap(grade, cap):
+    return _TLS_GRADE_ORDER[min(_TLS_GRADE_ORDER.index(grade),
+                                _TLS_GRADE_ORDER.index(cap))]
+
+
+def tls_grade(probe):
+    """Grade one tls_probe() result -> (grade or None, flags).
+
+    Rule table (caps combine; the lowest cap wins; F is absolute):
+      A+ baseline. No grade at all when the default handshake failed
+      (nothing was measured — a grade is never invented).
+      * certificate expired or not yet valid            -> F
+      * TLS 1.0 still enabled                           -> cap C
+      * TLS 1.1 still enabled                           -> cap B
+      * weak cipher negotiated on the default handshake -> cap C
+      * self-signed certificate                         -> cap D
+      * certificate name does not match the host        -> cap D
+      * trust chain rejected for another reason         -> cap B
+      * RSA key < 1024 bits                             -> cap C
+      * RSA key < 2048 bits / EC key < 256 bits         -> cap B
+      * certificate fields unreadable                   -> cap B
+      * TLS 1.3 not offered (when measurable)           -> cap A
+      * HSTS header missing (when measurable)           -> cap A
+    Items whose probe failed do not cap anything: unknown is
+    reported as unknown, never punished or rewarded."""
+    flags = []
+    default = probe.get("default") or {}
+    if not default.get("ok"):
+        return None, flags
+    grade = "A+"
+    cert = probe.get("cert")
+    protos = probe.get("protocols") or {}
+    verify = probe.get("verify") or {}
+    if cert is None:
+        grade = _grade_cap(grade, "B")
+        flags.append("تعذّرت قراءة تفاصيل الشهادة من المصافحة")
+    else:
+        if cert.get("expired"):
+            grade = "F"
+            flags.append("الشهادة منتهية الصلاحية")
+        if cert.get("not_yet_valid"):
+            grade = "F"
+            flags.append("الشهادة لم تبدأ صلاحيتها بعد")
+        if cert.get("self_signed"):
+            grade = _grade_cap(grade, "D")
+            flags.append("الشهادة موقّعة ذاتياً (لا سلسلة ثقة عامة)")
+        if cert.get("name_mismatch"):
+            grade = _grade_cap(grade, "D")
+            flags.append("اسم الشهادة لا يطابق اسم المضيف")
+        bits = cert.get("key_bits")
+        if cert.get("key_type") == "RSA" and bits:
+            if bits < 1024:
+                grade = _grade_cap(grade, "C")
+                flags.append(f"مفتاح RSA ضعيف جداً ({bits} بت)")
+            elif bits < 2048:
+                grade = _grade_cap(grade, "B")
+                flags.append(f"مفتاح RSA أصغر من 2048 بت ({bits} بت)")
+        if cert.get("key_type") == "EC" and bits and bits < 256:
+            grade = _grade_cap(grade, "B")
+            flags.append(f"مفتاح EC صغير ({bits} بت)")
+    if verify.get("ok") is False and not (
+            cert and (cert.get("self_signed") or cert.get("expired")
+                      or cert.get("name_mismatch"))):
+        grade = _grade_cap(grade, "B")
+        flags.append("سلسلة الثقة رفضها متجر ثقة النظام: "
+                     + (verify.get("message") or "")[:80])
+    if protos.get("TLS 1.0", {}).get("status") == "enabled":
+        grade = _grade_cap(grade, "C")
+        flags.append("TLS 1.0 القديم ما زال مفعّلاً")
+    if protos.get("TLS 1.1", {}).get("status") == "enabled":
+        grade = _grade_cap(grade, "B")
+        flags.append("TLS 1.1 القديم ما زال مفعّلاً")
+    cipher = (default.get("cipher") or "").upper()
+    if any(tok in cipher for tok in _TLS_WEAK_CIPHER_TOKENS):
+        grade = _grade_cap(grade, "C")
+        flags.append(f"التشفير المتفاوَض ضعيف: {default.get('cipher')}")
+    if protos.get("TLS 1.3", {}).get("status") == "rejected":
+        grade = _grade_cap(grade, "A")
+        flags.append("TLS 1.3 غير معروض")
+    hsts = probe.get("hsts") or {}
+    if hsts.get("ok") and hsts.get("present") is False:
+        grade = _grade_cap(grade, "A")
+        flags.append("ترويسة HSTS غائبة")
+    return grade, flags
+
+
+def _tls_proto_line(name, info):
+    status = (info or {}).get("status")
+    if status == "enabled":
+        extra = f" — {info['cipher']}" if info.get("cipher") else ""
+        return f"  {name}: ✅ مفعّل{extra}"
+    if status == "rejected":
+        return f"  {name}: ❌ غير مفعّل"
+    return f"  {name}: ⚠️ تعذّر الفحص"
+
+
+def tls_card_lookup(text):
+    """Deep TLS card for one host: bounded handshake measurement of
+    its public TLS configuration + the documented grade."""
+    try:
+        host = validate_host(text)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    probe = tls_probe(host)
+    lines = [f"🏅 بطاقة TLS عميقة — {host}:443"]
+    default = probe["default"]
+    if not default.get("ok"):
+        lines.append("❌ تعذّر إتمام مصافحة TLS مع المضيف الآن "
+                     f"({default.get('error', 'خطأ اتصال')}) — لا درجة "
+                     "ولا حكم؛ أعد المحاولة لاحقاً.")
+        return "\n".join(lines)
+    lines.append("\n🔐 البروتوكولات:")
+    for name, _version in _TLS_PROTOCOLS:
+        lines.append(_tls_proto_line(name, probe["protocols"].get(name)))
+    lines.append("  SSLv3: ⚠️ تعذّر الفحص (أُزيل من مكتبات TLS "
+                 "الحديثة — لا يُقاس ولا يُخمَّن)")
+    lines.append(f"\n🤝 التفاوض الافتراضي: {default.get('version')}"
+                 f" — {default.get('cipher')}"
+                 f" ({default.get('cipher_bits')} بت)")
+    cert = probe["cert"]
+    lines.append("\n📜 الشهادة:")
+    if cert is None:
+        lines.append("  ⚠️ تعذّرت قراءة تفاصيل الشهادة من المصافحة.")
+    else:
+        if cert.get("subject"):
+            lines.append(f"  المالك (Subject): {cert['subject']}")
+        if cert.get("issuer"):
+            lines.append(f"  المصدِر: {cert['issuer']}")
+        if cert.get("sans"):
+            shown = cert["sans"][:6]
+            extra = (f" (+{len(cert['sans']) - 6} أخرى)"
+                     if len(cert["sans"]) > 6 else "")
+            lines.append("  الأسماء البديلة: " + "، ".join(shown) + extra)
+        if cert.get("not_before") or cert.get("not_after"):
+            fmt = "%Y-%m-%d"
+            lines.append(
+                "  الصلاحية: "
+                f"{cert['not_before'].strftime(fmt) if cert['not_before'] else '؟'}"
+                " ← "
+                f"{cert['not_after'].strftime(fmt) if cert['not_after'] else '؟'}")
+        if cert.get("days_left") is not None:
+            if cert["days_left"] < 0:
+                lines.append(f"  ⚠️ منتهية منذ {-cert['days_left']} يوماً")
+            else:
+                lines.append(f"  المتبقي: {cert['days_left']} يوماً")
+        if cert.get("key_label"):
+            lines.append(f"  المفتاح: {cert['key_label']}")
+        lines.append("  التوقيع الذاتي: "
+                     + ("نعم ⚠️" if cert.get("self_signed") else "لا"))
+        lines.append("  تطابق الاسم مع المضيف: "
+                     + ("❌ لا يطابق" if cert.get("name_mismatch")
+                        else "✅ يطابق"))
+    verify = probe["verify"]
+    if verify.get("ok") is True:
+        lines.append("  سلسلة الثقة: ✅ موثّقة من متجر ثقة النظام")
+    elif verify.get("ok") is False:
+        lines.append("  سلسلة الثقة: ❌ مرفوضة — "
+                     + (verify.get("message") or "")[:100])
+    else:
+        lines.append("  سلسلة الثقة: ⚠️ تعذّر فحصها")
+    hsts = probe["hsts"]
+    lines.append("\n🛡️ HSTS:")
+    if not hsts.get("ok"):
+        lines.append("  ⚠️ تعذّر الفحص (طلب HTTPS واحد)")
+    elif hsts.get("present"):
+        lines.append(f"  ✅ موجود: {hsts.get('value')}"[:160])
+    else:
+        lines.append("  ❌ غائب — لا ترويسة Strict-Transport-Security")
+    grade, flags = tls_grade(probe)
+    lines.append("\n🏅 الدرجة: " + (grade if grade else "—"))
+    if flags:
+        lines.append("أسباب الخصم:")
+        for flag in flags:
+            lines.append(f"  • {flag}")
+    else:
+        lines.append("لا خصومات: إعدادات TLS قوية بكل البنود المقيسة.")
+    lines.append("\nملاحظة: قياس نشط خفيف (٧ اتصالات TLS/HTTPS كحد "
+                 "أقصى، بمهلات صارمة) من خادم البوت لحظة الطلب، "
+                 "لإعدادات TLS العامة فقط — بلا أي حمولات أو استغلال؛ "
+                 "وكل بند تعذّر قياسه معلن كما هو ولا يُخمَّن.")
+    return "\n".join(lines)
+
+# ---- tech fingerprint: ONE polite GET of the public page
+
+class _RedirectLimiter(urllib.request.HTTPRedirectHandler):
+    max_redirections = 5
+    max_repeats = 2
+
+
+def _tech_fetch(url):
+    """One polite GET (browser UA, 15s, <=5 redirects, <=512KB read).
+    HTTP error pages are fingerprinted too — their headers and body
+    still identify the stack; only transport failures raise."""
+    req = urllib.request.Request(url, headers={
+        "User-Agent": _BROWSER_UA,
+        "Accept": "text/html,application/xhtml+xml,*/*"})
+    opener = urllib.request.build_opener(_RedirectLimiter())
+    try:
+        resp = opener.open(req, timeout=15)
+    except urllib.error.HTTPError as exc:
+        resp = exc
+    with resp:
+        raw = resp.read(524289)
+        headers = {}
+        for key, value in resp.headers.items():
+            headers.setdefault(key.lower(), value)
+        cookies = "; ".join(resp.headers.get_all("Set-Cookie") or [])
+        status = getattr(resp, "status", None) or getattr(
+            resp, "code", None)
+        return {"final_url": resp.geturl(), "status": status,
+                "headers": headers, "cookies": cookies,
+                "body": raw.decode("utf-8", "replace"),
+                "truncated": len(raw) > 524288}
+
+
+def _meta_generator(body):
+    match = re.search(
+        r"<meta[^>]+name=[\"']generator[\"'][^>]+content=[\"']([^\"']+)",
+        body, re.I)
+    if not match:
+        match = re.search(
+            r"<meta[^>]+content=[\"']([^\"']+)[\"'][^>]+"
+            r"name=[\"']generator[\"']", body, re.I)
+    return match.group(1).strip() if match else None
+
+
+def tech_detect(fetched):
+    """Rule-based fingerprinting -> [{name, detail, evidence}].
+    A version is reported ONLY when the page itself publicly
+    exposes it (generator meta or a versioned file name)."""
+    headers = fetched.get("headers") or {}
+    body = fetched.get("body") or ""
+    low = body.lower()
+    cookies = fetched.get("cookies") or ""
+    found = []
+
+    def add(name, detail, evidence):
+        if all(item["name"] != name for item in found):
+            found.append({"name": name, "detail": detail,
+                          "evidence": evidence})
+
+    server = headers.get("server")
+    if server:
+        add("الخادم", server, "ترويسة Server")
+    if headers.get("cf-ray") or (server or "").lower() == "cloudflare":
+        add("CDN/WAF", "Cloudflare", "ترويسة cf-ray/Server")
+    if headers.get("x-amz-cf-id") or headers.get("x-amz-cf-pop"):
+        add("CDN", "Amazon CloudFront", "ترويسة x-amz-cf-id")
+    if headers.get("x-fastly-request-id"):
+        add("CDN", "Fastly", "ترويسة x-fastly-request-id")
+    powered = headers.get("x-powered-by")
+    if powered:
+        add("منصة التشغيل", powered, "ترويسة X-Powered-By")
+        php = re.search(r"PHP/(\d+\.\d+\.\d+)", powered)
+        if php:
+            add("اللغة", f"PHP {php.group(1)} (إصدار معلن)",
+                "ترويسة X-Powered-By")
+    generator = _meta_generator(body)
+    if generator:
+        add("مولّد الصفحة", generator, "وسم meta generator")
+        for cms in ("WordPress", "Joomla", "Drupal", "Ghost", "TYPO3"):
+            if generator.lower().startswith(cms.lower()):
+                add("نظام إدارة المحتوى", generator,
+                    "وسم meta generator (إصدار معلن)")
+    if "/wp-content/" in low or "/wp-includes/" in low:
+        add("نظام إدارة المحتوى", "WordPress", "مسار wp-content")
+    if "wordpress_" in cookies or "wp-settings" in cookies:
+        add("نظام إدارة المحتوى", "WordPress", "كوكيز wordpress_")
+    if "option=com_" in low or "/media/jui/" in low:
+        add("نظام إدارة المحتوى", "Joomla", "مسار/معامل Joomla")
+    if ("sites/default/files" in low or "/core/misc/drupal" in low
+            or headers.get("x-drupal-cache") is not None
+            or (headers.get("x-generator") or "").lower().startswith(
+                "drupal")):
+        add("نظام إدارة المحتوى", "Drupal", "مسار/ترويسة Drupal")
+    if "frontend=" in cookies or "x-magento" in low \
+            or headers.get("x-magento-vary"):
+        add("نظام إدارة المحتوى", "Magento", "كوكيز/ترويسة Magento")
+    if ("cdn.shopify.com" in low or headers.get("x-shopify-stage")
+            or headers.get("x-shop-id") or "_shopify_" in cookies):
+        add("منصة متجر", "Shopify", "نطاق/ترويسة Shopify")
+    if "wixstatic.com" in low or headers.get("x-wix-request-id"):
+        add("منصة بناء مواقع", "Wix", "نطاق/ترويسة Wix")
+    if "squarespace.com" in low:
+        add("منصة بناء مواقع", "Squarespace", "نطاق Squarespace")
+    if "prestashop" in cookies.lower() or "prestashop" in low:
+        add("نظام إدارة المحتوى", "PrestaShop", "كوكيز/نص الصفحة")
+    if "ocssid" in cookies.lower() or "opencart" in low:
+        add("نظام إدارة المحتوى", "OpenCart", "كوكيز/نص الصفحة")
+    if headers.get("x-aspnet-version"):
+        add("إطار عمل", f"ASP.NET {headers['x-aspnet-version']} "
+            "(إصدار معلن)", "ترويسة X-AspNet-Version")
+    elif "__viewstate" in low or "asp.net_sessionid" in cookies.lower():
+        add("إطار عمل", "ASP.NET", "حقول/كوكيز ASP.NET")
+    if "laravel_session" in cookies or "xsrf-token" in cookies.lower():
+        add("إطار عمل", "Laravel", "كوكيز laravel_session")
+    if "csrftoken" in cookies.lower():
+        add("إطار عمل", "Django", "كوكيز csrftoken")
+    if headers.get("x-runtime"):
+        add("إطار عمل", "Ruby on Rails", "ترويسة X-Runtime")
+    if powered and "express" in powered.lower():
+        add("إطار عمل", "Express (Node.js)", "ترويسة X-Powered-By")
+    if "phpsessid" in cookies.lower():
+        add("اللغة", "PHP", "كوكيز PHPSESSID")
+    if "jsessionid" in cookies.lower():
+        add("اللغة", "Java", "كوكيز JSESSIONID")
+    if "__next_data__" in low or "/_next/static/" in low:
+        add("إطار واجهة", "Next.js", "بنية صفحة Next.js")
+    if "window.__nuxt__" in low or "/_nuxt/" in low:
+        add("إطار واجهة", "Nuxt", "بنية صفحة Nuxt")
+    if "ng-version=" in low:
+        add("إطار واجهة", "Angular", "سمة ng-version")
+    if re.search(r"react(-dom)?(\.production)?(\.min)?\.js", low):
+        add("مكتبة واجهة", "React", "اسم ملف React")
+    if re.search(r"vue(\.min)?\.js|__vue__", low):
+        add("مكتبة واجهة", "Vue.js", "اسم ملف/بنية Vue")
+    jq = re.search(r"jquery[-.](\d+\.\d+\.\d+)(\.min)?\.js", low)
+    if jq:
+        add("مكتبة JavaScript", f"jQuery {jq.group(1)} (إصدار معلن)",
+            "اسم ملف jQuery")
+    elif "jquery" in low:
+        add("مكتبة JavaScript", "jQuery", "اسم ملف jQuery")
+    if "bootstrap" in low and (".css" in low or ".js" in low):
+        add("مكتبة واجهة", "Bootstrap", "اسم ملف Bootstrap")
+    if "googletagmanager.com/gtm.js" in low or "gtm-" in low:
+        add("أداة تتبّع", "Google Tag Manager", "وسم في الصفحة")
+    if ("google-analytics.com" in low or "gtag(" in low
+            or "googletagmanager.com/gtag" in low):
+        add("أداة تحليل", "Google Analytics", "وسم في الصفحة")
+    if "connect.facebook.net" in low and "fbq(" in low:
+        add("أداة تتبّع", "Meta Pixel", "وسم في الصفحة")
+    if "static.hotjar.com" in low:
+        add("أداة تحليل", "Hotjar", "وسم في الصفحة")
+    if "widget.intercom.io" in low:
+        add("أداة تواصل", "Intercom", "وسم في الصفحة")
+    if "static.cloudflareinsights.com" in low:
+        add("أداة تحليل", "Cloudflare Web Analytics", "وسم في الصفحة")
+    return found
+
+
+def tech_card_lookup(text):
+    """Tech fingerprint card from ONE polite GET of the public page."""
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        url = raw[:600]
+        host_part = urllib.parse.urlparse(url).hostname or ""
+        if not host_part:
+            return "❌ أرسل رابطاً صحيحاً أو اسم نطاق (مثال: example.com)."
+    else:
+        try:
+            host_part = validate_host(raw)
+        except ValueError as exc:
+            return f"❌ {exc}"
+        url = "https://" + host_part
+    try:
+        fetched = _tech_fetch(url)
+    except Exception as exc:
+        return ("❌ تعذّبت زيارة الصفحة الآن "
+                f"({type(exc).__name__}) — لا بصمة ولا تخمين؛ "
+                "أعد المحاولة لاحقاً.")
+    lines = [f"👆 بصمة التقنيات — {host_part}"]
+    lines.append(f"  الصفحة: {fetched['final_url']}"[:200])
+    lines.append(f"  حالة HTTP: {fetched['status']}")
+    found = tech_detect(fetched)
+    if not found:
+        lines.append("  لم تُلتقط بصمات تقنية معلنة في هذه الزيارة.")
+    for item in found:
+        lines.append(f"  • {item['name']}: {item['detail']} "
+                     f"[{item['evidence']}]")
+    lines.append("\nملاحظة: بصمة من زيارة واحدة مهذّبة للصفحة العامة "
+                 "(طلب واحد، بلا زحف) لحظة الطلب؛ كل كشف موسوم "
+                 "بدليله، والإصدارات تظهر فقط حين يعلنها الموقع "
+                 "نفسه — وغياب دليل على تقنية لا يعني أنها غير "
+                 "مستخدمة.")
+    return "\n".join(lines)
+
+
+# ---- JWT analyzer: LOCAL decode only. The token is a secret: it is
+# ---- never stored, never logged, and never echoed beyond a mask.
+
+_JWT_SENSITIVE_CLAIMS = {
+    "password", "passwd", "pwd", "ssn", "credit_card", "creditcard",
+    "card_number", "cardnumber", "cvv", "cvc", "secret", "api_key",
+    "apikey", "private_key", "privatekey", "otp", "pin",
+    "bank_account", "iban", "auth_token", "refresh_token",
+}
+
+
+def _jwt_b64decode(segment):
+    return base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
+
+
+def _jwt_ts(value):
+    """Coerce a JWT numeric-date claim to int seconds, else None."""
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _jwt_fmt_ts(ts):
+    return datetime.datetime.fromtimestamp(
+        ts, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def jwt_analyze(token):
+    """Decode + audit one JWT entirely locally -> dict with either
+    'error' or the audit fields and flags. Claim VALUES are never
+    returned except iss/aud (public identifiers by design) and the
+    timestamps; sensitive claims are reported by NAME only."""
+    text = (token or "").strip()
+    parts = text.split(".")
+    if len(parts) != 3:
+        return {"error": "الرمز ليس JWT صحيح البنية (يجب أن يكون "
+                         "ثلاثة أجزاء مفصولة بنقاط)."}
+    try:
+        header = json.loads(_jwt_b64decode(parts[0]))
+        payload = json.loads(_jwt_b64decode(parts[1]))
+    except Exception:
+        return {"error": "تعذّر فكّ ترميز الترويسة أو الحمولة "
+                         "(base64url/JSON غير صالح)."}
+    if not isinstance(header, dict) or not isinstance(payload, dict):
+        return {"error": "ترويسة أو حمولة JWT ليست كائن JSON."}
+    now = int(time.time())
+    info = {"masked": text[:10] + "…",
+            "alg": header.get("alg"), "typ": header.get("typ"),
+            "kid_present": "kid" in header,
+            "iss": payload.get("iss"), "aud": payload.get("aud"),
+            "sub_present": "sub" in payload,
+            "claims": sorted(str(k) for k in payload.keys()),
+            "signature_empty": parts[2] == "",
+            "flags": []}
+    flags = info["flags"]
+    alg = header.get("alg")
+    if alg is None:
+        flags.append("🔴 لا حقل خوارزمية alg في الترويسة")
+    elif str(alg).lower() == "none":
+        flags.append("🔴 الخوارزمية alg=none — الرمز غير موقّع فعلياً "
+                     "وقابل للتزوير إن قبله الخادم")
+    if info["signature_empty"]:
+        flags.append("🔴 جزء التوقيع فارغ")
+    iat = _jwt_ts(payload.get("iat"))
+    exp = _jwt_ts(payload.get("exp"))
+    nbf = _jwt_ts(payload.get("nbf"))
+    info["iat"], info["exp"], info["nbf"] = iat, exp, nbf
+    if exp is None:
+        flags.append("🟡 لا حقل انتهاء exp — الرمز لا ينتهي "
+                     "تلقائياً ويبقى صالحاً ما لم يُلغَ")
+    else:
+        if exp <= now:
+            flags.append(f"🔴 الرمز منتهٍ منذ {_jwt_fmt_ts(exp)}")
+        elif exp - now > 366 * 86400:
+            flags.append("🟡 صلاحية أطول من سنة من الآن "
+                         f"(ينتهي {_jwt_fmt_ts(exp)})")
+    if iat is not None and exp is not None \
+            and exp - iat > 366 * 86400:
+        flags.append("🟡 عمر الرمز الكلي (exp − iat) أطول من سنة")
+    if iat is not None and iat - now > 300:
+        flags.append("🟡 زمن الإصدار iat في المستقبل")
+    if nbf is not None and nbf > now:
+        flags.append(f"ℹ️ الرمز غير سارٍ قبل {_jwt_fmt_ts(nbf)} (nbf)")
+    sensitive = [k for k in info["claims"]
+                 if k.lower() in _JWT_SENSITIVE_CLAIMS]
+    info["sensitive_claims"] = sensitive
+    if sensitive:
+        flags.append("🔴 أسماء حقول حساسة داخل الحمولة: "
+                     + "، ".join(sensitive)
+                     + " — قيمها لا تُعرض هنا، ووجودها في رمز "
+                       "قابل للفكّ بلا تشفير ممارسة خطرة")
+    return info
+
+
+def jwt_card_lookup(text):
+    """JWT analyzer card: local decode + audit of a pasted token."""
+    info = jwt_analyze(text)
+    if info.get("error"):
+        return f"❌ {info['error']}"
+    lines = [f"🎫 تحليل JWT محلي — {info['masked']}"]
+    lines.append(f"  الخوارزمية (alg): {info['alg']}")
+    lines.append(f"  النوع (typ): {info['typ']}")
+    lines.append("  معرّف مفتاح (kid): "
+                 + ("موجود" if info["kid_present"] else "غائب"))
+    if info["iss"] is not None:
+        lines.append(f"  المُصدِر (iss): {info['iss']}")
+    aud = info["aud"]
+    if aud is not None:
+        lines.append("  الجمهور (aud): "
+                     + ("، ".join(str(a) for a in aud)
+                        if isinstance(aud, list) else str(aud)))
+    lines.append("  صاحب الرمز (sub): "
+                 + ("موجود (لا يُعرض)" if info["sub_present"]
+                    else "غائب"))
+    if info["iat"] is not None:
+        lines.append(f"  الإصدار (iat): {_jwt_fmt_ts(info['iat'])}")
+    if info["exp"] is not None:
+        state = ("منتهٍ 🔴" if info["exp"] <= int(time.time())
+                 else "سارٍ 🟢")
+        lines.append(f"  الانتهاء (exp): {_jwt_fmt_ts(info['exp'])} "
+                     f"— {state}")
+    else:
+        lines.append("  الانتهاء (exp): غائب — بلا انتهاء تلقائي")
+    lines.append("  الحقول: " + "، ".join(info["claims"][:20]))
+    if info["flags"]:
+        lines.append("\n🚩 ملاحظات التدقيق:")
+        for flag in info["flags"]:
+            lines.append(f"  • {flag}")
+    else:
+        lines.append("\n✅ لا ملاحظات: بنية وانتهاء سليمان ضمن "
+                     "البنود المدقّقة.")
+    lines.append("\nملاحظة: تحليل محلي بالكامل على خادم البوت — لم "
+                 "يُرسَل الرمز لأي جهة، ولم يُخزَّن ولم يُسجَّل، "
+                 "ويظهر مقنّعاً فقط. لم يُتحقَّق من التوقيع (التحقق "
+                 "يحتاج مفتاح المُصدِر) ولم تُحاوَل أي كسر أو تزوير.")
+    return "\n".join(lines)
+
+
+TLS_PROMPT = ("🏅 بطاقة TLS عميقة: أرسل اسم المضيف (مثال: "
+              "example.com) وسأقيس إعداداته العامة: البروتوكولات "
+              "المفعّلة 1.0–1.3، التشفير المتفاوَض، تفاصيل الشهادة "
+              "وثقتها، وHSTS — مع درجة حرفية A+ إلى F بقواعد "
+              "معلنة.\nقياس خفيف محدود بمهلات صارمة، لإعدادات "
+              "TLS العامة فقط.")
+TECH_PROMPT = ("👆 بصمة التقنيات: أرسل اسم النطاق أو رابط الصفحة "
+               "العامة (مثال: example.com) وسأزورها مرة واحدة "
+               "مهذّبة وأعرض تقنياتها المعلنة: الخادم ونظام إدارة "
+               "المحتوى والأطر والمكتبات وأدوات التحليل — كل "
+               "كشف موسوم بدليله.")
+JWT_PROMPT = ("🎫 محلّل JWT: الصق رمز JWT وسأفكّ ترميزه وأدقّقه "
+              "محلياً بالكامل: الخوارزمية والانتهاء وحقول حساسة "
+              "الأسماء.\n⚠️ الصق فقط رموز اختبار تخصّك أنت — لا "
+              "تلصق أبداً رموز جلسات حقيقية لحساباتك أو لغيرك. "
+              "الرمز لا يُخزَّن ولا يُسجَّل ولا يُرسَل لأي جهة، "
+              "ويظهر في الرد مقنّعاً فقط.")
+
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user = msg.get("from", {})
@@ -3544,6 +4431,18 @@ def handle_message(msg):
     if text.startswith("/progress"):
         send(chat_id, progress_card_text(user.get("id")),
              progress_card_kb())
+        return
+    if text.startswith("/tls"):
+        STATE[chat_id] = {"step": "tls_await_host"}
+        send(chat_id, TLS_PROMPT)
+        return
+    if text.startswith("/tech"):
+        STATE[chat_id] = {"step": "tech_await_target"}
+        send(chat_id, TECH_PROMPT)
+        return
+    if text.startswith("/jwt"):
+        STATE[chat_id] = {"step": "jwt_await_token"}
+        send(chat_id, JWT_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -3851,6 +4750,35 @@ def handle_message(msg):
             card = email_audit_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال التدقيق: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "tls_await_host":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ قياس إعدادات TLS للمضيف…")
+        try:
+            card = tls_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال البطاقة: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "tech_await_target":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ أخذ بصمة تقنيات الصفحة…")
+        try:
+            card = tech_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال البصمة: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "jwt_await_token":
+        STATE.pop(chat_id, None)
+        # The pasted token is analyzed locally and dropped here:
+        # it is never written to the DB, the logs, or any reply
+        # beyond the masked form inside the card itself.
+        try:
+            card = jwt_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التحليل: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "sca_await_file":
@@ -4206,6 +5134,15 @@ def handle_callback(cb):
                       "MX، وSPF، وDMARC، وDKIM، وMTA-STS/TLS-RPT — مع "
                       "حكم واضح لكل بند وحكم عام.\n"
                       "تدقيق سلبي فوري عبر DNS-over-HTTPS.")
+    elif data == "tls_card":
+        STATE[chat_id] = {"step": "tls_await_host"}
+        send(chat_id, TLS_PROMPT)
+    elif data == "tech_card":
+        STATE[chat_id] = {"step": "tech_await_target"}
+        send(chat_id, TECH_PROMPT)
+    elif data == "jwt_tool":
+        STATE[chat_id] = {"step": "jwt_await_token"}
+        send(chat_id, JWT_PROMPT)
     elif data == "phone_card":
         STATE[chat_id] = {"step": "phone_await_number"}
         send(chat_id, "📱 بطاقة رقم هاتف: أرسل الرقم بالصيغة الدولية "
