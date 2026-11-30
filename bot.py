@@ -45,10 +45,13 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.4"
+BOT_VERSION = "v12.5"
 
 CATALOG_NOTE = (
-    "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية. "
+    "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
+    "بملفي منافذ يختارهما طالب الفحص قبل الاعتماد ويُربطان في تصريح "
+    "الأدمن: ⚡ سريع (أهم 100 منفذ) أو 🔬 موسّع (أهم 1000 منفذ بمهلة "
+    "قصوى 300 ثانية تُعلن نتيجتها بصدق إن انتهت). "
     "(2) فحص موقع شامل: كشف ثغرات Nuclei بقوالب مقيدة + فحص TLS عميق + "
     "ترويسات أمان HTTP + سجلات DNS. "
     "(3) فحص موقع عميق: قوالب CVE الكاملة على دفعات + زحف Katana لاكتشاف "
@@ -112,6 +115,17 @@ CATALOG_NOTE = (
     "(14) بطاقة تقدّمي: ملخص المستخدم من سجلات البوت المحفوظة "
     "فقط — تقدّمه في ألعاب التدريب وعدد طلبات فحصه وحالاتها "
     "وتاريخ أول طلب — بلا أي أرقام مختلقة. "
+    "(15) بطاقة نطاق فورية: لأي نطاق من السجلّات العامة فقط — "
+    "بيانات التسجيل RDAP (المسجّل وتاريخا الإنشاء والانتهاء "
+    "والحالة)، صورة DNS عبر DNS-over-HTTPS (A/AAAA/NS/MX/SOA/CAA)، "
+    "ملخّص أمان البريد، وأساسيات شهادة TLS من سجلّات شفافية "
+    "crt.sh — بلا أي اتصال بالموقع نفسه، وفشل أي مصدر يُعلن كما "
+    "هو ولا يُستبدل بتخمين. "
+    "(16) تدقيق بريد مستقل: لأي نطاق من DNS العام عبر DoH — "
+    "خوادم MX، سجل SPF بحكم واضح (غائب/خطير ‎+all/لين/صارم)، "
+    "DMARC وسياسته ونسبة تطبيقه، مفاتيح DKIM بين المحددات "
+    "الشائعة (مع تنبيه أن الغياب من القائمة ليس نفياً قاطعاً)، "
+    "وMTA-STS/TLS-RPT، وحكم عام ختامي. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -149,6 +163,11 @@ def db():
         conn.execute("ALTER TABLE scan_requests ADD COLUMN apk_ref TEXT")
     except sqlite3.OperationalError:
         pass  # column already exists (v6 databases)
+    try:
+        conn.execute("ALTER TABLE scan_requests ADD COLUMN"
+                     " ports_profile TEXT DEFAULT 'quick'")
+    except sqlite3.OperationalError:
+        pass  # column already exists (v12.5 databases)
     conn.execute(
         """CREATE TABLE IF NOT EXISTS tg_updates(
                update_id INTEGER PRIMARY KEY, payload TEXT,
@@ -225,15 +244,15 @@ def save_request(req):
             "INSERT INTO scan_requests (id, user_id, username, ip, auth_ref,"
             " top_ports, status, created_at, expires_at, result, error,"
             " proof_file_id, proof_text, kind, deep, origin_ip,"
-            " store_link, apk_ref)"
-            " VALUES (?,?,?,?,?,?,?,?,?,NULL,NULL,?,?,?,?,?,?,?)",
+            " store_link, apk_ref, ports_profile)"
+            " VALUES (?,?,?,?,?,?,?,?,?,NULL,NULL,?,?,?,?,?,?,?,?)",
             (req["id"], req["user_id"], req["username"], req["ip"],
              req["auth_ref"], req["top_ports"], req["status"],
              req["created_at"], req["expires_at"],
              req.get("proof_file_id"), req.get("proof_text"),
              req.get("kind", "ip"), req.get("deep", 0),
              req.get("origin_ip"), req.get("store_link"),
-             req.get("apk_ref")),
+             req.get("apk_ref"), req.get("ports_profile", "quick")),
         )
 
 
@@ -279,12 +298,18 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode().rstrip("=")
 
 
-def create_scan_permit(ip: str, request_id: str, expires_ms: int) -> str:
-    """Byte-compatible with app/lib/approval-store.ts createScanPermit()."""
+def create_scan_permit(ip: str, request_id: str, expires_ms: int,
+                       ports_profile: str = "quick") -> str:
+    """Byte-compatible with app/lib/approval-store.ts createScanPermit().
+    v12.5: the ports profile chosen by the requester (quick = top-100,
+    extended = top-1000) is bound into the signed payload, so it cannot
+    be altered after the admin approved it; the engine's
+    valid_dynamic_permit() requires the scan request to match it."""
     if not PERMIT_SECRET:
         raise RuntimeError("SCAN_APPROVAL_SECRET is not configured")
     payload = _b64url(json.dumps(
-        {"ip": ip, "id": request_id, "exp": expires_ms},
+        {"ip": ip, "id": request_id, "exp": expires_ms,
+         "ports": ports_profile},
         separators=(",", ":")).encode())
     signature = _b64url(hmac.new(
         PERMIT_SECRET.encode(), payload.encode(), hashlib.sha256).digest())
@@ -366,13 +391,17 @@ def engine_call(method, path, body=None, permit=None, timeout=120):
 
 
 def run_approved_scan(req):
-    permit = create_scan_permit(req["ip"], req["id"], int(time.time() * 1000) + PERMIT_TTL_MS)
+    profile = req.get("ports_profile") or "quick"
+    permit = create_scan_permit(req["ip"], req["id"],
+                                int(time.time() * 1000) + PERMIT_TTL_MS,
+                                ports_profile=profile)
     return engine_call("POST", "/scans/intel", body={
         "target_ip": req["ip"],
         "authorization_reference": req["auth_ref"],
         "confirm_authorized": True,
         "top_ports": req["top_ports"],
-    }, permit=permit)
+        "ports_profile": profile,
+    }, permit=permit, timeout=360 if profile == "extended" else 120)
 
 
 def format_report(req, result) -> str:
@@ -382,6 +411,10 @@ def format_report(req, result) -> str:
     if summary:
         lines.append(f"المنافذ المرصودة: {summary.get('ports_observed','?')} "
                      f"| المفتوحة: {summary.get('open_ports','?')}")
+    if result.get("ports_timed_out"):
+        lines.append("⏱️ انتهت مهلة الفحص الموسّع (300 ثانية) قبل اكتمال "
+                     "مسح المنافذ — لا نتائج منافذ مؤكدة في هذا التقرير؛ "
+                     "غياب النتيجة ليس دليلاً أن المنافذ مغلقة.")
     ports = [p for p in (result.get("ports") or []) if p.get("state") == "open"]
     if ports:
         lines.append("\nالمنافذ المفتوحة:")
@@ -397,7 +430,11 @@ def format_report(req, result) -> str:
         lines.append(f"DNS العكسي: {rdns}")
     for warning in (passive.get("warnings") or [])[:5]:
         lines.append(f"⚠️ {warning}")
-    lines.append("\nالحدود: فحص محدود بأشهر 100 منفذ TCP، بلا استغلال ولا سكربتات اقتحامية.")
+    if (req.get("ports_profile") or "quick") == "extended":
+        lines.append("\nالحدود: فحص موسّع بأشهر 1000 منفذ TCP (بمهلة قصوى "
+                     "300 ثانية)، بلا استغلال ولا سكربتات اقتحامية.")
+    else:
+        lines.append("\nالحدود: فحص محدود بأشهر 100 منفذ TCP، بلا استغلال ولا سكربتات اقتحامية.")
     return "\n".join(lines)
 
 
@@ -1236,6 +1273,8 @@ MAIN_KB = kb([
     [("🪪 بطاقة حساب تيليجرام", "tg_card")],
     [("📱 بطاقة رقم هاتف", "phone_card")],
     [("🔍 بحث عميق في IP", "ip_deep")],
+    [("🌐 بطاقة نطاق فورية", "domain_card")],
+    [("📧 تدقيق بريد", "email_audit")],
     [("🎓 ركن التدريب", "training")],
     [("📚 مكتبة الأوامر", "library"), ("📊 بطاقة تقدّمي", "my_progress")],
     [("📋 طلباتي", "my_requests"), ("🩺 حالة المحرك", "health")],
@@ -3111,6 +3150,370 @@ def ip_deep_lookup(text):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- passive domain tools (v12.5)
+# Instant domain card + standalone email-security audit. Same doctrine
+# as the deep IP card: public-record reads over HTTPS only — RDAP for
+# registration data, DNS-over-HTTPS (dns.google) for the DNS picture
+# and the mail records, and crt.sh certificate-transparency logs for
+# the site's TLS certificate basics. No connection to the target, no
+# crawling, no port probing, no engine permit, no approval gate. Every
+# source failure is reported as a failure — never dressed up as an
+# absent record, and nothing is inferred or fabricated.
+
+def _doh_query(name, rtype):
+    """One DNS-over-HTTPS query via Google's public resolver. Returns
+    the answer data strings (empty list when the name/record does not
+    exist), or None when the lookup itself failed — callers must
+    distinguish 'failed' from 'absent'."""
+    try:
+        d = _bot_get_json(
+            f"https://dns.google/resolve?name={name}&type={rtype}")
+    except Exception:
+        return None
+    if not isinstance(d, dict) or "Status" not in d:
+        return None
+    if d.get("Status") not in (0, 3):  # NOERROR / NXDOMAIN carry answers
+        return None
+    out = []
+    for ans in d.get("Answer") or []:
+        data = ans.get("data")
+        if isinstance(data, str) and data.strip():
+            out.append(data.strip())
+    return out
+
+
+def _doh_txt(name):
+    """TXT records with their quoted chunks joined, or None on failure."""
+    raw = _doh_query(name, "TXT")
+    if raw is None:
+        return None
+    out = []
+    for item in raw:
+        chunks = re.findall(r'"([^"]*)"', item)
+        out.append("".join(chunks) if chunks else item)
+    return out
+
+
+def _domain_rdap(domain):
+    """Registration data from RDAP (registrar, dates, status,
+    nameservers). None when the lookup failed or answered empty."""
+    try:
+        d = _bot_get_json(f"https://rdap.org/domain/{domain}", timeout=15)
+    except Exception:
+        return None
+    if not isinstance(d, dict) or d.get("errorCode"):
+        return None
+    info = {}
+    for ev in d.get("events") or []:
+        if ev.get("eventAction") == "registration" and ev.get("eventDate"):
+            info["created"] = str(ev["eventDate"])[:10]
+        elif ev.get("eventAction") == "expiration" and ev.get("eventDate"):
+            info["expires"] = str(ev["eventDate"])[:10]
+    if d.get("status"):
+        info["status"] = [str(s) for s in d["status"]][:6]
+    for ent in d.get("entities") or []:
+        if "registrar" in (ent.get("roles") or []):
+            vcard = ent.get("vcardArray") or []
+            if len(vcard) > 1 and isinstance(vcard[1], list):
+                for item in vcard[1]:
+                    if item and item[0] == "fn" and len(item) > 3:
+                        info["registrar"] = str(item[3])[:120]
+            break
+    ns = [n.get("ldhName") for n in d.get("nameservers") or []
+          if isinstance(n, dict) and n.get("ldhName")]
+    if ns:
+        info["nameservers"] = ns[:6]
+    return info or None
+
+
+def _domain_cert(domain):
+    """Most recent certificate for the domain from the crt.sh
+    transparency logs — a public-record read; the bot never connects
+    to the site itself. None when unavailable or nothing published."""
+    try:
+        d = _bot_get_json(f"https://crt.sh/?q={domain}&output=json",
+                          timeout=20)
+    except Exception:
+        return None
+    if not isinstance(d, list) or not d:
+        return None
+    latest = max(d, key=lambda e: e.get("not_before") or "")
+    info = {}
+    if latest.get("issuer_name"):
+        info["issuer"] = str(latest["issuer_name"])[:120]
+    if latest.get("not_before"):
+        info["not_before"] = str(latest["not_before"])[:10]
+    if latest.get("not_after"):
+        info["not_after"] = str(latest["not_after"])[:10]
+    if latest.get("common_name"):
+        info["common_name"] = str(latest["common_name"])[:120]
+    return info or None
+
+
+# Same common-selector list the engine's full-assessment email audit
+# probes (main.py DKIM_SELECTORS), kept in step deliberately.
+DKIM_SELECTORS_BOT = ["google", "selector1", "selector2", "default",
+                      "mail", "k1", "s1", "smtp", "dkim", "mandrill",
+                      "amazonses", "protonmail", "zoho", "yandex"]
+
+_SPF_VERDICT_LABELS = {
+    "ok": "صارم (-all) ✅",
+    "softfail": "لين (~all)",
+    "weak": "ضعيف الإنهاء",
+    "dangerous": "⚠️ خطير — ‎+all‎ يسمح لأي خادم في العالم بالإرسال باسم النطاق",
+}
+
+
+def email_audit_data(domain):
+    """Mail-security posture from DoH reads only: MX, SPF, DMARC,
+    DKIM (common selectors), MTA-STS, TLS-RPT. Verdict rules mirror
+    the engine's email_security(): -all strict, ~all softfail,
+    anything else weak — with +all called out as dangerous. Each
+    section carries its own state: present / absent / unknown
+    (lookup failed) — a failure is never reported as absence."""
+    out = {"domain": domain}
+    mx_raw = _doh_query(domain, "MX")
+    out["mx_failed"] = mx_raw is None
+    out["mx"] = sorted(x.rstrip(".") for x in (mx_raw or []))[:6]
+    txt = _doh_txt(domain)
+    out["txt_failed"] = txt is None
+    spf_records = [t for t in (txt or []) if t.lower().startswith("v=spf1")]
+    if txt is None:
+        out["spf"] = {"state": "unknown"}
+    elif spf_records:
+        record = spf_records[0]
+        low = record.lower()
+        if "+all" in low:
+            verdict = "dangerous"
+        elif "-all" in low:
+            verdict = "ok"
+        elif "~all" in low:
+            verdict = "softfail"
+        else:
+            verdict = "weak"
+        out["spf"] = {"state": "present", "record": record[:250],
+                      "verdict": verdict}
+    else:
+        out["spf"] = {"state": "absent"}
+    dmarc_txt = _doh_txt(f"_dmarc.{domain}")
+    if dmarc_txt is None:
+        out["dmarc"] = {"state": "unknown"}
+    else:
+        recs = [t for t in dmarc_txt
+                if "v=dmarc1" in t.lower().replace(" ", "")]
+        if recs:
+            record = recs[0]
+            m = re.search(r"p\s*=\s*(none|quarantine|reject)",
+                          record.lower())
+            pm = re.search(r"pct\s*=\s*(\d+)", record.lower())
+            out["dmarc"] = {"state": "present", "record": record[:250],
+                            "policy": m.group(1) if m else "unknown",
+                            "pct": int(pm.group(1)) if pm else 100}
+        else:
+            out["dmarc"] = {"state": "absent"}
+    found, dkim_failed = [], False
+    for sel in DKIM_SELECTORS_BOT:
+        recs = _doh_txt(f"{sel}._domainkey.{domain}")
+        if recs is None:
+            dkim_failed = True
+        elif recs:
+            found.append(sel)
+    out["dkim"] = {"found": found, "checked": len(DKIM_SELECTORS_BOT),
+                   "failed": dkim_failed}
+    sts = _doh_txt(f"_mta-sts.{domain}")
+    out["mta_sts"] = None if sts is None else any(
+        t.lower().startswith("v=stsv1") for t in sts)
+    rpt = _doh_txt(f"_smtp._tls.{domain}")
+    out["tls_rpt"] = None if rpt is None else any(
+        "v=tlsrptv1" in t.lower().replace(" ", "") for t in rpt)
+    return out
+
+
+def _email_verdict_line(a):
+    """One-line overall verdict, consistent with the full-assessment
+    email section's wording."""
+    if a["mx_failed"] and a["txt_failed"]:
+        return ("⚠️ الحكم العام: تعذّر إكمال التدقيق (فشلت استعلامات "
+                "DNS) — أعد المحاولة لاحقاً.")
+    if not a["mx"] and not a["mx_failed"]:
+        return ("ℹ️ الحكم العام: النطاق لا يستقبل بريداً (لا سجلات MX) "
+                "— بنود حماية البريد لا تنطبق عملياً.")
+    spf = a["spf"]
+    spf_key = spf.get("verdict") if spf.get("state") == "present" \
+        else spf.get("state")
+    dmarc = a["dmarc"]
+    dmarc_key = dmarc.get("policy") if dmarc.get("state") == "present" \
+        else dmarc.get("state")
+    if spf_key == "ok" and dmarc_key in ("reject", "quarantine") \
+            and a["dkim"]["found"]:
+        return ("🟢 الحكم العام: وضع بريد قوي — SPF صارم وDMARC فعّال "
+                "ومفاتيح DKIM معلنة.")
+    if spf_key in ("absent", "dangerous") or dmarc_key == "absent":
+        return ("🔴 الحكم العام: حماية بريد ضعيفة — النطاق معرّض "
+                "لانتحال البريد المرسل باسمه.")
+    return ("🟡 الحكم العام: حماية بريد جزئية — بنود ناقصة أو لينة "
+            "تستحق التقوية.")
+
+
+def _email_section_lines(a, detailed=False):
+    """SPF / DMARC / DKIM lines shared by the domain card summary and
+    the standalone audit (detailed adds records and the MTA-STS /
+    TLS-RPT / DKIM-absence caveats)."""
+    lines = []
+    has_mx = bool(a["mx"])
+    spf = a["spf"]
+    if spf.get("state") == "unknown":
+        lines.append("  SPF: ⚠️ تعذّر الاستعلام الآن (فشل مصدر DNS) — "
+                     "لا حكم على هذا البند")
+    elif spf.get("state") == "present":
+        label = _SPF_VERDICT_LABELS.get(spf.get("verdict"),
+                                        spf.get("verdict"))
+        lines.append(f"  SPF: موجود — {label}")
+        if detailed:
+            lines.append(f"    السجل: {spf.get('record')}")
+    elif has_mx:
+        lines.append("  SPF: ❌ غائب — أي شخص يستطيع إرسال بريد "
+                     "منتحلاً نطاقك")
+    else:
+        lines.append("  SPF: غير موجود (ولا سجلات MX)")
+    dmarc = a["dmarc"]
+    if dmarc.get("state") == "unknown":
+        lines.append("  DMARC: ⚠️ تعذّر الاستعلام الآن — لا حكم على "
+                     "هذا البند")
+    elif dmarc.get("state") == "present":
+        line = f"  DMARC: موجود — السياسة p={dmarc.get('policy')}"
+        if dmarc.get("pct", 100) != 100:
+            line += f" (تُطبق على {dmarc['pct']}% من الرسائل فقط)"
+        lines.append(line)
+        if detailed:
+            lines.append(f"    السجل: {dmarc.get('record')}")
+    elif has_mx:
+        lines.append("  DMARC: ❌ غائب — لا حماية من انتحال النطاق")
+    else:
+        lines.append("  DMARC: غير موجود (ولا سجلات MX)")
+    dkim = a["dkim"]
+    if dkim["found"]:
+        lines.append("  DKIM: مفاتيح معلنة للمحددات: "
+                     + ", ".join(dkim["found"]))
+    elif has_mx:
+        lines.append(f"  DKIM: لم يُعثر على مفاتيح بين "
+                     f"{dkim['checked']} محدداً شائعاً فُحص")
+        if detailed:
+            lines.append("    ملاحظة: الغياب من قائمة المحددات الشائعة "
+                         "ليس دليلاً قاطعاً على عدم وجود DKIM "
+                         "بمحددات أخرى.")
+    if dkim["failed"] and detailed:
+        lines.append("    ⚠️ تعذّر استعلام بعض المحددات — نتيجة DKIM "
+                     "قد تكون ناقصة.")
+    if detailed:
+        for key, label in (("mta_sts", "MTA-STS"), ("tls_rpt", "TLS-RPT")):
+            val = a.get(key)
+            if val is None:
+                lines.append(f"  {label}: ⚠️ تعذّر الاستعلام الآن")
+            else:
+                lines.append(f"  {label}: {'موجود' if val else 'غير موجود'}")
+    return lines
+
+
+def email_audit_lookup(text):
+    """Standalone email-security audit card for one domain — passive
+    DoH reads only, one verdict per item plus an overall verdict."""
+    try:
+        domain = validate_host(text)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    a = email_audit_data(domain)
+    lines = [f"📧 تدقيق أمان البريد — {domain}"]
+    if a["mx_failed"]:
+        lines.append("  MX: ⚠️ تعذّر استعلام سجلات MX الآن (فشل مصدر "
+                     "DNS) — لا حكم على استقبال البريد")
+    elif a["mx"]:
+        lines.append("  خوادم الاستقبال (MX):")
+        for mx in a["mx"]:
+            lines.append(f"    • {mx}")
+    else:
+        lines.append("  MX: لا سجلات — النطاق لا يستقبل بريداً")
+    lines.extend(_email_section_lines(a, detailed=True))
+    lines.append(_email_verdict_line(a))
+    lines.append("ملاحظة: تدقيق سلبي فوري من سجلات DNS العامة عبر "
+                 "DNS-over-HTTPS لحظة الطلب — بلا أي اتصال بخوادم "
+                 "النطاق نفسه.")
+    return "\n".join(lines)
+
+
+def domain_card_lookup(text):
+    """Instant passive card for one domain: RDAP registration, the
+    DNS picture via DoH, a mail-security summary, and the site's TLS
+    certificate basics from crt.sh transparency logs."""
+    try:
+        domain = validate_host(text)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    lines = [f"🌐 بطاقة نطاق فورية — {domain}"]
+    rdap = _domain_rdap(domain)
+    lines.append("\n📋 التسجيل (RDAP):")
+    if rdap is None:
+        lines.append("  ⚠️ تعذّر جلب بيانات التسجيل الآن — لا حكم "
+                     "على هذا البند.")
+    else:
+        shown = False
+        if rdap.get("registrar"):
+            lines.append(f"  المسجّل: {rdap['registrar']}")
+            shown = True
+        if rdap.get("created"):
+            lines.append(f"  تاريخ الإنشاء: {rdap['created']}")
+            shown = True
+        if rdap.get("expires"):
+            lines.append(f"  انتهاء التسجيل: {rdap['expires']}")
+            shown = True
+        if rdap.get("status"):
+            lines.append("  الحالة: " + "، ".join(rdap["status"]))
+            shown = True
+        if rdap.get("nameservers"):
+            lines.append("  خوادم الأسماء: "
+                         + "، ".join(rdap["nameservers"]))
+            shown = True
+        if not shown:
+            lines.append("  ورد ردّ RDAP بلا بنود قابلة للعرض.")
+    lines.append("\n🧭 صورة DNS (عبر DoH):")
+    sections, dns_failed = [], []
+    for rtype in ("A", "AAAA", "NS", "MX", "SOA", "CAA"):
+        recs = _doh_query(domain, rtype)
+        if recs is None:
+            dns_failed.append(rtype)
+        elif recs:
+            shown = [r.rstrip(".") for r in recs[:5]]
+            extra = f" (+{len(recs) - 5} أخرى)" if len(recs) > 5 else ""
+            sections.append(f"  {rtype}: " + "، ".join(shown) + extra)
+    lines.extend(sections)
+    if dns_failed:
+        lines.append("  ⚠️ تعذّرت استعلامات: " + ", ".join(dns_failed))
+    if not sections and not dns_failed:
+        lines.append("  لا سجلات ظاهرة في الأنواع الأساسية.")
+    a = email_audit_data(domain)
+    lines.append("\n📧 أمان البريد (ملخّص — التفاصيل في «تدقيق بريد»):")
+    lines.extend(_email_section_lines(a))
+    lines.append("  " + _email_verdict_line(a))
+    cert = _domain_cert(domain)
+    lines.append("\n🔐 شهادة TLS (سجلّات شفافية crt.sh):")
+    if cert is None:
+        lines.append("  ⚠️ تعذّر جلب بيانات الشهادة الآن، أو لا "
+                     "شهادات منشورة لهذا النطاق.")
+    else:
+        if cert.get("issuer"):
+            lines.append(f"  الجهة المصدِرة: {cert['issuer']}")
+        if cert.get("common_name"):
+            lines.append(f"  الاسم الشائع: {cert['common_name']}")
+        if cert.get("not_before") or cert.get("not_after"):
+            lines.append(f"  الصلاحية: {cert.get('not_before', '?')} "
+                         f"← {cert.get('not_after', '?')}")
+    lines.append("\nملاحظة: بطاقة سلبية فورية من سجلّات عامة (RDAP "
+                 "وDNS-over-HTTPS وسجلّات شفافية الشهادات) لحظة الطلب "
+                 "— بلا أي اتصال بالموقع نفسه؛ الفحص النشط يبقى "
+                 "بموافقة الأدمن كالمعتاد.")
+    return "\n".join(lines)
+
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user = msg.get("from", {})
@@ -3174,10 +3577,11 @@ def handle_message(msg):
             proof_text = msg.get("caption") or "صورة إثبات مرفقة"
         elif text and text not in ("تخطي", "skip"):
             proof_text = text[:1000]
-        state.update(step="await_ports", proof_file_id=proof_file_id,
+        state.update(step="await_profile", proof_file_id=proof_file_id,
                      proof_text=proof_text)
-        send(chat_id, "اختر حجم الفحص:", kb([
-            [("10 منافذ", "ports:10"), ("50 منفذاً", "ports:50"), ("100 منفذ", "ports:100")]]))
+        send(chat_id, "اختر ملف فحص المنافذ:", kb([
+            [("⚡ سريع (أهم 100)", "profile:quick")],
+            [("🔬 موسّع (أهم 1000)", "profile:extended")]]))
         return
     if state and state["step"] == "o_await_host":
         try:
@@ -3431,6 +3835,24 @@ def handle_message(msg):
             card = f"❌ تعذّر إكمال البحث: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
+    if state and state["step"] == "dom_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ جلب بطاقة النطاق من السجلّات العامة…")
+        try:
+            card = domain_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال البطاقة: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "mail_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ تدقيق أمان بريد النطاق…")
+        try:
+            card = email_audit_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التدقيق: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
     if state and state["step"] == "sca_await_file":
         filename, data = None, None
         if msg.get("document"):
@@ -3654,7 +4076,10 @@ def notify_admin(req):
         target_line = f"الهدف: {req['ip']}"
     else:
         title = "🔔 طلب فحص جديد بانتظار قرارك\n"
-        scope_line = f"المنافذ: {req['top_ports']}"
+        profile_label = ("🔬 موسّع (أهم 1000)"
+                         if (req.get("ports_profile") or "quick") == "extended"
+                         else "⚡ سريع")
+        scope_line = f"المنافذ: {req['top_ports']} — {profile_label}"
         target_line = f"الهدف: {req['ip']}"
     send(ADMIN_ID,
          title
@@ -3675,6 +4100,29 @@ def notify_admin(req):
                    caption=f"إثبات تصريح الطلب {req['id'][:8]} للهدف {req['ip']}")
             except Exception as exc:
                 print("proof forward error:", exc)
+
+
+def _create_ip_request(chat_id, user, state, top_ports, ports_profile):
+    """Create the basic IP-scan request once the requester has picked
+    a ports profile. The profile is stored on the request, shown to
+    the admin in notify_admin(), and later bound into the scan permit
+    (create_scan_permit) so it cannot change after approval."""
+    req = {
+        "id": uuid.uuid4().hex, "user_id": user.get("id"),
+        "username": user.get("username") or user.get("first_name", "?"),
+        "ip": state["ip"], "auth_ref": state["auth_ref"],
+        "proof_file_id": state.get("proof_file_id"),
+        "proof_text": state.get("proof_text"),
+        "top_ports": top_ports, "ports_profile": ports_profile,
+        "status": "pending",
+        "created_at": time.time(),
+        "expires_at": time.time() + APPROVAL_TTL_HOURS * 3600,
+    }
+    save_request(req)
+    STATE.pop(chat_id, None)
+    send(chat_id, f"⏳ تم إنشاء الطلب {req['id'][:8]} للهدف {req['ip']}.\n"
+                  "لن يبدأ أي فحص قبل موافقة الأدمن. ستصلك النتيجة هنا.")
+    notify_admin(req)
 
 
 def handle_callback(cb):
@@ -3744,6 +4192,20 @@ def handle_callback(cb):
                       "وسمعة البريد.\nبحث سلبي فوري من سجلّات عامة — "
                       "الفحص النشط المباشر بموافقة الأدمن من «طلب "
                       "فحص جديد».")
+    elif data == "domain_card":
+        STATE[chat_id] = {"step": "dom_await_domain"}
+        send(chat_id, "🌐 بطاقة نطاق فورية: أرسل اسم النطاق (مثال: "
+                      "example.com) وسأجلب بطاقته من السجلّات العامة: "
+                      "بيانات التسجيل (RDAP)، صورة DNS، ملخّص أمان "
+                      "البريد، وأساسيات شهادة TLS من سجلّات الشفافية.\n"
+                      "بحث سلبي فوري — بلا أي اتصال بالموقع نفسه.")
+    elif data == "email_audit":
+        STATE[chat_id] = {"step": "mail_await_domain"}
+        send(chat_id, "📧 تدقيق أمان البريد: أرسل اسم النطاق (مثال: "
+                      "example.com) وسأدقّق من سجلات DNS العامة: خوادم "
+                      "MX، وSPF، وDMARC، وDKIM، وMTA-STS/TLS-RPT — مع "
+                      "حكم واضح لكل بند وحكم عام.\n"
+                      "تدقيق سلبي فوري عبر DNS-over-HTTPS.")
     elif data == "phone_card":
         STATE[chat_id] = {"step": "phone_await_number"}
         send(chat_id, "📱 بطاقة رقم هاتف: أرسل الرقم بالصيغة الدولية "
@@ -3923,27 +4385,27 @@ def handle_callback(cb):
         else:
             state.update(step="o_await_cookie")
             send(chat_id, COOKIE_PROMPT)
+    elif data.startswith("profile:"):
+        state = STATE.get(chat_id)
+        if not state or state.get("step") != "await_profile":
+            send(chat_id, "انتهت الجلسة، ابدأ من جديد بـ /start")
+            return
+        profile = data.split(":", 1)[1]
+        if profile == "extended":
+            _create_ip_request(chat_id, user, state, 1000, "extended")
+        else:
+            state.update(step="await_ports", profile="quick")
+            send(chat_id, "اختر حجم الفحص:", kb([
+                [("10 منافذ", "ports:10"), ("50 منفذاً", "ports:50"),
+                 ("100 منفذ", "ports:100")]]))
     elif data.startswith("ports:"):
         state = STATE.get(chat_id)
         if not state or state.get("step") != "await_ports":
             send(chat_id, "انتهت الجلسة، ابدأ من جديد بـ /start")
             return
         top_ports = int(data.split(":")[1])
-        req = {
-            "id": uuid.uuid4().hex, "user_id": user.get("id"),
-            "username": user.get("username") or user.get("first_name", "?"),
-            "ip": state["ip"], "auth_ref": state["auth_ref"],
-            "proof_file_id": state.get("proof_file_id"),
-            "proof_text": state.get("proof_text"),
-            "top_ports": top_ports, "status": "pending",
-            "created_at": time.time(),
-            "expires_at": time.time() + APPROVAL_TTL_HOURS * 3600,
-        }
-        save_request(req)
-        STATE.pop(chat_id, None)
-        send(chat_id, f"⏳ تم إنشاء الطلب {req['id'][:8]} للهدف {req['ip']}.\n"
-                      "لن يبدأ أي فحص قبل موافقة الأدمن. ستصلك النتيجة هنا.")
-        notify_admin(req)
+        _create_ip_request(chat_id, user, state, top_ports,
+                           state.get("profile", "quick"))
     elif data.startswith(("approve:", "reject:")):
         if user.get("id") != ADMIN_ID:
             send(chat_id, "🚫 هذا القرار للأدمن فقط.")
@@ -3976,6 +4438,8 @@ def handle_callback(cb):
                 else "التقييم الشامل قد يستغرق حتى ١٥ دقيقة…" if kind == "full"
                 else "العميق قد يستغرق حتى ٢٥ دقيقة…" if is_web and req.get("deep")
                 else "قد يستغرق حتى عشر دقائق…" if is_web
+                else "الفحص الموسّع قد يستغرق حتى ست دقائق…"
+                if (req.get("ports_profile") or "quick") == "extended"
                 else "قد يستغرق حتى دقيقتين…"))
         try:
             if kind == "unified":
