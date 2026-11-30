@@ -403,7 +403,7 @@ class JwtTests(unittest.TestCase):
 
 class WiringTests(unittest.TestCase):
     def test_version_and_menu(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.9")
+        self.assertEqual(bot.BOT_VERSION, "v12.10")
         callbacks = {btn["callback_data"]
                      for row in bot.MAIN_KB["inline_keyboard"]
                      for btn in row}
