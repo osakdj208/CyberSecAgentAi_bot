@@ -45,7 +45,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.3"
+BOT_VERSION = "v12.4"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية. "
@@ -97,11 +97,21 @@ CATALOG_NOTE = (
     "جوال من ip-api، وGreyNoise)، نطاقات مستضافة على العنوان، "
     "وسمعة بريد DNSBL — استخبارات سلبية من سجلّات عامة فقط، بلا أي "
     "فحص نشط (الفحص المباشر يبقى بموافقة الأدمن). "
-    "(12) ركن التدريب: دليل إرشادي لمسار لعبة OverTheWire Bandit "
-    "التعليمية العامة (مستويات ٠–٩: هدف كل مستوى ومفهومه والأوامر "
-    "الجديرة بالتعلّم) + تتبّع تقدّم يُصرّح به المستخدم بنفسه — "
-    "إرشاد ومحتوى فقط: البوت لا يتصل بخادم اللعبة ولا ينفّذ أي أمر "
-    "ولا يطلب أو يخزّن أي كلمة مرور. "
+    "(12) ركن التدريب: أدلة إرشادية لمسارات ألعاب OverTheWire "
+    "التعليمية العامة — Bandit لمهارات لينكس وسطر الأوامر (مستويات "
+    "٠–٩)، وNatas لأساسيات أمن الويب، وKrypton لأساسيات التشفير "
+    "الكلاسيكي: هدف كل مستوى ومفهومه والأوامر الجديرة بالتعلّم + "
+    "تتبّع تقدّم لكل لعبة يُصرّح به المستخدم بنفسه — إرشاد ومحتوى "
+    "فقط: البوت لا يتصل بخوادم الألعاب ولا ينفّذ أي أمر ولا يطلب "
+    "أو يخزّن أي كلمة مرور (تظهر فقط بيانات الدخول العامة التي "
+    "ينشرها OverTheWire نفسه لبداية كل لعبة). "
+    "(13) مكتبة الأوامر: مرجع عربي قابل للتصفّح في ست فئات "
+    "(ملفات ومجلدات، عرض النصوص، بحث وتصفية، شبكات واتصال، ضغط "
+    "وترميز، صلاحيات ونظام) — لكل أمر شرح مبسّط ومثال حيّ وتنبيه "
+    "عند الحاجة، محتوى ثابت فقط بلا أي تنفيذ. "
+    "(14) بطاقة تقدّمي: ملخص المستخدم من سجلات البوت المحفوظة "
+    "فقط — تقدّمه في ألعاب التدريب وعدد طلبات فحصه وحالاتها "
+    "وتاريخ أول طلب — بلا أي أرقام مختلقة. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -146,10 +156,34 @@ def db():
     )
     conn.execute(
         """CREATE TABLE IF NOT EXISTS training_progress(
-               user_id INTEGER PRIMARY KEY, level INTEGER DEFAULT 0,
-               updated_at REAL)"""
+               user_id INTEGER, game TEXT DEFAULT 'bandit',
+               level INTEGER DEFAULT 0, updated_at REAL,
+               PRIMARY KEY (user_id, game))"""
     )
+    _migrate_training_progress(conn)
     return conn
+
+
+def _migrate_training_progress(conn):
+    """v12.4: training_progress is keyed per game. v12.3 rows were
+    Bandit-only (user_id PRIMARY KEY, no game column); carry them over
+    as game='bandit' so nobody loses declared progress."""
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(training_progress)")]
+    if "game" in cols:
+        return
+    conn.execute(
+        "ALTER TABLE training_progress RENAME TO training_progress_v123")
+    conn.execute(
+        """CREATE TABLE training_progress(
+               user_id INTEGER, game TEXT DEFAULT 'bandit',
+               level INTEGER DEFAULT 0, updated_at REAL,
+               PRIMARY KEY (user_id, game))""")
+    conn.execute(
+        "INSERT OR IGNORE INTO training_progress"
+        " (user_id, game, level, updated_at)"
+        " SELECT user_id, 'bandit', level, updated_at"
+        " FROM training_progress_v123")
+    conn.execute("DROP TABLE training_progress_v123")
 
 
 def enqueue_update(update):
@@ -1203,6 +1237,7 @@ MAIN_KB = kb([
     [("📱 بطاقة رقم هاتف", "phone_card")],
     [("🔍 بحث عميق في IP", "ip_deep")],
     [("🎓 ركن التدريب", "training")],
+    [("📚 مكتبة الأوامر", "library"), ("📊 بطاقة تقدّمي", "my_progress")],
     [("📋 طلباتي", "my_requests"), ("🩺 حالة المحرك", "health")],
     [("🧰 كتالوج الأدوات", "catalog")],
 ])
@@ -1318,36 +1353,42 @@ TRAINING_LEVELS = [
 ]
 
 
-def training_get_level(user_id):
-    """Self-declared Bandit progress: how many levels the user completed
-    (= the level they are currently on). 0 for a new or unknown user."""
+def training_get_level(user_id, game="bandit"):
+    """Self-declared progress in one game: how many levels the user
+    completed (= the level they are currently on). 0 for a new or
+    unknown user."""
     if not user_id:
         return 0
     with db() as c:
         row = c.execute(
-            "SELECT level FROM training_progress WHERE user_id=?",
-            (user_id,)).fetchone()
+            "SELECT level FROM training_progress WHERE user_id=? AND game=?",
+            (user_id, game)).fetchone()
     return int(row["level"]) if row else 0
 
 
-def training_set_level(user_id, level):
-    level = max(0, min(int(level), len(TRAINING_LEVELS)))
+def training_set_level(user_id, level, game="bandit"):
+    total = len(TRAINING_GAMES[game]["levels"])
+    level = max(0, min(int(level), total))
     with db() as c:
         c.execute(
-            "INSERT OR REPLACE INTO training_progress VALUES (?,?,?)",
-            (user_id, level, time.time()))
+            "INSERT OR REPLACE INTO training_progress"
+            " (user_id, game, level, updated_at) VALUES (?,?,?,?)",
+            (user_id, game, level, time.time()))
     return level
 
 
-def training_mark_done(user_id, level):
+def training_mark_done(user_id, level, game="bandit"):
     """Mark level `level` as completed; progress only moves forward."""
     return training_set_level(
-        user_id, max(training_get_level(user_id), int(level) + 1))
+        user_id, max(training_get_level(user_id, game), int(level) + 1), game)
 
 
 def training_kb():
     return kb([
         [("📖 دليل المستويات", "tr_levels"), ("📈 تقدّمي", "tr_progress")],
+        [("🌐 Natas — أمن الويب", "tg_home:natas"),
+         ("🔐 Krypton — التشفير", "tg_home:krypton")],
+        [("📊 بطاقة تقدّمي", "my_progress")],
         [("🏠 القائمة الرئيسية", "main_menu")],
     ])
 
@@ -1405,6 +1446,9 @@ def training_home_text(user_id):
         "أول حساب: bandit0 وكلمة مروره bandit0 (نقطة الدخول العامة "
         "للعبة)، والأمر:\n"
         f"ssh bandit0@{TRAINING_HOST} -p {TRAINING_PORT}\n\n"
+        "وفي الركن أيضاً مساران إرشاديان بنفس الحدود: 🌐 Natas "
+        "لأساسيات أمن الويب و🔐 Krypton لأساسيات التشفير الكلاسيكي "
+        "— زرّاهما في الأسفل.\n\n"
         + progress_line)
 
 
@@ -1431,6 +1475,644 @@ def training_progress_text(user_id):
             f"مستواك الحالي: {current} — {title}.\n"
             "التقدّم يُحفظ كما تُصرّح به بنفسك بزر «أنجزت هذا المستوى» "
             "في صفحة كل مستوى.")
+
+
+# ------------------------------------------------------- more games (v12.4)
+# Two more guidance-only OverTheWire paths next to Bandit, under the
+# exact same limits: the bot never connects, never executes, and never
+# asks for, receives, or stores any password. The only credentials
+# shown are the games' own publicly published entry points (natas0 /
+# natas0, and the Base64 string OverTheWire itself prints on the
+# Krypton level-0 page, which decodes to the krypton1 entry password).
+# Level content mirrors OverTheWire's public per-level documentation:
+# goal + concept + commands worth learning — never a level password.
+
+NATAS_LEVELS = [
+    {
+        "title": "كلمة المرور في مصدر الصفحة",
+        "goal": "كلمة مرور المستوى التالي مكتوبة داخل كود HTML للصفحة "
+                "نفسها (في تعليق داخل المصدر).",
+        "concept": "«عرض مصدر الصفحة» أول خطوة في فحص أي صفحة ويب: ما "
+                   "يصل إلى المتصفح يقرأه أي زائر.",
+        "commands": ["Ctrl+U لعرض المصدر في المتصفح",
+                     "curl -u natas0:natas0 http://natas0.natas.labs.overthewire.org"],
+    },
+    {
+        "title": "حين تُعطَّل القائمة",
+        "goal": "كلمة المرور في مصدر الصفحة أيضاً، لكن جافاسكربت تعطّل "
+                "قائمة الزر الأيمن التي تفتح المصدر عادة.",
+        "concept": "تعطيل واجهة المستخدم لا يحمي المحتوى: المصدر يبقى "
+                   "متاحاً دائماً عبر أدوات المتصفح أو curl.",
+        "commands": ["اكتب view-source: قبل العنوان في شريط المتصفح",
+                     "أو اجلب الصفحة بـ curl كما في المستوى السابق"],
+    },
+    {
+        "title": "مجلد الملفات المكشوف",
+        "goal": "في الصفحة ملف صورة، وتصفّح مجلد الملفات الذي جاءت منه "
+                "يكشف ملفاً نصياً فيه كلمة المرور.",
+        "concept": "قوائم المجلدات المكشوفة (Directory Listing) تسرّب "
+                   "أسماء الملفات ومحتوياتها لأي زائر.",
+        "commands": ["افتح مسار /files/ في المتصفح",
+                     "curl -u <المستخدم>:<كلمة المرور> <رابط المستوى>/files/"],
+    },
+    {
+        "title": "خريطة الممنوعات",
+        "goal": "ملف robots.txt في جذر الموقع يدلّ على مجلد «سرّي» ممنوع "
+                "على العناكب — داخله ملف فيه كلمة المرور.",
+        "concept": "robots.txt يعلن للعناكب ما يجب تجنّبه، فيعلن في "
+                   "الوقت نفسه لأي قارئ أين ينظر.",
+        "commands": ["افتح /robots.txt في المتصفح",
+                     "ثم افتح المسار الممنوع المذكور فيه"],
+    },
+    {
+        "title": "من أين جئت؟",
+        "goal": "الصفحة ترفض الدخول إلا إذا جئت من عنوان محدد تخبرك به "
+                "هي نفسها — عدّل ترويسة Referer لتطابقه.",
+        "concept": "ترويسة Referer يرسلها المتصفح ويمكن تزويرها بأدوات "
+                   "مثل curl؛ لذلك لا تصلح أساساً للحماية.",
+        "commands": ["curl -e <العنوان المطلوب> -u <المستخدم>:<كلمة المرور> <رابط المستوى>"],
+    },
+    {
+        "title": "كوكي «مسجّل الدخول»",
+        "goal": "الصفحة تقول إنك «مستخدم عادي» بناءً على كوكي اسمها "
+                "loggedin قيمتها 0 — اجعلها 1.",
+        "concept": "الكوكيز بيانات محفوظة عند العميل؛ حين يثق بها الخادم "
+                   "دون تحقق يستطيع الزائر تعديلها بأدوات المطور.",
+        "commands": ["أدوات المطور ← Application ← Cookies ثم عدّل القيمة",
+                     "curl -b loggedin=1 -u <المستخدم>:<كلمة المرور> <رابط المستوى>"],
+    },
+    {
+        "title": "السرّ داخل الكود",
+        "goal": "نموذج يطلب «سرّاً»، وكود الصفحة معروض وفيه ملف مضمّن "
+                "(includes/secret.inc) يحمل السرّ نفسه.",
+        "concept": "عرض كود المصدر للزوار يكشف ملفات مضمّنة ومسارات "
+                   "داخلية كان يجب أن تبقى على الخادم.",
+        "commands": ["افتح رابط «view sourcecode» في الصفحة",
+                     "ثم افتح مسار الملف المضمّن المذكور في الكود"],
+    },
+    {
+        "title": "معامل يفتح الملفات",
+        "goal": "صفحتا home وabout تُعرضان عبر معامل page=، وكلمة المرور "
+                "في ملف النظام /etc/natas_webpass/natas8 — اجعل المعامل "
+                "يشير إليه.",
+        "concept": "تضمين الملفات المحلية (LFI): تمرير مسار ملف إلى "
+                   "معامل يُضمَّن في الصفحة دون تحقق يفتح ملفات الخادم.",
+        "commands": ["جرّب ?page=home ثم ?page=about ولاحظ تغيّر المحتوى",
+                     "ثم ?page=/etc/natas_webpass/natas8"],
+    },
+    {
+        "title": "فكّ الترميز المتسلسل",
+        "goal": "نموذج «سرّ» آخر وكوده معروض: السرّ مخزّن بعد ترميزه "
+                "بتسلسل معلن (عكس النص ثم Base64 ثم Hex) — فكّ السلسلة "
+                "بالترتيب العكسي.",
+        "concept": "الترميز ليس تشفيراً: أي سلسلة ترميزات معروفة الخطوات "
+                   "تُفكّ خطوة بخطوة، ولا سرّية فيها.",
+        "commands": ["اقرأ دالة encodeSecret في الكود المعروض",
+                     "xxd -r -p لفك الـHex", "base64 -d لفك Base64",
+                     "rev لعكس النص"],
+    },
+]
+
+KRYPTON_LEVELS = [
+    {
+        "title": "فكّ Base64",
+        "goal": "صفحة اللعبة تنشر سلسلة Base64؛ فكّ ترميزها لتحصل على "
+                "كلمة مرور الدخول إلى krypton1 عبر SSH.",
+        "concept": "Base64 صيغة ترميز للنقل لا تشفير؛ تُفكّ بأمر واحد "
+                   "ومتاح للجميع.",
+        "commands": ["echo S1JZUFRPTklTR1JFQVQ= | base64 -d",
+                     "ssh krypton1@krypton.labs.overthewire.org -p 2231"],
+    },
+    {
+        "title": "شيفرة الإزاحة ROT13",
+        "goal": "في مجلد /krypton/krypton1 ملف شرح وملف «keyfile» فيه "
+                "كلمة مرور المستوى التالي مشفّرة بإزاحة أبجدية ثابتة.",
+        "concept": "شيفرة قيصر تدوّر الأبجدية بعدد ثابت من المواضع؛ "
+                   "أمر tr يدوّر الحروف بالمقابل.",
+        "commands": ["cd /krypton/krypton1", "cat README",
+                     "cat keyfile | tr 'A-Za-z' 'N-ZA-Mn-za-m'"],
+    },
+    {
+        "title": "المشفّر الجاهز على الخادم",
+        "goal": "في /krypton/krypton2 برنامج «encrypt» يشفّر أي نص بشيفرة "
+                "قيصر بمفتاح ثابت، وملف كلمة المرور مشفّر بالمفتاح نفسه؛ "
+                "أدخل للمشفّر نصاً تعرفه لتستنتج الإزاحة ثم فكّ الملف.",
+        "concept": "هجوم النصّ المعروف (Known Plaintext): إدخال الأبجدية "
+                   "كاملة إلى المشفّر يكشف إزاحته مباشرة.",
+        "commands": ["mkdir /tmp/<اسم-يصعب-تخمينه> ثم cd إليه",
+                     "echo ABCDEFGHIJKLMNOPQRSTUVWXYZ | /krypton/krypton2/encrypt",
+                     "tr بالإزاحة المعكوسة على ملف كلمة المرور"],
+    },
+    {
+        "title": "تحليل التكرار",
+        "goal": "في /krypton/krypton3 عدة ملفات مشفّرة بشيفرة إبدال "
+                "أحادية وملف كلمة المرور مشفّر مثلها؛ حلّل تكرار الحروف "
+                "في النصوص الكبيرة وقارنه بتكرار الإنجليزية المعروف "
+                "لتبني جدول الإبدال.",
+        "concept": "تحليل التكرار (Frequency Analysis) يكسر الإبدال "
+                   "الأحادي، لأن توزيع الحروف بصمة ثابتة للّغة.",
+        "commands": ["cat found1 found2 found3 | fold -w1 | sort | uniq -c | sort -nr",
+                     "tr بجدول الإبدال المستنتَج على ملف كلمة المرور"],
+    },
+    {
+        "title": "فيجينير بمفتاح قصير",
+        "goal": "النصوص في /krypton/krypton4 مشفّرة بشيفرة فيجينير "
+                "بمفتاح طوله 6 أحرف؛ كل عمود سادس شيفرة قيصر مستقلة "
+                "تُكسر بتحليل التكرار وحده.",
+        "concept": "فيجينير ليست شيفرة واحدة بل عدة شيفرات قيصر متناوبة؛ "
+                   "معرفة طول المفتاح تحوّلها إلى مسائل قيصر منفصلة.",
+        "commands": ["افصل الأعمدة الستة (بأداة مثل cut أو سكربت قصير)",
+                     "حلّل تكرار كل عمود على حدة كما في المستوى السابق"],
+    },
+    {
+        "title": "فيجينير بمفتاح مجهول الطول",
+        "goal": "مثل المستوى السابق لكن طول المفتاح غير معروف (بين 3 "
+                "و30)؛ حدّد الطول أولاً إحصائياً، ثم اكسر الأعمدة واحداً "
+                "واحداً.",
+        "concept": "تحديد طول مفتاح فيجينير بمؤشر التطابق (Index of "
+                   "Coincidence) قبل تحليل التكرار هو خطوة الكسر "
+                   "الكلاسيكية.",
+        "commands": ["جرّب أطوالاً مرشّحة وقارن مؤشر التطابق لكل طول",
+                     "ثم تحليل تكرار لكل عمود كما تعلّمت"],
+    },
+]
+
+TRAINING_GAMES = {
+    "bandit": {
+        "name": "Bandit",
+        "levels": TRAINING_LEVELS,
+        "level_footer": "نفّذها بنفسك داخل جلستك على خادم اللعبة؛ كلمة "
+                        "مرور المستوى التالي تبقى عندك في ملاحظاتك "
+                        "الخاصة — لا ترسلها إلى البوت.",
+    },
+    "natas": {
+        "name": "Natas",
+        "levels": NATAS_LEVELS,
+        "intro": (
+            "🌐 مسار OverTheWire Natas — أمن الويب\n\n"
+            "لعبة تعليمية عامة من OverTheWire لتعلّم أساسيات أمن تطبيقات "
+            "الويب من جهة الخادم: مصدر الصفحات، robots.txt، ترويسات "
+            "HTTP، الكوكيز، تضمين الملفات، وفكّ الترميز. كل مستوى صفحة "
+            "ويب على عنوانها الخاص باسم مستخدم natasN، وكلمة مرور "
+            "المستوى التالي مخبّأة فيها خلف درس بسيط مقصود للتدريب.\n\n"
+            "تلعب من متصفحك أنت (أو curl من طرفيتك). دوري إرشادي فقط "
+            "كما في Bandit: لا أتصل بخادم اللعبة، ولا أنفّذ شيئاً، ولا "
+            "أطلب أو أخزّن أي كلمة مرور.\n\n"
+            "🔌 بيانات الدخول العامة (ينشرها OverTheWire نفسه):\n"
+            "العنوان: http://natas0.natas.labs.overthewire.org\n"
+            "اسم المستخدم: natas0 — كلمة المرور: natas0\n"),
+        "level_footer": "نفّذها بنفسك في متصفحك أو طرفيتك؛ كلمة مرور "
+                        "المستوى التالي تبقى عندك — لا ترسلها إلى البوت.",
+    },
+    "krypton": {
+        "name": "Krypton",
+        "levels": KRYPTON_LEVELS,
+        "intro": (
+            "🔐 مسار OverTheWire Krypton — التشفير الكلاسيكي\n\n"
+            "لعبة تعليمية عامة من OverTheWire في كسر الشيفرات الكلاسيكية "
+            "بيدك: Base64، شيفرة قيصر والإبدال، تحليل التكرار، فيجينير، "
+            "وتحديد طول المفتاح إحصائياً. ملفات كل مستوى في مجلد "
+            "/krypton/ على خادم اللعبة.\n\n"
+            "تلعب من طرفيتك أنت عبر SSH. دوري إرشادي فقط كما في "
+            "Bandit: لا أتصل بخادم اللعبة، ولا أنفّذ شيئاً، ولا أطلب "
+            "أو أخزّن أي كلمة مرور.\n\n"
+            "🔌 بيانات الدخول العامة (ينشرها OverTheWire نفسه في صفحة "
+            "المستوى ٠):\n"
+            "المضيف: krypton.labs.overthewire.org — المنفذ: 2231\n"
+            "أول حساب: krypton1، وكلمة مروره منشورة مشفّرةً بـBase64 "
+            "في صفحة اللعبة: S1JZUFRPTklTR1JFQVQ= — فكّها بنفسك في "
+            "المستوى ٠ من الدليل.\n"
+            "ssh krypton1@krypton.labs.overthewire.org -p 2231\n"),
+        "level_footer": "نفّذها بنفسك داخل جلستك على خادم اللعبة؛ كلمة "
+                        "مرور المستوى التالي تبقى عندك في ملاحظاتك "
+                        "الخاصة — لا ترسلها إلى البوت.",
+    },
+}
+
+
+def _game_progress_line(game, user_id):
+    current = training_get_level(user_id, game)
+    total = len(TRAINING_GAMES[game]["levels"])
+    if current >= total:
+        return f"📈 تقدّمك: 🏆 أكملت كل المستويات الـ{total} — أحسنت!"
+    if current:
+        return (f"📈 تقدّمك: أكملت {current} من {total} — "
+                f"مستواك الحالي: {current}")
+    return "📈 تقدّمك: لم تبدأ بعد — ابدأ بالمستوى ٠."
+
+
+def game_home_text(game, user_id):
+    return (TRAINING_GAMES[game]["intro"] + "\n"
+            + _game_progress_line(game, user_id))
+
+
+def game_kb(game):
+    return kb([
+        [("📖 دليل المستويات", f"tg_levels:{game}"),
+         ("📈 تقدّمي", f"tg_progress:{game}")],
+        [("🎓 ركن التدريب", "training")],
+    ])
+
+
+def game_levels_kb(game):
+    levels = TRAINING_GAMES[game]["levels"]
+    rows = []
+    for i in range(0, len(levels), 2):
+        row = [(f"المستوى {i}", f"tg_level:{game}:{i}")]
+        if i + 1 < len(levels):
+            row.append((f"المستوى {i + 1}", f"tg_level:{game}:{i + 1}"))
+        rows.append(row)
+    rows.append([(f"🏠 {TRAINING_GAMES[game]['name']}", f"tg_home:{game}")])
+    return kb(rows)
+
+
+def game_level_kb(game, level):
+    return kb([
+        [("✅ أنجزت هذا المستوى", f"tg_done:{game}:{level}")],
+        [("📖 كل المستويات", f"tg_levels:{game}"),
+         (f"🏠 {TRAINING_GAMES[game]['name']}", f"tg_home:{game}")],
+    ])
+
+
+def game_progress_kb(game, current):
+    rows = []
+    if current < len(TRAINING_GAMES[game]["levels"]):
+        rows.append([(f"▶️ افتح المستوى {current}",
+                      f"tg_level:{game}:{current}")])
+    rows.append([("🔁 إعادة تعيين تقدّمي", f"tg_reset:{game}")])
+    rows.append([(f"🏠 {TRAINING_GAMES[game]['name']}", f"tg_home:{game}")])
+    return kb(rows)
+
+
+def game_level_text(game, level):
+    g = TRAINING_GAMES[game]
+    item = g["levels"][level]
+    commands = "\n".join(f"• {c}" for c in item["commands"])
+    return (
+        f"🎓 {g['name']} — المستوى {level}: {item['title']}\n\n"
+        f"🎯 الهدف: {item['goal']}\n\n"
+        f"💡 المفهوم الجديد: {item['concept']}\n\n"
+        f"⌨️ أوامر جديرة بالتعلّم:\n{commands}\n\n"
+        + g["level_footer"])
+
+
+def game_progress_text(game, user_id):
+    g = TRAINING_GAMES[game]
+    current = training_get_level(user_id, game)
+    total = len(g["levels"])
+    if current >= total:
+        return (f"📈 تقدّمك في {g['name']}: 🏆 أكملت كل المستويات "
+                f"({total}). راجع أي مستوى من الدليل متى شئت.")
+    title = g["levels"][current]["title"]
+    return (f"📈 تقدّمك في {g['name']}: أكملت {current} من {total} "
+            f"مستويات.\nمستواك الحالي: {current} — {title}.\n"
+            "التقدّم يُحفظ كما تُصرّح به بنفسك بزر «أنجزت هذا المستوى» "
+            "في صفحة كل مستوى.")
+
+
+# ------------------------------------------------------ command library
+# Command Library (bot v12.4): a browsable Arabic reference for the
+# shell commands a beginner actually needs. Pure static content: no
+# execution, no network, no state — just curated explanations, one
+# concrete example each, and a common pitfall where one exists.
+
+LIBRARY_CATEGORIES = [
+    {
+        "title": "📁 ملفات ومجلدات",
+        "commands": [
+            {"cmd": "ls",
+             "what": "يعرض محتويات المجلد الحالي (أو أي مجلد تحدّده): "
+                     "أسماء الملفات والمجلدات الفرعية.",
+             "example": "ls -la",
+             "pitfall": "الملفات المخفية (التي تبدأ بنقطة) لا تظهر إلا "
+                        "بخيار -a، و-l يعرض التفاصيل."},
+            {"cmd": "cd",
+             "what": "يغيّر مجلد العمل الحالي الذي تُنفَّذ فيه أوامرك.",
+             "example": "cd /tmp",
+             "pitfall": "«cd ..» يرجع مستوى للأعلى، و«cd» وحدها تعيدك "
+                        "إلى مجلدك الرئيسي."},
+            {"cmd": "pwd",
+             "what": "يطبع المسار الكامل للمجلد الذي أنت فيه الآن.",
+             "example": "pwd"},
+            {"cmd": "mkdir",
+             "what": "ينشئ مجلداً جديداً بالاسم الذي تحدّده.",
+             "example": "mkdir -p work/notes",
+             "pitfall": "خيار -p ينشئ سلسلة المجلدات الأبوية كلها دفعة "
+                        "واحدة ولا يشتكي إن وُجدت."},
+            {"cmd": "cp",
+             "what": "ينسخ ملفاً إلى اسم أو مكان آخر ويبقي الأصل.",
+             "example": "cp file.txt copy.txt",
+             "pitfall": "نسخ مجلد كامل يحتاج خيار -r (تكراري)."},
+            {"cmd": "mv",
+             "what": "ينقل ملفاً إلى مكان آخر، أو يعيد تسميته — النقل "
+                     "وإعادة التسمية عملية واحدة.",
+             "example": "mv old.txt new.txt"},
+            {"cmd": "rm",
+             "what": "يحذف ملفاً نهائياً — لا توجد سلة مهملات في سطر "
+                     "الأوامر.",
+             "example": "rm file.txt",
+             "pitfall": "⚠️ لا تراجع بعد الحذف. و«rm -rf» على مجلد "
+                        "يحذفه بكل ما فيه: تأكّد من المسار حرفياً قبل "
+                        "التنفيذ، ولا تستخدمه أبداً على مجلدات النظام."},
+            {"cmd": "file",
+             "what": "يخبرك بنوع الملف من محتواه الفعلي، لا من امتداد "
+                     "اسمه.",
+             "example": "file data.bin"},
+            {"cmd": "du",
+             "what": "يقدّر حجم الملفات والمجلدات على القرص.",
+             "example": "du -sh *",
+             "pitfall": "خيار -h يعرض الأحجام بصيغة مقروءة (KB/MB/GB) "
+                        "و-s يلخّص كل عنصر في سطر."},
+        ],
+    },
+    {
+        "title": "📄 عرض النصوص وقراءتها",
+        "commands": [
+            {"cmd": "cat",
+             "what": "يطبع محتوى ملف كاملاً على الشاشة.",
+             "example": "cat readme",
+             "pitfall": "للملفات الطويلة استخدم less أو head بدل إغراق "
+                        "الشاشة."},
+            {"cmd": "less",
+             "what": "يعرض الملف صفحة صفحة مع بحث وتنقّل بالأسهم؛ "
+                     "مريح للملفات الطويلة.",
+             "example": "less big.log",
+             "pitfall": "مفتاح q للخروج، و/نص للبحث داخل الملف."},
+            {"cmd": "head",
+             "what": "يطبع أول أسطر من ملف (10 افتراضياً).",
+             "example": "head -n 3 file.txt"},
+            {"cmd": "tail",
+             "what": "يطبع آخر أسطر من ملف، وخيار -f يتابع ما يُكتب "
+                     "فيه لحظياً (مثالي للسجلات).",
+             "example": "tail -f app.log"},
+            {"cmd": "echo",
+             "what": "يطبع نصاً أو قيمة على الشاشة، أو يكتبه في ملف "
+                     "بإعادة التوجيه.",
+             "example": "echo hello > out.txt",
+             "pitfall": "«>» يستبدل محتوى الملف كاملاً؛ «>>» يضيف في "
+                        "آخره دون مسح."},
+            {"cmd": "wc",
+             "what": "يعدّ الأسطر والكلمات والأحرف (البايتات) في ملف "
+                     "أو في ناتج أمر.",
+             "example": "wc -l data.txt"},
+        ],
+    },
+    {
+        "title": "🔎 بحث وتصفية",
+        "commands": [
+            {"cmd": "grep",
+             "what": "يبحث عن نص أو نمط داخل الملفات ويطبع السطور "
+                     "المطابقة فقط.",
+             "example": "grep millionth data.txt",
+             "pitfall": "-i يتجاهل حالة الأحرف، و-r يبحث داخل مجلد "
+                        "كامل بكل ملفاته."},
+            {"cmd": "find",
+             "what": "يبحث عن الملفات بخصائصها: الاسم والحجم والنوع "
+                     "والمالك والأذونات.",
+             "example": "find . -type f -size 33c",
+             "pitfall": "رسائل «Permission denied» تُسكَت بإضافة "
+                        "2>/dev/null في آخر الأمر."},
+            {"cmd": "sort",
+             "what": "يفرز أسطر الإدخال أبجدياً (أو رقمياً بخيار -n).",
+             "example": "sort names.txt"},
+            {"cmd": "uniq",
+             "what": "يتعامل مع الأسطر المكررة المتجاورة: يحذفها أو "
+                     "يعدّها أو يعرض الفريدة فقط (-u).",
+             "example": "sort data.txt | uniq -u",
+             "pitfall": "لا يكتشف التكرار إلا إذا كانت الأسطر متجاورة "
+                        "— لذلك يُسبق بـ sort دائماً تقريباً."},
+            {"cmd": "tr",
+             "what": "يترجم الأحرف حرفاً بحرف (أو يحذفها بخيار -d) في "
+                     "الإدخال المارّ عبره.",
+             "example": "cat keyfile | tr 'A-Za-z' 'N-ZA-Mn-za-m'",
+             "pitfall": "المثال أعلاه هو ROT13 نفسه: تدوير الأبجدية "
+                        "13 موضعاً."},
+            {"cmd": "strings",
+             "what": "يستخرج السلاسل النصية المقروءة من داخل ملف "
+                     "ثنائي.",
+             "example": "strings data.bin | grep ==="},
+            {"cmd": "xxd",
+             "what": "يعرض محتوى الملف بصيغة سداسية عشرية (Hex) مع "
+                     "النص المقابل، ويعكس التحويل بخيار -r.",
+             "example": "xxd file.bin | head"},
+        ],
+    },
+    {
+        "title": "🌐 شبكات واتصال",
+        "commands": [
+            {"cmd": "ssh",
+             "what": "يفتح اتصالاً مشفّراً آمناً بخادم بعيد لتسجيل "
+                     "الدخول والعمل عليه من طرفيتك.",
+             "example": "ssh user@host -p 2220",
+             "pitfall": "كلمة المرور لا تظهر أثناء كتابتها أبداً — هذا "
+                        "طبيعي ومقصود، أكمل الكتابة واضغط Enter."},
+            {"cmd": "scp",
+             "what": "ينسخ الملفات بين جهازك وخادم بعيد عبر اتصال SSH "
+                     "المشفّر نفسه.",
+             "example": "scp file.txt user@host:/tmp/"},
+            {"cmd": "nc",
+             "what": "«سكين الشبكة السويسرية»: يفتح اتصالات TCP/UDP "
+                     "خاماً للاتصال بمنفذ أو الاستماع عليه وإرسال "
+                     "البيانات واستقبالها.",
+             "example": "nc host 1234",
+             "pitfall": "تختلف الخيارات قليلاً بين نسخ nc؛ «nc -h» "
+                        "يعرض ما تدعمه نسختك."},
+            {"cmd": "curl",
+             "what": "يجلب الصفحات والملفات عبر HTTP/HTTPS من سطر "
+                     "الأوامر، مع تحكّم كامل بالترويسات والكوكيز "
+                     "والبيانات المرسلة.",
+             "example": "curl -sI https://example.com",
+             "pitfall": "-sI يعرض ترويسات الرد فقط؛ و-u user:pass "
+                        "للمصادقة الأساسية، و-e لتعيين Referer."},
+        ],
+    },
+    {
+        "title": "🗜️ ضغط وترميز",
+        "commands": [
+            {"cmd": "tar",
+             "what": "يجمع ملفات ومجلدات في أرشيف واحد، وغالباً مضغوطاً "
+                     "بـ gzip (اللاحقة .tar.gz أو .tgz).",
+             "example": "tar -xzf bundle.tar.gz",
+             "pitfall": "تذكّر الحروف: x للفكّ، c للإنشاء، z للضغط، "
+                        "f لاسم الملف — والإنشاء: tar -czf out.tgz dir/"},
+            {"cmd": "gzip",
+             "what": "يضغط ملفاً واحداً في مكانه ويستبدله بنسخة .gz؛ "
+                     "والفك بـ gunzip أو gzip -d.",
+             "example": "gzip big.log"},
+            {"cmd": "base64",
+             "what": "يرمّز البيانات بصيغة Base64 أو يفكّ ترميزها "
+                     "بخيار -d — ترميز للنقل، وليس تشفيراً ولا حماية.",
+             "example": "echo S1JZUFRPTklTR1JFQVQ= | base64 -d"},
+        ],
+    },
+    {
+        "title": "🛡️ صلاحيات ونظام",
+        "commands": [
+            {"cmd": "chmod",
+             "what": "يغيّر أذونات ملف: من يستطيع قراءته وكتابته "
+                     "وتنفيذه (المالك، المجموعة، غيرهم).",
+             "example": "chmod +x script.sh",
+             "pitfall": "أذونات واسعة مثل 777 تفتح الملف للجميع قراءة "
+                        "وكتابة وتنفيذاً — تجنّبها إلا لسبب واعٍ."},
+            {"cmd": "history",
+             "what": "يعرض سجل الأوامر التي نفّذتها سابقاً، لتستعيد "
+                     "أمراً قديماً بدل إعادة كتابته.",
+             "example": "history | grep ssh"},
+            {"cmd": "man",
+             "what": "يعرض دليل الاستخدام الرسمي لأي أمر: وصفه وكل "
+                     "خياراته وأمثلة عليه.",
+             "example": "man grep",
+             "pitfall": "مفتاح q للخروج من الدليل — واقرأ قبل أن تجرّب "
+                        "عشوائياً."},
+        ],
+    },
+]
+
+
+def library_kb():
+    rows = [[(cat["title"], f"lib_cat:{i}")]
+            for i, cat in enumerate(LIBRARY_CATEGORIES)]
+    rows.append([("🏠 القائمة الرئيسية", "main_menu")])
+    return kb(rows)
+
+
+def library_home_text():
+    count = sum(len(c["commands"]) for c in LIBRARY_CATEGORIES)
+    return (
+        "📚 مكتبة الأوامر\n\n"
+        f"مرجع عربي سريع لـ{count} أمراً من أوامر سطر الأوامر التي "
+        "يحتاجها المبتدئ فعلاً — نفس الأوامر التي تظهر في أدلة ركن "
+        "التدريب. لكل أمر: شرح مبسّط لما يفعله، ومثال حيّ واحد، "
+        "وتنبيه عن خطأ شائع عند وجوده.\n\n"
+        "المكتبة مرجع للقراءة فقط: البوت لا ينفّذ أي أمر هنا — "
+        "التجربة تجري في طرفيتك أنت (وفي مختبرات التدريب المصرّح بها "
+        "كألعاب OverTheWire).\n\n"
+        "اختر فئة:")
+
+
+def library_cat_kb(cat_idx):
+    cat = LIBRARY_CATEGORIES[cat_idx]
+    rows = [[(c["cmd"], f"lib_cmd:{cat_idx}:{i}")]
+            for i, c in enumerate(cat["commands"])]
+    rows.append([("📚 كل الفئات", "library"),
+                 ("🏠 القائمة الرئيسية", "main_menu")])
+    return kb(rows)
+
+
+def library_cat_text(cat_idx):
+    cat = LIBRARY_CATEGORIES[cat_idx]
+    names = "، ".join(c["cmd"] for c in cat["commands"])
+    return (f"📚 مكتبة الأوامر — {cat['title']}\n\n"
+            f"أوامر هذه الفئة: {names}\n\nاختر أمراً لعرض شرحه ومثاله:")
+
+
+def library_cmd_kb(cat_idx):
+    return kb([
+        [("↩️ أوامر الفئة", f"lib_cat:{cat_idx}"),
+         ("📚 كل الفئات", "library")],
+        [("🏠 القائمة الرئيسية", "main_menu")],
+    ])
+
+
+def library_cmd_text(cat_idx, cmd_idx):
+    cat = LIBRARY_CATEGORIES[cat_idx]
+    item = cat["commands"][cmd_idx]
+    text = (f"📚 {item['cmd']} — {cat['title']}\n\n"
+            f"💡 ماذا يفعل: {item['what']}\n\n"
+            f"⌨️ مثال: {item['example']}")
+    if item.get("pitfall"):
+        text += f"\n\n⚠️ تنبيه: {item['pitfall']}"
+    return text
+
+
+# ------------------------------------------------------- my progress card
+# My Progress card (bot v12.4): a summary built ONLY from rows already
+# stored in the bot's own SQLite database — per-game training levels,
+# and the user's scan-request counts by status with first/last dates.
+# Nothing is estimated or invented: a user with no stored requests
+# simply sees that stated.
+
+_REQUEST_STATUS_LABELS = [
+    ("completed", "✔️ مكتملة"),
+    ("pending", "⏳ بانتظار قرار الأدمن"),
+    ("approved", "✅ معتمدة"),
+    ("scanning", "🔄 قيد الفحص"),
+    ("rejected", "🚫 مرفوضة"),
+    ("failed", "❌ فاشلة"),
+]
+
+
+def user_request_stats(user_id):
+    """Real per-user counts from scan_requests; zeros/None when the
+    user has no stored requests."""
+    stats = {"total": 0, "by_status": {}, "first_at": None,
+             "last_at": None, "username": None}
+    if not user_id:
+        return stats
+    with db() as c:
+        rows = c.execute(
+            "SELECT status, COUNT(*) AS n FROM scan_requests"
+            " WHERE user_id=? GROUP BY status", (user_id,)).fetchall()
+        span = c.execute(
+            "SELECT MIN(created_at) AS first_at, MAX(created_at) AS last_at"
+            " FROM scan_requests WHERE user_id=?", (user_id,)).fetchone()
+        urow = c.execute(
+            "SELECT username FROM scan_requests WHERE user_id=?"
+            " ORDER BY created_at DESC LIMIT 1", (user_id,)).fetchone()
+    for r in rows:
+        stats["by_status"][r["status"]] = int(r["n"])
+        stats["total"] += int(r["n"])
+    if span:
+        stats["first_at"] = span["first_at"]
+        stats["last_at"] = span["last_at"]
+    if urow:
+        stats["username"] = urow["username"]
+    return stats
+
+
+def _fmt_date(ts):
+    if not ts:
+        return None
+    return time.strftime("%Y-%m-%d", time.localtime(ts))
+
+
+def progress_card_text(user_id):
+    lines = ["📊 بطاقة تقدّمي", ""]
+    standing = "👑 مشرف البوت" if (ADMIN_ID and user_id == ADMIN_ID) \
+        else "👤 مستخدم"
+    lines.append(f"حالة الحساب: {standing}")
+    stats = user_request_stats(user_id)
+    if stats["username"]:
+        lines.append(f"الاسم المسجل في طلباتك: {stats['username']}")
+    lines.append("")
+    lines.append("🎓 التدريب (تقدّم تُصرّح به بنفسك):")
+    for key in ("bandit", "natas", "krypton"):
+        g = TRAINING_GAMES[key]
+        lvl = training_get_level(user_id, key)
+        lines.append(f"• {g['name']}: أكملت {lvl} من {len(g['levels'])}")
+    lines.append("")
+    if stats["total"]:
+        lines.append(f"📋 طلبات الفحص المسجلة: {stats['total']}")
+        for status, label in _REQUEST_STATUS_LABELS:
+            n = stats["by_status"].get(status)
+            if n:
+                lines.append(f"• {label}: {n}")
+        first = _fmt_date(stats["first_at"])
+        if first:
+            lines.append(f"أول طلب مسجل: {first}")
+    else:
+        lines.append("📋 طلبات الفحص: لا توجد طلبات مسجلة لك بعد.")
+    lines.append("")
+    lines.append("تُبنى هذه البطاقة من سجلات البوت المحفوظة فقط، "
+                 "ولا تُقدَّر فيها أي أرقام.")
+    return "\n".join(lines)
+
+
+def progress_card_kb():
+    return kb([
+        [("🎓 ركن التدريب", "training"), ("📋 طلباتي", "my_requests")],
+        [("🏠 القائمة الرئيسية", "main_menu")],
+    ])
 
 
 # ---------------------------------------------------------------- tg card
@@ -2453,6 +3135,13 @@ def handle_message(msg):
     if text.startswith("/training"):
         send(chat_id, training_home_text(user.get("id")), training_kb())
         return
+    if text.startswith("/library"):
+        send(chat_id, library_home_text(), library_kb())
+        return
+    if text.startswith("/progress"):
+        send(chat_id, progress_card_text(user.get("id")),
+             progress_card_kb())
+        return
 
     if state and state["step"] == "await_ip":
         try:
@@ -3112,6 +3801,104 @@ def handle_callback(cb):
         training_set_level(user.get("id"), 0)
         send(chat_id, "🔁 أُعيد تعيين تقدّمك في Bandit إلى الصفر. "
                       "ابدأ من المستوى ٠ متى شئت.", training_kb())
+    elif data.startswith("tg_home:"):
+        game = data.split(":", 1)[1]
+        if game == "bandit":
+            send(chat_id, training_home_text(user.get("id")), training_kb())
+        elif game in TRAINING_GAMES:
+            send(chat_id, game_home_text(game, user.get("id")),
+                 game_kb(game))
+        else:
+            send(chat_id, "❌ لعبة غير معروفة.", training_kb())
+    elif data.startswith("tg_levels:"):
+        game = data.split(":", 1)[1]
+        if game in TRAINING_GAMES:
+            g = TRAINING_GAMES[game]
+            send(chat_id, f"📖 دليل مستويات {g['name']} — اختر مستوى "
+                          "لعرض هدفه ومفهومه وأوامره:",
+                 game_levels_kb(game))
+        else:
+            send(chat_id, "❌ لعبة غير معروفة.", training_kb())
+    elif data.startswith("tg_level:"):
+        parts = data.split(":")
+        game = parts[1] if len(parts) > 1 else ""
+        try:
+            level = int(parts[2])
+        except (IndexError, ValueError):
+            level = -1
+        if game in TRAINING_GAMES and \
+                0 <= level < len(TRAINING_GAMES[game]["levels"]):
+            send(chat_id, game_level_text(game, level),
+                 game_level_kb(game, level))
+        else:
+            send(chat_id, "❌ مستوى غير معروف.", training_kb())
+    elif data.startswith("tg_done:"):
+        parts = data.split(":")
+        game = parts[1] if len(parts) > 1 else ""
+        try:
+            level = int(parts[2])
+        except (IndexError, ValueError):
+            level = -1
+        if game not in TRAINING_GAMES or \
+                not 0 <= level < len(TRAINING_GAMES[game]["levels"]):
+            send(chat_id, "❌ مستوى غير معروف.", training_kb())
+        else:
+            g = TRAINING_GAMES[game]
+            total = len(g["levels"])
+            current = training_mark_done(user.get("id"), level, game)
+            if current >= total:
+                send(chat_id, f"🏆 أحسنت! أنجزت المستوى {level} وبذلك "
+                              f"أكملت كل مستويات {g['name']} في هذا "
+                              "الدليل.", game_progress_kb(game, current))
+            else:
+                send(chat_id, f"✅ سجّلت إنجاز المستوى {level} في "
+                              f"{g['name']}. تقدّمك الآن: {current} من "
+                              f"{total} — التالي: المستوى {current}.",
+                     game_progress_kb(game, current))
+    elif data.startswith("tg_progress:"):
+        game = data.split(":", 1)[1]
+        if game in TRAINING_GAMES:
+            current = training_get_level(user.get("id"), game)
+            send(chat_id, game_progress_text(game, user.get("id")),
+                 game_progress_kb(game, current))
+        else:
+            send(chat_id, "❌ لعبة غير معروفة.", training_kb())
+    elif data.startswith("tg_reset:"):
+        game = data.split(":", 1)[1]
+        if game in TRAINING_GAMES:
+            training_set_level(user.get("id"), 0, game)
+            send(chat_id, f"🔁 أُعيد تعيين تقدّمك في "
+                          f"{TRAINING_GAMES[game]['name']} إلى الصفر. "
+                          "ابدأ من المستوى ٠ متى شئت.", game_kb(game))
+        else:
+            send(chat_id, "❌ لعبة غير معروفة.", training_kb())
+    elif data == "library":
+        send(chat_id, library_home_text(), library_kb())
+    elif data.startswith("lib_cat:"):
+        try:
+            cat_idx = int(data.split(":", 1)[1])
+        except ValueError:
+            cat_idx = -1
+        if 0 <= cat_idx < len(LIBRARY_CATEGORIES):
+            send(chat_id, library_cat_text(cat_idx),
+                 library_cat_kb(cat_idx))
+        else:
+            send(chat_id, "❌ فئة غير معروفة.", library_kb())
+    elif data.startswith("lib_cmd:"):
+        parts = data.split(":")
+        try:
+            cat_idx, cmd_idx = int(parts[1]), int(parts[2])
+        except (IndexError, ValueError):
+            cat_idx, cmd_idx = -1, -1
+        if 0 <= cat_idx < len(LIBRARY_CATEGORIES) and \
+                0 <= cmd_idx < len(LIBRARY_CATEGORIES[cat_idx]["commands"]):
+            send(chat_id, library_cmd_text(cat_idx, cmd_idx),
+                 library_cmd_kb(cat_idx))
+        else:
+            send(chat_id, "❌ أمر غير معروف.", library_kb())
+    elif data == "my_progress":
+        send(chat_id, progress_card_text(user.get("id")),
+             progress_card_kb())
     elif data.startswith("wdepth:"):
         state = STATE.get(chat_id)
         if not state or state.get("step") != "w_await_depth":
