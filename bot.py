@@ -30,6 +30,7 @@ import re
 import socket
 import sqlite3
 import ssl
+import struct
 import subprocess
 import sys
 import threading
@@ -49,7 +50,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.10"
+BOT_VERSION = "v12.11"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -192,6 +193,18 @@ CATALOG_NOTE = (
     "الأسماء فقط، القيم لا تُقرأ أبداً) — ودرجة حرفية A+ "
     "إلى F بقواعد سقف معلنة في الشيفرة، وكل مجسّ يفشل يُعلن "
     "«تعذّر الفحص» ولا يُخمَّن. "
+    "(24) محلّل PCAP: تحليل محلي خالص (مكتبة قياسية فقط، بلا "
+    "أدوات خارجية) لملف التقاط شبكة ‎.pcap/.pcapng‎ حتى "
+    "‎15MB‎: عدد الحزم ومدتها وحجمها، توزيع البروتوكولات "
+    "(TCP/UDP/ICMP)، أكثر العناوين حديثاً وأكثر منافذ "
+    "الوجهة، استعلامات DNS الفريدة، مضيفات وطرائق HTTP بنص "
+    "صريح، وأسماء خوادم TLS من ‎SNI‎ في ‎ClientHello‎ — "
+    "ومؤشرات وصفية موسومة صراحة أنها ليست أحكاماً (بروتوكولات "
+    "نص صريح كـFTP وTelnet، مصادقة ‎HTTP Basic‎، نسبة ‎HTTP‎ "
+    "غير المشفّر، كثرة العناوين الخارجية). الملف يُحلَّل في "
+    "الذاكرة ويُحذف فوراً: لا يُخزَّن ولا يُرفع لأي طرف ولا "
+    "يُسجَّل، والملفات التالفة أو غير المدعومة تُرفض برسالة "
+    "صادقة. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -1346,6 +1359,7 @@ MAIN_KB = kb([
     [("🔑 كشف تسرّب المفاتيح", "secrets_card")],
     [("🔎 تسرّبات GitHub", "gh_leaks")],
     [("🛡️ ترويسات عميقة", "headers_card")],
+    [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
     [("📚 مكتبة الأوامر", "library"), ("📊 بطاقة تقدّمي", "my_progress")],
     [("📋 طلباتي", "my_requests"), ("🩺 حالة المحرك", "health")],
@@ -5951,6 +5965,539 @@ def headers_card_lookup(text):
     return "\n".join(lines)
 
 
+# ---- PCAP analyzer (bot v12.11): a PURE-STDLIB parser for
+# ---- pcap / pcapng captures (Ethernet / raw-IP / BSD-loopback
+# ---- link layers; IPv4/IPv6; TCP/UDP/ICMP). The uploaded file
+# ---- is analyzed IN MEMORY and dropped: never stored, never
+# ---- forwarded, never logged. Heuristics are rendered as
+# ---- «مؤشرات تستحق الانتباه» — indicators, never verdicts.
+# ---- Unsupported or corrupt files get an honest error, never
+# ---- a crash and never an invented summary.
+
+_PCAP_MAX_BYTES = 15 * 1024 * 1024
+_PCAP_SERVICE_NAMES = {
+    21: "FTP", 22: "SSH", 23: "Telnet", 25: "SMTP", 53: "DNS",
+    80: "HTTP", 110: "POP3", 143: "IMAP", 443: "HTTPS",
+    445: "SMB", 993: "IMAPS", 995: "POP3S", 3389: "RDP",
+    8080: "HTTP-alt", 8443: "HTTPS-alt"}
+_PCAP_CLEARTEXT_PORTS = {21: "FTP", 23: "Telnet", 110: "POP3",
+                         143: "IMAP"}
+
+
+def _pcap_new_stats():
+    return {
+        "packets": 0, "bytes": 0, "first_ts": None, "last_ts": None,
+        "proto": {"TCP": 0, "UDP": 0, "ICMP": 0, "أخرى": 0,
+                  "غير IP": 0},
+        "talkers": {},            # ip -> [packets, bytes]
+        "dst_ports": {},          # port -> count
+        "dns_queries": [], "dns_seen": set(),
+        "http_hosts": [], "http_seen": set(),
+        "http_methods": {}, "http_packets": 0,
+        "tcp_payload_packets": 0, "http_basic_auth": 0,
+        "sni": [], "sni_seen": set(),
+        "cleartext": set(), "external_ips": set(),
+    }
+
+
+def _pcap_note_packet(stats, ts, length):
+    stats["packets"] += 1
+    stats["bytes"] += length
+    if ts is not None:
+        if stats["first_ts"] is None or ts < stats["first_ts"]:
+            stats["first_ts"] = ts
+        if stats["last_ts"] is None or ts > stats["last_ts"]:
+            stats["last_ts"] = ts
+
+
+def _pcap_talker(stats, ip, length):
+    entry = stats["talkers"].setdefault(ip, [0, 0])
+    entry[0] += 1
+    entry[1] += length
+
+
+def _pcap_dns_name(msg, offset):
+    """Decode a (possibly compressed) DNS name -> (name, next)."""
+    labels = []
+    jumped = False
+    next_offset = None
+    hops = 0
+    while offset < len(msg) and hops < 128:
+        hops += 1
+        size = msg[offset]
+        if size == 0:
+            if next_offset is None:
+                next_offset = offset + 1
+            break
+        if size & 0xC0 == 0xC0:
+            if offset + 1 >= len(msg):
+                break
+            if next_offset is None:
+                next_offset = offset + 2
+            offset = ((size & 0x3F) << 8) | msg[offset + 1]
+            jumped = True
+            continue
+        if size & 0xC0:
+            break
+        offset += 1
+        label = msg[offset:offset + size]
+        if len(label) != size:
+            break
+        labels.append(label.decode("utf-8", "replace"))
+        offset += size
+    if next_offset is None:
+        next_offset = offset
+    return ".".join(labels), (next_offset if not jumped
+                              else next_offset)
+
+
+def _pcap_dns(stats, payload):
+    if len(payload) < 12:
+        return
+    try:
+        _id, _flags, qd, _an, _ns, _ar = struct.unpack(
+            ">HHHHHH", payload[:12])
+    except struct.error:
+        return
+    offset = 12
+    for _ in range(min(qd, 16)):
+        name, offset = _pcap_dns_name(payload, offset)
+        if offset + 4 > len(payload):
+            break
+        offset += 4                     # qtype + qclass
+        if name and name not in stats["dns_seen"]:
+            stats["dns_seen"].add(name)
+            stats["dns_queries"].append(name)
+
+
+def _pcap_tls_sni(payload):
+    """Extract the SNI from a TLS ClientHello payload, fully
+    bounds-checked; None when absent or malformed."""
+    try:
+        if len(payload) < 5 or payload[0] != 0x16:
+            return None
+        pos = 5
+        if len(payload) < pos + 4 or payload[pos] != 0x01:
+            return None
+        pos += 4                        # handshake type + length
+        pos += 2 + 32                   # version + random
+        if pos >= len(payload):
+            return None
+        pos += 1 + payload[pos]         # session id
+        if pos + 2 > len(payload):
+            return None
+        cs_len = int.from_bytes(payload[pos:pos + 2], "big")
+        pos += 2 + cs_len                 # cipher suites
+        if pos >= len(payload):
+            return None
+        pos += 1 + payload[pos]         # compression methods
+        if pos + 2 > len(payload):
+            return None
+        ext_total = int.from_bytes(payload[pos:pos + 2], "big")
+        pos += 2
+        end = min(len(payload), pos + ext_total)
+        while pos + 4 <= end:
+            etype = int.from_bytes(payload[pos:pos + 2], "big")
+            elen = int.from_bytes(payload[pos + 2:pos + 4], "big")
+            pos += 4
+            if etype == 0:              # server_name
+                q = pos
+                if q + 2 > len(payload):
+                    return None
+                q += 2                  # server_name_list length
+                if q + 3 > len(payload):
+                    return None
+                q += 1                  # name type (host_name)
+                nlen = int.from_bytes(payload[q:q + 2], "big")
+                q += 2
+                if q + nlen > len(payload):
+                    return None
+                return payload[q:q + nlen].decode(
+                    "utf-8", "replace")
+            pos += elen
+    except (IndexError, ValueError):
+        return None
+    return None
+
+
+_HTTP_METHODS = ("GET ", "POST ", "HEAD ", "PUT ", "DELETE ",
+                 "OPTIONS ", "PATCH ", "TRACE ", "CONNECT ")
+
+
+def _pcap_http(stats, payload):
+    """Plaintext HTTP: methods, Host headers, Basic-auth presence.
+    Returns True when the payload looked like HTTP."""
+    try:
+        head = payload[:4096].decode("latin-1")
+    except Exception:
+        return False
+    first = head.split("\r\n", 1)[0] if head else ""
+    is_http = False
+    for method in _HTTP_METHODS:
+        if first.startswith(method):
+            stats["http_methods"][method.strip()] = (
+                stats["http_methods"].get(method.strip(), 0) + 1)
+            is_http = True
+            break
+    if first.startswith("HTTP/"):
+        stats["http_methods"]["ردود"] = (
+            stats["http_methods"].get("ردود", 0) + 1)
+        is_http = True
+    if not is_http:
+        return False
+    stats["http_packets"] += 1
+    for line in head.split("\r\n")[1:]:
+        if line.lower().startswith("host:"):
+            host = line.split(":", 1)[1].strip()
+            if host and host not in stats["http_seen"]:
+                stats["http_seen"].add(host)
+                stats["http_hosts"].append(host)
+            break
+    if "authorization: basic" in head.lower():
+        stats["http_basic_auth"] += 1
+    return True
+
+
+def _pcap_transport(stats, proto, src_ip, dst_ip, segment, length):
+    if proto in (6, 17) and len(segment) >= (20 if proto == 6
+                                             else 8):
+        sport, dport = struct.unpack(">HH", segment[:4])
+        stats["dst_ports"][dport] = (
+            stats["dst_ports"].get(dport, 0) + 1)
+        for port in (sport, dport):
+            if port in _PCAP_CLEARTEXT_PORTS:
+                stats["cleartext"].add(
+                    _PCAP_CLEARTEXT_PORTS[port])
+        if proto == 6:
+            stats["proto"]["TCP"] += 1
+            data_offset = (segment[12] >> 4) * 4
+            payload = (segment[data_offset:]
+                       if 20 <= data_offset <= len(segment)
+                       else b"")
+            if payload:
+                stats["tcp_payload_packets"] += 1
+                if not _pcap_http(stats, payload):
+                    sni = _pcap_tls_sni(payload)
+                    if sni and sni not in stats["sni_seen"]:
+                        stats["sni_seen"].add(sni)
+                        stats["sni"].append(sni)
+        else:
+            stats["proto"]["UDP"] += 1
+            payload = segment[8:]
+            if dport == 53 or sport == 53:
+                _pcap_dns(stats, payload)
+    elif proto in (1, 58):
+        stats["proto"]["ICMP"] += 1
+    else:
+        stats["proto"]["أخرى"] += 1
+    try:
+        if ipaddress.ip_address(dst_ip).is_global:
+            stats["external_ips"].add(dst_ip)
+    except ValueError:
+        pass
+
+
+def _pcap_ip_packet(stats, packet, length):
+    """Parse one IP packet (v4/v6) at offset 0 of `packet`."""
+    if not packet:
+        stats["proto"]["غير IP"] += 1
+        return
+    version = packet[0] >> 4
+    if version == 4 and len(packet) >= 20:
+        ihl = (packet[0] & 0x0F) * 4
+        if ihl < 20 or len(packet) < ihl:
+            stats["proto"]["غير IP"] += 1
+            return
+        proto = packet[9]
+        frag = struct.unpack(">H", packet[6:8])[0]
+        src = str(ipaddress.IPv4Address(packet[12:16]))
+        dst = str(ipaddress.IPv4Address(packet[16:20]))
+        segment = packet[ihl:] if frag & 0x1FFF == 0 else b""
+        if frag & 0x1FFF != 0:
+            stats["proto"]["أخرى"] += 1
+            _pcap_talker(stats, src, length)
+            _pcap_talker(stats, dst, length)
+            return
+    elif version == 6 and len(packet) >= 40:
+        proto = packet[6]
+        src = str(ipaddress.IPv6Address(packet[8:24]))
+        dst = str(ipaddress.IPv6Address(packet[24:40]))
+        segment = packet[40:]
+        hops = 0
+        while proto in (0, 43, 44, 60) and hops < 4 and segment:
+            hops += 1
+            if proto == 44:             # fragment header
+                proto = segment[0]
+                segment = segment[8:]
+                break
+            nxt, hlen = segment[0], segment[1]
+            proto = nxt
+            segment = segment[(hlen + 1) * 8:]
+    else:
+        stats["proto"]["غير IP"] += 1
+        return
+    _pcap_talker(stats, src, length)
+    _pcap_talker(stats, dst, length)
+    _pcap_transport(stats, proto, src, dst, segment, length)
+
+
+def _pcap_frame(stats, linktype, frame, length):
+    if linktype == 1:                   # Ethernet
+        if len(frame) < 14:
+            stats["proto"]["غير IP"] += 1
+            return
+        ethertype = struct.unpack(">H", frame[12:14])[0]
+        offset = 14
+        if ethertype == 0x8100 and len(frame) >= 18:   # VLAN tag
+            ethertype = struct.unpack(">H", frame[16:18])[0]
+            offset = 18
+        if ethertype in (0x0800, 0x86DD):
+            _pcap_ip_packet(stats, frame[offset:], length)
+        else:
+            stats["proto"]["غير IP"] += 1
+    elif linktype in (101, 12, 14):     # raw IP
+        _pcap_ip_packet(stats, frame, length)
+    elif linktype == 0:                 # BSD loopback
+        _pcap_ip_packet(stats, frame[4:], length)
+    else:
+        stats["proto"]["غير IP"] += 1
+
+
+_PCAP_MAGIC = {b"\xd4\xc3\xb2\xa1": ("<", 1_000_000),
+               b"\xa1\xb2\xc3\xd4": (">", 1_000_000),
+               b"\x4d\x3c\xb2\xa1": ("<", 1_000_000_000),
+               b"\xa1\xb2\x3c\x4d": (">", 1_000_000_000)}
+
+
+def _pcap_parse_classic(data, stats):
+    endian, ts_div = _PCAP_MAGIC[data[:4]]
+    if len(data) < 24:
+        return "ملف pcap ناقص (ترويسة عامة غير مكتملة)."
+    linktype = struct.unpack(endian + "I", data[20:24])[0]
+    if linktype not in (0, 1, 12, 14, 101):
+        return (f"نوع طبقة الربط ({linktype}) غير مدعوم — "
+                "المدعوم: Ethernet والـIP الخام وBSD loopback.")
+    offset = 24
+    while offset + 16 <= len(data):
+        ts_sec, ts_frac, incl, orig = struct.unpack(
+            endian + "IIII", data[offset:offset + 16])
+        offset += 16
+        if incl > len(data) - offset:
+            break                       # truncated tail: stop
+        frame = data[offset:offset + incl]
+        offset += incl
+        _pcap_note_packet(stats, ts_sec + ts_frac / ts_div, orig)
+        _pcap_frame(stats, linktype, frame, orig)
+    return None
+
+
+def _pcap_parse_ng(data, stats):
+    # Byte order comes from the section header's byte-order magic.
+    if len(data) < 12:
+        return "ملف pcapng ناقص."
+    bom = data[8:12]
+    if bom == b"\x1a\x2b\x3c\x4d":
+        endian = ">"
+    elif bom == b"\x4d\x3c\x2b\x1a":
+        endian = "<"
+    else:
+        return "ملف pcapng بترويسة قسم غير صالحة."
+    linktypes = {}                      # interface id -> linktype
+    tsresol = {}                        # interface id -> divisor
+    offset = 0
+    while offset + 12 <= len(data):
+        btype, blen = struct.unpack(
+            endian + "II", data[offset:offset + 8])
+        if blen < 12 or offset + blen > len(data):
+            break
+        body = data[offset + 8:offset + blen - 4]
+        if btype == 0x00000001 and len(body) >= 8:      # IDB
+            iid = len(linktypes)
+            linktypes[iid] = struct.unpack(
+                endian + "H", body[:2])[0]
+            tsresol[iid] = 1_000_000
+            opts = body[8:]
+            pos = 0
+            while pos + 4 <= len(opts):
+                code, olen = struct.unpack(
+                    endian + "HH", opts[pos:pos + 4])
+                if code == 0:
+                    break
+                if code == 9 and olen >= 1:             # if_tsresol
+                    val = opts[pos + 4]
+                    tsresol[iid] = (2 ** (val & 0x7F) if val & 0x80
+                                    else 10 ** (val & 0x7F))
+                pos += 4 + ((olen + 3) & ~3)
+        elif btype == 0x00000006 and len(body) >= 20:   # EPB
+            iid, ts_hi, ts_lo, cap, orig = struct.unpack(
+                endian + "IIIII", body[:20])
+            frame = body[20:20 + cap]
+            div = tsresol.get(iid, 1_000_000)
+            ts = (((ts_hi << 32) | ts_lo) / div) if div else None
+            _pcap_note_packet(stats, ts, orig)
+            _pcap_frame(stats, linktypes.get(iid, 1), frame, orig)
+        elif btype == 0x00000003 and len(body) >= 4:    # SPB
+            orig = struct.unpack(endian + "I", body[:4])[0]
+            frame = body[4:]
+            _pcap_note_packet(stats, None, orig)
+            _pcap_frame(stats, linktypes.get(0, 1), frame, orig)
+        offset += blen
+    if not linktypes and stats["packets"] == 0:
+        return "لم تُوجد كتل وصف واجهات أو حزم في ملف pcapng."
+    for lt in linktypes.values():
+        if lt not in (0, 1, 12, 14, 101):
+            return (f"نوع طبقة الربط ({lt}) غير مدعوم — "
+                    "المدعوم: Ethernet والـIP الخام وBSD loopback.")
+    return None
+
+
+def pcap_parse(data):
+    """Parse capture bytes -> stats dict, or {'error': msg}.
+    Never raises: corrupt input is an honest error."""
+    stats = _pcap_new_stats()
+    try:
+        if len(data) < 4:
+            return {"error": "الملف أقصر من أن يكون التقاطاً."}
+        if data[:4] in _PCAP_MAGIC:
+            error = _pcap_parse_classic(data, stats)
+        elif data[:4] == b"\x0a\x0d\x0d\x0a":
+            error = _pcap_parse_ng(data, stats)
+        else:
+            return {"error": "صيغة الملف ليست pcap ولا pcapng "
+                             "معروفة (بصمة الملف لا تطابق)."}
+        if error:
+            return {"error": error}
+    except Exception as exc:            # corrupt/truncated input
+        return {"error": f"تعذّرت قراءة الملف ({type(exc).__name__})"
+                         " — يبدو تالفاً أو مقطوعاً."}
+    if stats["packets"] == 0:
+        return {"error": "لم تُوجد أي حزمة قابلة للقراءة في "
+                         "الملف."}
+    return stats
+
+
+def _pcap_fmt_bytes(count):
+    if count >= 1024 * 1024:
+        return f"{count / (1024 * 1024):.1f} MB"
+    if count >= 1024:
+        return f"{count / 1024:.1f} KB"
+    return f"{count} B"
+
+
+def pcap_card(data, filename="capture.pcap"):
+    """Render the PCAP summary card from raw bytes (in memory)."""
+    stats = pcap_parse(data)
+    if "error" in stats:
+        return f"❌ محلّل PCAP: {stats['error']}"
+    total = stats["packets"]
+    lines = [f"📦 تحليل التقاط شبكة — {filename}"[:200]]
+    lines.append(f"  حجم الملف: {_pcap_fmt_bytes(len(data))} · "
+                 f"الحزم: {total} · "
+                 f"الحجم الملتقط: {_pcap_fmt_bytes(stats['bytes'])}")
+    if stats["first_ts"] is not None and stats["last_ts"]:
+        dur = stats["last_ts"] - stats["first_ts"]
+        lines.append(f"  مدة الالتقاط: {dur:.1f} ثانية")
+    else:
+        lines.append("  مدة الالتقاط: غير معروفة (بلا طوابع زمنية)")
+    lines.append("\n📊 توزيع البروتوكولات:")
+    for name in ("TCP", "UDP", "ICMP", "أخرى", "غير IP"):
+        count = stats["proto"][name]
+        if count:
+            lines.append(f"  {name}: {count} "
+                         f"({count * 100 // total}٪)")
+    talkers = sorted(stats["talkers"].items(),
+                     key=lambda kv: kv[1][1], reverse=True)[:5]
+    if talkers:
+        lines.append("\n🗣️ أكثر العناوين حديثاً:")
+        for ip, (pkts, byts) in talkers:
+            lines.append(f"  {ip}: {pkts} حزمة · "
+                         f"{_pcap_fmt_bytes(byts)}")
+    ports = sorted(stats["dst_ports"].items(),
+                   key=lambda kv: kv[1], reverse=True)[:5]
+    if ports:
+        lines.append("\n🎯 أكثر منافذ الوجهة:")
+        for port, count in ports:
+            svc = _PCAP_SERVICE_NAMES.get(port)
+            label = f"{port} ({svc})" if svc else str(port)
+            lines.append(f"  {label}: {count}")
+    if stats["dns_queries"]:
+        shown = stats["dns_queries"][:15]
+        lines.append(f"\n🔤 استعلامات DNS "
+                     f"({len(stats['dns_queries'])} فريدة):")
+        for name in shown:
+            lines.append(f"  {name}"[:120])
+        extra = len(stats["dns_queries"]) - len(shown)
+        if extra > 0:
+            lines.append(f"  … و{extra} أخرى")
+    if stats["http_hosts"] or stats["http_methods"]:
+        lines.append("\n🌐 HTTP بنص صريح:")
+        if stats["http_methods"]:
+            methods = " · ".join(
+                f"{m}×{c}" for m, c in
+                sorted(stats["http_methods"].items()))
+            lines.append(f"  الطلبات/الردود: {methods}")
+        for host in stats["http_hosts"][:10]:
+            lines.append(f"  مضيف: {host}"[:120])
+    if stats["sni"]:
+        shown = stats["sni"][:15]
+        lines.append(f"\n🔐 أسماء خوادم TLS (SNI) "
+                     f"({len(stats['sni'])}):")
+        for name in shown:
+            lines.append(f"  {name}"[:120])
+        extra = len(stats["sni"]) - len(shown)
+        if extra > 0:
+            lines.append(f"  … و{extra} أخرى")
+    notes = []
+    if stats["cleartext"]:
+        notes.append("بروتوكولات نص صريح حاضرة: " +
+                     "، ".join(sorted(stats["cleartext"])) +
+                     " — بيانات الاعتماد فيها تعبر الشبكة "
+                     "مكشوفة.")
+    if stats["http_basic_auth"]:
+        notes.append(f"مصادقة HTTP Basic في "
+                     f"{stats['http_basic_auth']} طلباً — بيانات "
+                     "الاعتماد بترميز Base64 فقط، أي مكشوفة "
+                     "عملياً.")
+    if stats["http_packets"] and stats["tcp_payload_packets"]:
+        share = (stats["http_packets"] * 100 //
+                 stats["tcp_payload_packets"])
+        notes.append(f"HTTP غير المشفّر يشكّل {share}٪ من حزم "
+                     "TCP الحاملة لبيانات.")
+    if len(stats["external_ips"]) > 50:
+        notes.append(f"عناوين خارجية فريدة كثيرة: "
+                     f"{len(stats['external_ips'])} عنواناً "
+                     "عاماً — قد يكون طبيعياً لجهاز تصفّح نشط، "
+                     "ويستحق المقارنة بسلوك الجهاز المعتاد.")
+    if notes:
+        lines.append("\n👀 مؤشرات تستحق الانتباه (ليست أحكاماً):")
+        for note in notes:
+            lines.append(f"  • {note}")
+    lines.append("\nملاحظة: حُلّل الملف في الذاكرة وحُذف فوراً — "
+                 "لا يُخزَّن ولا يُرفع لأي طرف ولا يُسجَّل. "
+                 "المؤشرات ملاحظات وصفية من محتوى الالتقاط نفسه "
+                 "وليست أحكام إصابة؛ والتحليل يقتصر على الترويسات "
+                 "وأسماء DNS وSNI وHTTP المعلنة في الالتقاط.")
+    return "\n".join(lines)
+
+
+def download_pcap_bytes(file_id):
+    """Download one Telegram document for the PCAP analyzer with
+    a hard 15 MB cap. The bytes live in memory only."""
+    info = tg("getFile", file_id=file_id)
+    path = (info.get("result") or {}).get("file_path")
+    if not path:
+        raise RuntimeError("تعذّر جلب مسار الملف من تيليجرام.")
+    url = f"https://api.telegram.org/file/bot{TOKEN}/{path}"
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "CyberSecurityAI-Agent/0.12"})
+    with urllib.request.urlopen(request, timeout=90) as resp:
+        data = resp.read(_PCAP_MAX_BYTES + 1)
+    if len(data) > _PCAP_MAX_BYTES:
+        raise RuntimeError("حجم الالتقاط يتجاوز حد التحليل "
+                           "(15MB).")
+    return data
+
+
 # ---- JWT analyzer: LOCAL decode only. The token is a secret: it is
 # ---- never stored, never logged, and never echoed beyond a mask.
 
@@ -6110,6 +6657,14 @@ SECRETS_PROMPT = ("🔑 كشف تسرّب المفاتيح: أرسل اسم ال
                   "وأسرار مثبّتة في الكود.\nكشف فقط: لا أجرّب أي "
                   "مفتاح ولا أستخدمه، والقيم تظهر مقنّعة ولا "
                   "تُخزَّن.")
+PCAP_PROMPT = ("📦 محلّل PCAP: أرسل ملف التقاط شبكة بصيغة "
+               ".pcap أو .pcapng (حتى 15MB) وسأحلّله محلياً: "
+               "عدد الحزم ومدته، توزيع البروتوكولات، أكثر "
+               "العناوين والمنافذ، استعلامات DNS، مضيفات HTTP "
+               "الصريحة، وأسماء خوادم TLS (SNI)، ومؤشرات تستحق "
+               "الانتباه كبروتوكولات النص الصريح.\nالملف يُحلَّل "
+               "في الذاكرة ويُحذف فوراً — لا يُخزَّن ولا يُرفع "
+               "لأي طرف.")
 HEADERS_PROMPT = ("🛡️ بطاقة الترويسات وCORS/CSP العميقة: أرسل "
                   "اسم النطاق أو رابط الصفحة (مثال: example.com) "
                   "وسأحلّل ردّها الحقيقي: سياسة CSP توجيهاً "
@@ -6192,6 +6747,10 @@ def handle_message(msg):
     if text.startswith("/headers"):
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
+        return
+    if text.startswith("/pcap"):
+        STATE[chat_id] = {"step": "pcap_await_file"}
+        send(chat_id, PCAP_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -6593,6 +7152,40 @@ def handle_message(msg):
             report = f"❌ تعذّر إكمال فحص التبعيات: {exc}"
         send_long(chat_id, report, MAIN_KB)
         return
+    if state and state["step"] == "pcap_await_file":
+        if not msg.get("document"):
+            send(chat_id, "❌ أرسل ملف الالتقاط كمستند (.pcap أو "
+                          ".pcapng)، أو /start للإلغاء.")
+            return
+        doc = msg["document"]
+        filename = doc.get("file_name") or "capture.pcap"
+        if not filename.lower().endswith((".pcap", ".pcapng",
+                                          ".cap")):
+            send(chat_id, "❌ امتداد غير مدعوم — المدعوم: "
+                          ".pcap و.pcapng. أعد الإرسال أو /start "
+                          "للإلغاء.")
+            return
+        if (doc.get("file_size") or 0) > _PCAP_MAX_BYTES:
+            STATE.pop(chat_id, None)
+            send(chat_id, "❌ حجم الالتقاط يتجاوز حد التحليل "
+                          "(15MB).", MAIN_KB)
+            return
+        try:
+            data = download_pcap_bytes(doc["file_id"])
+        except Exception as exc:
+            STATE.pop(chat_id, None)
+            send(chat_id, f"❌ تعذّر تنزيل الملف: {exc}", MAIN_KB)
+            return
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ تحليل الالتقاط في الذاكرة…")
+        # The bytes are analyzed here and dropped with this
+        # frame: never stored, never logged, never forwarded.
+        try:
+            card = pcap_card(data, filename)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التحليل: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
     send(chat_id, "اختر من القائمة، أو أرسل /start للبدء.", MAIN_KB)
 
 
@@ -6931,6 +7524,9 @@ def handle_callback(cb):
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
+    elif data == "pcap_tool":
+        STATE[chat_id] = {"step": "pcap_await_file"}
+        send(chat_id, PCAP_PROMPT)
     elif data == "phone_card":
         STATE[chat_id] = {"step": "phone_await_number"}
         send(chat_id, "📱 بطاقة رقم هاتف: أرسل الرقم بالصيغة الدولية "
