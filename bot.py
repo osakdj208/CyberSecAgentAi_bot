@@ -49,7 +49,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.9"
+BOT_VERSION = "v12.10"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -181,6 +181,17 @@ CATALOG_NOTE = (
     "يستخدم البوت أي رمز وصول شخصي — مستودعات GitHub العامة "
     "مشمولة عبر فهرس Sourcegraph العام لها، وفشل أي مصدر "
     "يُعلن كما هو ولا تُختلق نتائج. "
+    "(23) بطاقة الترويسات وCORS/CSP العميقة: تحليل الردّ "
+    "الحقيقي لأي موقع — سياسة CSP مفكّكة توجيهاً توجيهاً "
+    "(unsafe-inline وunsafe-eval والنجوم وdata: والغياب)، "
+    "ثلاثة مجسّات CORS مهذّبة بترويسة Origin (نطاق غريب وأصل "
+    "فارغ ونطاق فرعي) تكشف الانعكاس والاعتماد مع النجمة، "
+    "HSTS وX-Content-Type-Options وX-Frame-Options "
+    "وReferrer-Policy وPermissions-Policy وترويسات العزل، "
+    "وتدقيق أعلام كل كوكي (Secure وHttpOnly وSameSite — "
+    "الأسماء فقط، القيم لا تُقرأ أبداً) — ودرجة حرفية A+ "
+    "إلى F بقواعد سقف معلنة في الشيفرة، وكل مجسّ يفشل يُعلن "
+    "«تعذّر الفحص» ولا يُخمَّن. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -1334,6 +1345,7 @@ MAIN_KB = kb([
     [("🎫 محلّل JWT", "jwt_tool")],
     [("🔑 كشف تسرّب المفاتيح", "secrets_card")],
     [("🔎 تسرّبات GitHub", "gh_leaks")],
+    [("🛡️ ترويسات عميقة", "headers_card")],
     [("🎓 ركن التدريب", "training")],
     [("📚 مكتبة الأوامر", "library"), ("📊 بطاقة تقدّمي", "my_progress")],
     [("📋 طلباتي", "my_requests"), ("🩺 حالة المحرك", "health")],
@@ -5479,6 +5491,466 @@ def ghleaks_card_lookup(text):
     return "\n".join(lines)
 
 
+# ---- Deep headers / CORS / CSP card (bot v12.10): analysis of
+# ---- the REAL response of one polite GET, plus up to three benign
+# ---- CORS probe GETs carrying Origin headers (no preflight, no
+# ---- body data, no credentials). Every check is measured from
+# ---- the actual response; a failed probe is reported as
+# ---- «تعذّر الفحص», never guessed. Cookie VALUES are never read
+# ---- or shown — names and flags only. Grade A+..F by a
+# ---- documented cap table (caps combine, lowest wins, unknown
+# ---- never punished or rewarded) in the TLS card's style.
+
+_HEADERS_GRADE_ORDER = ["F", "D", "C", "B", "A", "A+"]
+
+
+def _headers_cap(grade, cap):
+    if cap is None:
+        return grade
+    return _HEADERS_GRADE_ORDER[
+        min(_HEADERS_GRADE_ORDER.index(grade),
+            _HEADERS_GRADE_ORDER.index(cap))]
+
+
+def _parse_csp(value):
+    """CSP header value -> {directive: [source, ...]} (lowercased
+    directive names; sources kept verbatim)."""
+    directives = {}
+    for part in (value or "").split(";"):
+        tokens = part.split()
+        if not tokens:
+            continue
+        directives[tokens[0].lower()] = tokens[1:]
+    return directives
+
+
+def _csp_effective(directives, name):
+    """Effective source list for a directive: its own list, else
+    default-src's, else None (no restriction declared)."""
+    if name in directives:
+        return directives[name]
+    return directives.get("default-src")
+
+
+def _hcheck(sev, text, fix, cap=None):
+    return {"severity": sev, "text": text, "fix": fix, "cap": cap}
+
+
+def headers_analyze(base, cors_probes):
+    """Pure analysis. base = {final_url, scheme, status, headers}
+    with headers {lower-name: [values]}; cors_probes = list of
+    {kind, origin, acao, acac, error}. Returns {grade, csp: [...],
+    cors: [...], other: [...], cookies: [...], findings: [...]} —
+    every entry a check dict {severity, text, fix, cap}."""
+    headers = base["headers"]
+    scheme = base["scheme"]
+    findings = []
+    sections = {"csp": [], "cors": [], "other": [], "cookies": []}
+
+    def add(section, check):
+        sections[section].append(check)
+        findings.append(check)
+
+    # ---------- CSP ----------
+    csp_values = headers.get("content-security-policy") or []
+    if not csp_values:
+        add("csp", _hcheck(
+            _SEV_MED, "ترويسة Content-Security-Policy غائبة",
+            "أضف سياسة CSP تقيّد مصادر السكربتات والأنماط "
+            "والإطارات — هي خطّ الدفاع الأقوى ضد XSS.",
+            cap="B"))
+        directives = {}
+    else:
+        directives = _parse_csp(csp_values[0])
+        script = _csp_effective(directives, "script-src")
+        if script is None:
+            add("csp", _hcheck(
+                _SEV_MED,
+                "لا script-src ولا default-src — السكربتات بلا "
+                "قيود CSP",
+                "عرّف default-src وscript-src بقائمة مصادر "
+                "صريحة.", cap="B"))
+        else:
+            lowered = [s.lower() for s in script]
+            has_mitigation = any(
+                s.startswith("'nonce-") or s.startswith("'sha")
+                for s in lowered)
+            if "*" in script:
+                add("csp", _hcheck(
+                    _SEV_HIGH,
+                    "script-src تسمح بأي مصدر (*) — الحماية "
+                    "شكلية",
+                    "استبدل * بقائمة نطاقات السكربتات الموثوقة "
+                    "فقط.", cap="D"))
+            if "'unsafe-inline'" in lowered:
+                if has_mitigation:
+                    add("csp", _hcheck(
+                        _SEV_LOW,
+                        "script-src فيها unsafe-inline مع "
+                        "nonce/hash — المتصفحات الحديثة تتجاهل "
+                        "unsafe-inline حينها غالباً",
+                        "احذف unsafe-inline واعتمد على الـnonce/"
+                        "الـhash فقط."))
+                else:
+                    add("csp", _hcheck(
+                        _SEV_HIGH,
+                        "script-src تسمح بالسكربتات المضمّنة "
+                        "(unsafe-inline) بلا nonce/hash",
+                        "أزل unsafe-inline واستخدم nonce أو "
+                        "تجزئات sha256 للسكربتات المضمّنة "
+                        "المشروعة.", cap="C"))
+            if "'unsafe-eval'" in lowered:
+                add("csp", _hcheck(
+                    _SEV_MED,
+                    "script-src تسمح بـeval (unsafe-eval)",
+                    "أزل unsafe-eval وأعد كتابة مواضع eval/"
+                    "new Function في الكود.", cap="B"))
+            if "data:" in lowered:
+                add("csp", _hcheck(
+                    _SEV_MED,
+                    "script-src تسمح بمصادر data:",
+                    "أزل data: من مصادر السكربتات — تتيح حقن "
+                    "كود عبر روابط بيانات.", cap="B"))
+        if "default-src" not in directives:
+            add("csp", _hcheck(
+                _SEV_LOW,
+                "default-src غير معرّفة — لا شبكة أمان لبقية "
+                "التوجيهات",
+                "عرّف default-src 'self' أساساً وافتح ما تحتاجه "
+                "فقط لكل توجيه."))
+        obj = _csp_effective(directives, "object-src")
+        if obj is None or "'none'" not in [s.lower() for s in obj]:
+            add("csp", _hcheck(
+                _SEV_LOW,
+                "object-src ليست 'none' — محتوى الإضافات "
+                "(plugins) غير مقيّد",
+                "ضع object-src 'none' ما لم تحتج إضافات "
+                "متصفح قديمة فعلاً."))
+        if "frame-ancestors" not in directives:
+            add("csp", _hcheck(
+                _SEV_LOW,
+                "frame-ancestors غير معرّفة في CSP",
+                "أضف frame-ancestors 'self' أو 'none' لمنع "
+                "تضمين صفحاتك في إطارات غريبة (clickjacking)."))
+        if "base-uri" not in directives:
+            add("csp", _hcheck(
+                _SEV_LOW,
+                "base-uri غير معرّفة في CSP",
+                "أضف base-uri 'self' لمنع حقن وسم <base> "
+                "يحوّل الروابط النسبية."))
+        if not sections["csp"]:
+            add("csp", _hcheck(
+                "✅", "CSP قوية: مصادر السكربتات مقيّدة بلا "
+                "unsafe-inline/eval ولا نجوم، والتوجيهات "
+                "الأساسية معرّفة", ""))
+
+    # ---------- CORS ----------
+    for probe in cors_probes:
+        kind = probe["kind"]
+        if probe.get("error"):
+            add("cors", _hcheck(
+                "⚠️", f"مجسّ CORS ({kind}): تعذّر الفحص "
+                f"({probe['error']})", ""))
+            continue
+        acao = probe.get("acao")
+        acac = (probe.get("acac") or "").lower() == "true"
+        origin = probe["origin"]
+        if acao and acao.strip() == origin and acac:
+            add("cors", _hcheck(
+                _SEV_HIGH,
+                f"CORS يعكس أي Origin مع السماح بالاعتماد "
+                f"({kind}: {origin}) — أي موقع يستطيع قراءة "
+                "ردود المستخدم المسجّل",
+                "لا تعكس Origin عشوائياً مع "
+                "Access-Control-Allow-Credentials: true — "
+                "اعتمد قائمة نطاقات موثوقة صريحة.", cap="D"))
+        elif acao and acao.strip() == origin:
+            add("cors", _hcheck(
+                _SEV_MED,
+                f"CORS يعكس Origin الطالب ({kind}: {origin}) "
+                "بلا اعتماد — أي موقع يستطيع قراءة الردود "
+                "العامة",
+                "إن لم تكن واجهة عامة مقصودة، قيّد "
+                "Access-Control-Allow-Origin بقائمة موثوقة.",
+                cap="B"))
+        elif acao and acao.strip() == "*" and acac:
+            add("cors", _hcheck(
+                _SEV_MED,
+                f"CORS بنجمة (*) مع Allow-Credentials ({kind}) "
+                "— إعداد متناقض وخطير",
+                "النجمة مع الاعتماد تُرفض في المتصفحات لكنها "
+                "تكشف قصداً خاطئاً: حدّد نطاقات صريحة.",
+                cap="B"))
+        elif acao and acao.strip() == "*":
+            add("cors", _hcheck(
+                _SEV_LOW,
+                f"CORS مفتوح بنجمة (*) ({kind}) — الردود "
+                "مقروءة من أي موقع بلا اعتماد",
+                "مقبول لواجهات عامة مقصودة فقط؛ راجعه إن "
+                "كانت الردود تحمل بيانات حساسة."))
+        elif acao:
+            add("cors", _hcheck(
+                "✅", f"CORS مقيّد ({kind}): يردّ "
+                f"Allow-Origin محدّداً ({acao[:60]}) لا يعكس "
+                "Origin الطالب", ""))
+        else:
+            add("cors", _hcheck(
+                "✅", f"لا ترويسة CORS لـ({kind}) — المتصفح "
+                "يمنع القراءة عبر النطاقات افتراضياً", ""))
+
+    # ---------- بقية الترويسات ----------
+    hsts = (headers.get("strict-transport-security") or [None])[0]
+    if scheme == "https":
+        if not hsts:
+            add("other", _hcheck(
+                _SEV_MED, "HSTS غائبة على موقع HTTPS",
+                "أضف Strict-Transport-Security بقيمة max-age "
+                "لا تقل عن سنة.", cap="A"))
+        else:
+            m = re.search(r"max-age\s*=\s*(\d+)", hsts, re.I)
+            max_age = int(m.group(1)) if m else 0
+            if max_age < 2592000:
+                add("other", _hcheck(
+                    _SEV_MED,
+                    f"HSTS قصيرة العمر (max-age={max_age})",
+                    "ارفع max-age إلى 31536000 على الأقل.",
+                    cap="B"))
+            else:
+                extras = []
+                if "includesubdomains" in hsts.lower():
+                    extras.append("includeSubDomains")
+                if "preload" in hsts.lower():
+                    extras.append("preload")
+                add("other", _hcheck(
+                    "✅", "HSTS مفعّلة (max-age="
+                    f"{max_age}" +
+                    (("، " + "، ".join(extras)) if extras else "")
+                    + ")", ""))
+    else:
+        add("other", _hcheck(
+            _SEV_HIGH,
+            "الصفحة تُقدَّم عبر HTTP بلا تشفير — الترويسات "
+            "الأمنية وحدها لا تحميها",
+            "فعّل HTTPS على كامل الموقع وحوّل HTTP إليه.",
+            cap="C"))
+    xcto = (headers.get("x-content-type-options") or [None])[0]
+    if not xcto:
+        add("other", _hcheck(
+            _SEV_MED, "X-Content-Type-Options غائبة",
+            "أضف X-Content-Type-Options: nosniff.", cap="B"))
+    elif xcto.strip().lower() != "nosniff":
+        add("other", _hcheck(
+            _SEV_MED,
+            f"X-Content-Type-Options بقيمة غير nosniff "
+            f"({xcto[:30]})",
+            "اجعلها nosniff تماماً.", cap="B"))
+    else:
+        add("other", _hcheck(
+            "✅", "X-Content-Type-Options: nosniff", ""))
+    xfo = (headers.get("x-frame-options") or [None])[0]
+    fa = directives.get("frame-ancestors")
+    if xfo and xfo.strip().upper() in ("DENY", "SAMEORIGIN"):
+        add("other", _hcheck(
+            "✅", f"X-Frame-Options: {xfo.strip()}", ""))
+    elif fa:
+        add("other", _hcheck(
+            "✅", "حماية الإطارات عبر CSP frame-ancestors "
+            "(X-Frame-Options غائبة لكن CSP تغطي)", ""))
+    elif xfo:
+        add("other", _hcheck(
+            _SEV_LOW,
+            f"X-Frame-Options بقيمة غير قياسية ({xfo[:30]})",
+            "استخدم DENY أو SAMEORIGIN أو CSP "
+            "frame-ancestors."))
+    else:
+        add("other", _hcheck(
+            _SEV_MED,
+            "لا X-Frame-Options ولا CSP frame-ancestors — "
+            "الصفحات قابلة للتضمين في إطارات غريبة "
+            "(clickjacking)",
+            "أضف X-Frame-Options: SAMEORIGIN أو "
+            "frame-ancestors 'self'.", cap="B"))
+    rp = (headers.get("referrer-policy") or [None])[0]
+    if not rp:
+        add("other", _hcheck(
+            _SEV_LOW, "Referrer-Policy غائبة",
+            "أضف Referrer-Policy: strict-origin-when-cross-"
+            "origin أو أقوى.", cap="A"))
+    else:
+        add("other", _hcheck(
+            "✅", f"Referrer-Policy: {rp.strip()[:50]}", ""))
+    pp = (headers.get("permissions-policy") or [None])[0]
+    if not pp:
+        add("other", _hcheck(
+            _SEV_LOW, "Permissions-Policy غائبة",
+            "أضف Permissions-Policy لتعطيل واجهات المتصفح "
+            "غير المستخدمة (كاميرا/ميكروفون/موقع…).",
+            cap="A"))
+    else:
+        add("other", _hcheck(
+            "✅", "Permissions-Policy موجودة", ""))
+    coop = headers.get("cross-origin-opener-policy")
+    coep = headers.get("cross-origin-embedder-policy")
+    corp = headers.get("cross-origin-resource-policy")
+    present = [n for n, v in (("COOP", coop), ("COEP", coep),
+                              ("CORP", corp)) if v]
+    if present:
+        add("other", _hcheck(
+            "✅", "ترويسات العزل موجودة: " + "، ".join(present),
+            ""))
+    else:
+        add("other", _hcheck(
+            _SEV_LOW,
+            "ترويسات العزل (COOP/COEP/CORP) غائبة — "
+            "معلومة لا حكم",
+            "فكّر في Cross-Origin-Opener-Policy: "
+            "same-origin لعزل نوافذ المتصفح."))
+
+    # ---------- الكوكيز (الأسماء والأعلام فقط) ----------
+    for raw_cookie in headers.get("set-cookie") or []:
+        parts = [p.strip() for p in raw_cookie.split(";")]
+        name = parts[0].split("=", 1)[0].strip() or "?"
+        flags = {p.split("=", 1)[0].strip().lower()
+                 for p in parts[1:]}
+        samesite = None
+        for p in parts[1:]:
+            if p.lower().startswith("samesite="):
+                samesite = p.split("=", 1)[1].strip()
+        missing = []
+        if scheme == "https" and "secure" not in flags:
+            missing.append("Secure")
+        if "httponly" not in flags:
+            missing.append("HttpOnly")
+        if samesite is None:
+            missing.append("SameSite")
+        label = f"كوكي «{name[:40]}»"
+        if not missing:
+            add("cookies", _hcheck(
+                "✅", f"{label}: الأعلام مكتملة"
+                + (f" (SameSite={samesite})" if samesite
+                   else ""), ""))
+        else:
+            sev = (_SEV_MED if ("HttpOnly" in missing or
+                                "Secure" in missing)
+                   else _SEV_LOW)
+            add("cookies", _hcheck(
+                sev, f"{label}: تنقصه أعلام: "
+                + "، ".join(missing),
+                "فعّل Secure وHttpOnly وSameSite=Lax على "
+                "الأقل لكوكيز الجلسة والمصادقة.",
+                cap="B" if sev == _SEV_MED else None))
+    if not (headers.get("set-cookie") or []):
+        add("cookies", _hcheck(
+            "ℹ️", "الردّ لم يضع أي كوكيز — لا تدقيق كوكيز "
+            "ينطبق", ""))
+
+    grade = "A+"
+    for check in findings:
+        grade = _headers_cap(grade, check.get("cap"))
+    return {"grade": grade, "sections": sections,
+            "findings": findings}
+
+
+def _headers_fetch(url, origin=None):
+    """One polite GET -> {status, final_url, headers} with
+    headers {lower-name: [values]}. An Origin header is attached
+    when given (CORS probes). HTTP error responses are analyzed
+    too — their headers are equally real; only transport
+    failures raise."""
+    req_headers = {"User-Agent": _BROWSER_UA,
+                   "Accept": "text/html,*/*"}
+    if origin:
+        req_headers["Origin"] = origin
+    req = urllib.request.Request(url, headers=req_headers)
+    opener = urllib.request.build_opener(_RedirectLimiter())
+    try:
+        resp = opener.open(req, timeout=12)
+    except urllib.error.HTTPError as exc:
+        resp = exc
+    with resp:
+        resp.read(65536)
+        headers = {}
+        for name, value in resp.headers.items():
+            headers.setdefault(name.lower(), []).append(value)
+        return {"status": getattr(resp, "status", None) or
+                getattr(resp, "code", None),
+                "final_url": resp.geturl(), "headers": headers}
+
+
+def headers_card_lookup(text):
+    """Deep headers card: real response analysis (CSP directive
+    by directive, three benign CORS Origin probes, HSTS and the
+    standard header set, cookie-flag audit) + A+..F grade."""
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        url = raw[:600]
+        host_part = urllib.parse.urlparse(url).hostname or ""
+        if not host_part:
+            return "❌ أرسل رابطاً صحيحاً أو اسم نطاق (مثال: example.com)."
+    else:
+        try:
+            host_part = validate_host(raw)
+        except ValueError as exc:
+            return f"❌ {exc}"
+        url = "https://" + host_part
+    try:
+        base_fetch = _headers_fetch(url)
+    except Exception as exc:
+        return ("❌ تعذّبت زيارة الصفحة الآن "
+                f"({type(exc).__name__}) — لا بطاقة ولا تخمين؛ "
+                "أعد المحاولة لاحقاً.")
+    final_url = base_fetch["final_url"]
+    scheme = urllib.parse.urlparse(final_url).scheme
+    base = {"final_url": final_url, "scheme": scheme,
+            "status": base_fetch["status"],
+            "headers": base_fetch["headers"]}
+    probe_origins = [
+        ("نطاق غريب", "https://evil-origin-test.example"),
+        ("أصل فارغ null", "null"),
+        ("نطاق فرعي", f"https://sub.{host_part}"),
+    ]
+    probes = []
+    for kind, origin in probe_origins:
+        try:
+            got = _headers_fetch(final_url, origin=origin)
+            hdrs = got["headers"]
+            acao = (hdrs.get("access-control-allow-origin")
+                    or [None])[0]
+            acac = (hdrs.get("access-control-allow-credentials")
+                    or [None])[0]
+            probes.append({"kind": kind, "origin": origin,
+                           "acao": acao, "acac": acac,
+                           "error": None})
+        except Exception as exc:
+            probes.append({"kind": kind, "origin": origin,
+                           "acao": None, "acac": None,
+                           "error": type(exc).__name__})
+    result = headers_analyze(base, probes)
+    lines = [f"🛡️ بطاقة الترويسات وCORS/CSP العميقة — {host_part}"]
+    lines.append(f"  الصفحة: {final_url}"[:200])
+    lines.append(f"  حالة HTTP: {base['status']}")
+    lines.append(f"  الدرجة العامة: {result['grade']}")
+    titles = {"csp": "\n📜 سياسة أمان المحتوى (CSP):",
+              "cors": "\n🌐 مشاركة الموارد (CORS):",
+              "other": "\n🔒 بقية الترويسات:",
+              "cookies": "\n🍪 أعلام الكوكيز (الأسماء فقط):"}
+    for section in ("csp", "cors", "other", "cookies"):
+        lines.append(titles[section])
+        for check in result["sections"][section]:
+            lines.append(f"  {check['severity']} {check['text']}")
+            if check["fix"]:
+                lines.append(f"     الإصلاح: {check['fix']}")
+    lines.append("\nملاحظة: قياس من الردّ الحقيقي لطلب GET واحد "
+                 "مهذّب + ثلاثة مجسّات CORS بسيطة بترويسة Origin "
+                 "فقط (بلا preflight وبلا بيانات وبلا اعتماد) "
+                 "لحظة الطلب. قيم الكوكيز لا تُقرأ ولا تظهر — "
+                 "الأسماء والأعلام فقط. كل بند تعذّر قياسه يُعلن "
+                 "«تعذّر الفحص» ولا يُخمَّن، والدرجة بقواعد سقف "
+                 "معلنة في الشيفرة (الأدنى يغلب، والمجهول لا "
+                 "يُعاقَب ولا يُكافَأ).")
+    return "\n".join(lines)
+
+
 # ---- JWT analyzer: LOCAL decode only. The token is a secret: it is
 # ---- never stored, never logged, and never echoed beyond a mask.
 
@@ -5638,6 +6110,14 @@ SECRETS_PROMPT = ("🔑 كشف تسرّب المفاتيح: أرسل اسم ال
                   "وأسرار مثبّتة في الكود.\nكشف فقط: لا أجرّب أي "
                   "مفتاح ولا أستخدمه، والقيم تظهر مقنّعة ولا "
                   "تُخزَّن.")
+HEADERS_PROMPT = ("🛡️ بطاقة الترويسات وCORS/CSP العميقة: أرسل "
+                  "اسم النطاق أو رابط الصفحة (مثال: example.com) "
+                  "وسأحلّل ردّها الحقيقي: سياسة CSP توجيهاً "
+                  "توجيهاً، وثلاثة مجسّات CORS بترويسة Origin، "
+                  "وHSTS وبقية الترويسات، وأعلام الكوكيز — مع "
+                  "درجة حرفية A+ إلى F بقواعد معلنة.\nقياس "
+                  "مهذّب: طلبات GET بسيطة فقط، وقيم الكوكيز لا "
+                  "تُقرأ أبداً — الأسماء والأعلام فقط.")
 GHLEAKS_PROMPT = ("🔎 تسرّبات GitHub العامة: أرسل اسم النطاق "
                   "(مثال: example.com) وسأبحث في فهارس الكود "
                   "العامة (Sourcegraph وgrep.app) عن كود منشور "
@@ -5708,6 +6188,10 @@ def handle_message(msg):
     if text.startswith("/ghleaks"):
         STATE[chat_id] = {"step": "gh_await_domain"}
         send(chat_id, GHLEAKS_PROMPT)
+        return
+    if text.startswith("/headers"):
+        STATE[chat_id] = {"step": "headers_await_target"}
+        send(chat_id, HEADERS_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -6053,6 +6537,16 @@ def handle_message(msg):
             card = ghleaks_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال البحث: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "headers_await_target":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ تحليل ترويسات الردّ الحقيقي "
+                      "ومجسّات CORS…")
+        try:
+            card = headers_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال البطاقة: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "jwt_await_token":
@@ -6434,6 +6928,9 @@ def handle_callback(cb):
     elif data == "gh_leaks":
         STATE[chat_id] = {"step": "gh_await_domain"}
         send(chat_id, GHLEAKS_PROMPT)
+    elif data == "headers_card":
+        STATE[chat_id] = {"step": "headers_await_target"}
+        send(chat_id, HEADERS_PROMPT)
     elif data == "phone_card":
         STATE[chat_id] = {"step": "phone_await_number"}
         send(chat_id, "📱 بطاقة رقم هاتف: أرسل الرقم بالصيغة الدولية "
