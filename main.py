@@ -3,7 +3,7 @@ from typing import Optional
 from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="Cyber Security AI Agent Engine", version="0.14.2")
+app = FastAPI(title="Cyber Security AI Agent Engine", version="0.15.0")
 NMAP_PATH = shutil.which("nmap")
 TOKEN = os.environ.get("ENGINE_API_TOKEN", "")
 PERMIT_SECRET = os.environ.get("SCAN_APPROVAL_SECRET", "")
@@ -18,13 +18,19 @@ class ScanRequest(BaseModel):
     target_ip: str
     authorization_reference: str = Field(min_length=4, max_length=120)
     confirm_authorized: bool
-    top_ports: int = Field(default=100, ge=10, le=100)
+    top_ports: int = Field(default=100, ge=10, le=1000)
+    # v0.15.0: ports profile chosen by the requester before approval and
+    # bound into the HMAC permit. "quick" is the historical behaviour
+    # (top 10–100, 90s cap); "extended" allows top-1000 under a bounded
+    # 300s cap. nmap_data() still clamps per profile, so this field can
+    # never widen the quick profile.
+    ports_profile: str = Field(default="quick", pattern="^(quick|extended)$")
 
 def require_auth(value: Optional[str]):
     if not TOKEN or not value or not secrets.compare_digest(value, f"Bearer {TOKEN}"):
         raise HTTPException(status_code=401, detail="Valid engine bearer token required")
 
-def valid_dynamic_permit(value: Optional[str], target: str) -> bool:
+def valid_dynamic_permit(value: Optional[str], target: str, ports_profile: str = "quick") -> bool:
     if not value or not PERMIT_SECRET: return False
     try:
         payload, signature = value.split(".", 1)
@@ -32,10 +38,18 @@ def valid_dynamic_permit(value: Optional[str], target: str) -> bool:
         supplied = base64.urlsafe_b64decode(signature + "=" * (-len(signature) % 4))
         if not hmac.compare_digest(expected, supplied): return False
         data = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-        return data.get("ip") == target and bool(data.get("id")) and isinstance(data.get("exp"), (int, float)) and data["exp"] > time.time() * 1000
+        if not (data.get("ip") == target and bool(data.get("id")) and isinstance(data.get("exp"), (int, float)) and data["exp"] > time.time() * 1000):
+            return False
+        # Ports-profile binding (v0.15.0): a permit minted with a bound
+        # profile only authorizes a scan of that exact profile; a legacy
+        # permit without the binding authorizes the quick profile only.
+        bound = data.get("ports")
+        if bound is not None:
+            return bound == ports_profile
+        return ports_profile == "quick"
     except Exception: return False
 
-def check_target(value: str, permit: Optional[str] = None):
+def check_target(value: str, permit: Optional[str] = None, ports_profile: str = "quick"):
     try: address = ipaddress.ip_address(value)
     except ValueError: raise HTTPException(status_code=400, detail="Target must be a literal IP address.")
     if not address.is_global: raise HTTPException(status_code=400, detail="Only globally routable public IP addresses are eligible.")
@@ -43,7 +57,7 @@ def check_target(value: str, permit: Optional[str] = None):
     # HMAC permit issued after the admin personally verifies the requester's
     # authorization proof in the Telegram bot. The permit alone authorizes any
     # globally routable target; there is no single-server restriction.
-    if not valid_dynamic_permit(permit, str(address)):
+    if not valid_dynamic_permit(permit, str(address), ports_profile):
         raise HTTPException(status_code=403, detail="Target requires an active admin approval bound to this exact IP.")
     # AUTHORIZED_CIDRS is now an OPTIONAL extra narrowing restriction: when the
     # operator configures it, targets must also fall inside it. Empty = permit gate only.
@@ -85,15 +99,28 @@ def passive_intel(target):
     report["collected_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     return report
 
-def nmap_data(target, top_ports):
+def nmap_data(target, top_ports, profile="quick"):
     if not NMAP_PATH: raise HTTPException(status_code=503, detail="Nmap binary is not installed in this engine image.")
     # Keep untrusted target data out of process arguments entirely. Nmap reads
     # the already-validated literal IP from stdin via its documented -iL - mode.
-    # The request schema bounds this profile to 10–100 common TCP ports.
-    port_limit = max(10, min(100, int(top_ports)))
-    command=[NMAP_PATH,"-n","-sT","-sV","-T2","--max-retries","2","--host-timeout","85s","--top-ports",str(port_limit),"-oX","-","-iL","-"]
-    try: result=subprocess.run(command,input=target+"\n",capture_output=True,text=True,timeout=90,check=False,shell=False)
-    except subprocess.TimeoutExpired: raise HTTPException(status_code=408,detail="Scan timed out after 90 seconds.")
+    # Profiles (v0.15.0): "quick" is the historical behaviour — 10–100 common
+    # TCP ports under a 90s cap. "extended" — chosen by the requester and
+    # bound into the approval permit — scans the top 1000 ports under a
+    # bounded 300s cap sized for the small production container; if that
+    # cap is hit, the result says so honestly (timed_out) instead of
+    # failing or inventing port data.
+    if profile == "extended":
+        port_limit = max(100, min(1000, int(top_ports)))
+        host_timeout, run_timeout = "290s", 300
+    else:
+        port_limit = max(10, min(100, int(top_ports)))
+        host_timeout, run_timeout = "85s", 90
+    command=[NMAP_PATH,"-n","-sT","-sV","-T2","--max-retries","2","--host-timeout",host_timeout,"--top-ports",str(port_limit),"-oX","-","-iL","-"]
+    try: result=subprocess.run(command,input=target+"\n",capture_output=True,text=True,timeout=run_timeout,check=False,shell=False)
+    except subprocess.TimeoutExpired:
+        if profile == "extended":
+            return {"ports":[],"summary":{"ports_observed":0,"open_ports":0},"timed_out":True,"timeout_seconds":run_timeout,"top_ports":port_limit,"profile":profile}
+        raise HTTPException(status_code=408,detail="Scan timed out after 90 seconds.")
     if result.returncode not in (0,1): raise HTTPException(status_code=502,detail="Nmap execution failed; consult engine logs.")
     try:
         root=ET.fromstring(result.stdout); host=root.find("host"); ports=[]
@@ -101,7 +128,7 @@ def nmap_data(target, top_ports):
             for port in host.findall("./ports/port"):
                 state=port.find("state"); service=port.find("service")
                 ports.append({"port":port.get("portid"),"protocol":port.get("protocol"),"state":state.get("state") if state is not None else "unknown","service":service.get("name") if service is not None else "unknown","product":service.get("product") if service is not None else None,"version":service.get("version") if service is not None else None})
-        return {"ports":ports,"summary":{"ports_observed":len(ports),"open_ports":sum(1 for p in ports if p["state"]=="open")}}
+        return {"ports":ports,"summary":{"ports_observed":len(ports),"open_ports":sum(1 for p in ports if p["state"]=="open")},"top_ports":port_limit,"profile":profile}
     except ET.ParseError: raise HTTPException(status_code=502,detail="Could not parse scanner output.")
 
 @app.get("/health")
@@ -113,16 +140,21 @@ def health(authorization: Optional[str] = Header(default=None)):
 @app.get("/tools")
 def tools(authorization: Optional[str] = Header(default=None)):
     require_auth(authorization)
-    return {"available":[{"name":"Nmap TCP/service discovery","state":"ready" if NMAP_PATH else "unavailable","profile":"top 100 ports, conservative timing, no exploit scripts"},{"name":"RDAP allocation lookup","state":"ready"},{"name":"RIPEstat ASN/routing lookup","state":"ready"},{"name":"Reverse DNS","state":"ready"},{"name":"IP geolocation","state":"ready"},{"name":"AbuseIPDB reputation","state":"ready" if ABUSEIPDB_KEY else "optional_api_key_required"},{"name":"Nuclei vulnerability detection (curated, no intrusive tags)","state":"ready" if NUCLEI_PATH else "unavailable"},{"name":"TLS deep probe (certificate, protocols, legacy)","state":"ready"},{"name":"HTTP security headers & cookies analysis","state":"ready"},{"name":"DNS records inventory","state":"ready" if dns else "unavailable"},{"name":"Katana deep crawl (deep mode)","state":"ready" if KATANA_PATH else "unavailable"},{"name":"Nuclei CVE tree, per-year batches (deep mode)","state":"ready" if NUCLEI_PATH else "unavailable"},{"name":"Origin discovery behind CDNs (deep mode)","state":"ready"},{"name":"Origin-direct web assessment","state":"ready"},{"name":"Owner-agreed pass fingerprint (CDN pass / researcher identification header; web, origin & full assessment)","state":"ready"},{"name":"Full attack-surface assessment (subdomains, per-host web, ports, score)","state":"ready"},{"name":"Email security audit (SPF / DMARC / DKIM selectors)","state":"ready" if dns else "unavailable"},{"name":"Android APK static analysis (manifest, permissions, components, embedded secrets, signer)","state":"ready" if _AndroAPK else "unavailable"},{"name":"Subdomain takeover detection (dangling CNAME fingerprints)","state":"ready" if dns else "unavailable"},{"name":"Deep DNS audit (AXFR attempt, DNSSEC, CAA)","state":"ready" if dns else "unavailable"},{"name":"API surface & GraphQL introspection check","state":"ready"},{"name":"JavaScript mining (exposed secrets, API endpoints, internal addresses)","state":"ready"},{"name":"Cloud storage exposure check (S3 / Azure Blob / GCS)","state":"ready"},{"name":"Dependency vulnerability analysis (SCA via OSV.dev)","state":"ready"},{"name":"Version-to-CVE matching (NVD, strict applicability filter)","state":"ready"},{"name":"Sensitive content exposure (signature-verified paths)","state":"ready"},{"name":"Expanded passive subdomain sources (crt.sh, HackerTarget, urlscan, Wayback)","state":"ready"},{"name":"Wildcard DNS detection (echo warning in full assessment)","state":"ready"}]}
+    return {"available":[{"name":"Nmap TCP/service discovery","state":"ready" if NMAP_PATH else "unavailable","profile":"top 100 ports by default (quick) or top 1000 extended profile bound into the approval permit, conservative timing, no exploit scripts"},{"name":"RDAP allocation lookup","state":"ready"},{"name":"RIPEstat ASN/routing lookup","state":"ready"},{"name":"Reverse DNS","state":"ready"},{"name":"IP geolocation","state":"ready"},{"name":"AbuseIPDB reputation","state":"ready" if ABUSEIPDB_KEY else "optional_api_key_required"},{"name":"Nuclei vulnerability detection (curated, no intrusive tags)","state":"ready" if NUCLEI_PATH else "unavailable"},{"name":"TLS deep probe (certificate, protocols, legacy)","state":"ready"},{"name":"HTTP security headers & cookies analysis","state":"ready"},{"name":"DNS records inventory","state":"ready" if dns else "unavailable"},{"name":"Katana deep crawl (deep mode)","state":"ready" if KATANA_PATH else "unavailable"},{"name":"Nuclei CVE tree, per-year batches (deep mode)","state":"ready" if NUCLEI_PATH else "unavailable"},{"name":"Origin discovery behind CDNs (deep mode)","state":"ready"},{"name":"Origin-direct web assessment","state":"ready"},{"name":"Owner-agreed pass fingerprint (CDN pass / researcher identification header; web, origin & full assessment)","state":"ready"},{"name":"Full attack-surface assessment (subdomains, per-host web, ports, score)","state":"ready"},{"name":"Email security audit (SPF / DMARC / DKIM selectors)","state":"ready" if dns else "unavailable"},{"name":"Android APK static analysis (manifest, permissions, components, embedded secrets, signer)","state":"ready" if _AndroAPK else "unavailable"},{"name":"Subdomain takeover detection (dangling CNAME fingerprints)","state":"ready" if dns else "unavailable"},{"name":"Deep DNS audit (AXFR attempt, DNSSEC, CAA)","state":"ready" if dns else "unavailable"},{"name":"API surface & GraphQL introspection check","state":"ready"},{"name":"JavaScript mining (exposed secrets, API endpoints, internal addresses)","state":"ready"},{"name":"Cloud storage exposure check (S3 / Azure Blob / GCS)","state":"ready"},{"name":"Dependency vulnerability analysis (SCA via OSV.dev)","state":"ready"},{"name":"Version-to-CVE matching (NVD, strict applicability filter)","state":"ready"},{"name":"Sensitive content exposure (signature-verified paths)","state":"ready"},{"name":"Expanded passive subdomain sources (crt.sh, HackerTarget, urlscan, Wayback)","state":"ready"},{"name":"Wildcard DNS detection (echo warning in full assessment)","state":"ready"}]}
 
 @app.post("/scans/intel")
 def intel_scan(request: ScanRequest, authorization: Optional[str] = Header(default=None), x_scan_approval: Optional[str] = Header(default=None)):
     require_auth(authorization)
     if not request.confirm_authorized: raise HTTPException(status_code=400,detail="Explicit authorization confirmation is required.")
-    target=check_target(request.target_ip,x_scan_approval)
+    target=check_target(request.target_ip,x_scan_approval,request.ports_profile)
     passive=passive_intel(target)
-    active=nmap_data(target,request.top_ports)
-    return {"status":"completed","target":target,"authorization_reference":request.authorization_reference,"profile":"approved-public-ip-intelligence","passive":passive,"ports":active["ports"],"summary":active["summary"],"limitations":["Only the 100 most common TCP ports are checked by default.","No exploit attempts, credential attacks, vulnerability exploitation, or intrusive NSE scripts are run.","Reputation data requires an optional AbuseIPDB API key."]}
+    active=nmap_data(target,request.top_ports,request.ports_profile)
+    limitations=["Only the 100 most common TCP ports are checked by default.","No exploit attempts, credential attacks, vulnerability exploitation, or intrusive NSE scripts are run.","Reputation data requires an optional AbuseIPDB API key."]
+    out={"status":"completed","target":target,"authorization_reference":request.authorization_reference,"profile":"approved-public-ip-intelligence","ports_profile":request.ports_profile,"passive":passive,"ports":active["ports"],"summary":active["summary"],"limitations":limitations}
+    if active.get("timed_out"):
+        out["ports_timed_out"]=True
+        out["limitations"]=["Extended top-1000 port scan hit its bounded 300-second cap before completing; no port results are asserted for this run."]+limitations[1:]
+    return out
 
 
 # ------------------------------------------------------------ telegram webhook
@@ -165,9 +197,12 @@ def nmap_scan(request: ScanRequest, authorization: Optional[str] = Header(defaul
     require_auth(authorization)
     if not request.confirm_authorized:
         raise HTTPException(status_code=400, detail="Explicit authorization confirmation is required.")
-    target = check_target(request.target_ip, x_scan_approval)
-    data = nmap_data(target, request.top_ports)
-    return {"status":"completed","target":target,"authorization_reference":request.authorization_reference,"profile":"nmap-safe-profile","ports":data["ports"],"summary":data["summary"]}
+    target = check_target(request.target_ip, x_scan_approval, request.ports_profile)
+    data = nmap_data(target, request.top_ports, request.ports_profile)
+    out = {"status":"completed","target":target,"authorization_reference":request.authorization_reference,"profile":"nmap-safe-profile","ports_profile":request.ports_profile,"ports":data["ports"],"summary":data["summary"]}
+    if data.get("timed_out"):
+        out["ports_timed_out"] = True
+    return out
 
 
 # ------------------------------------------------------------ web scan (v0.5.0)
