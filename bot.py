@@ -50,7 +50,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.12"
+BOT_VERSION = "v12.13"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -217,6 +217,17 @@ CATALOG_NOTE = (
     "الأساس ليس مكشوفاً. حدّ قراءة ‎64KB‎ لكل ردّ، والتحويل "
     "خارج المضيف يُبطل الجسّ، ولا يُستخدَم أي سرّ ولا "
     "يُخزَّن. "
+    "(26) كشف تسرّب الأرشيف: بحث في فهرس ‎CDX‎ لأرشيف "
+    "الإنترنت (‎web.archive.org‎) عن ملفات النطاق المؤرشفة "
+    "من أنواع ‎JS/JSON/.env‎ (استعلام عام مُجمَّع لكل "
+    "رابط + استعلام ‎.env‎ موجّه بتاريخ كامل، حتى 25 "
+    "ملفاً)، تُحسَم أحدث نسخة معروفة لكل ملف عبر خدمة "
+    "التوافر، وتُجلب بصيغتها الخام (‎id_‎) وتُفحص بعائلات "
+    "أنماط البند 21 نفسها — كل نتيجة بملفها الأصلي وتاريخ "
+    "نسختها المؤرشفة وسطرها وقيمتها المقنّعة فقط. التغطية "
+    "جزئية بطبيعتها ومصرّح بها، وتعذّر الوصول إلى الأرشيف "
+    "يُعلن صراحة ولا تُختلق نتائج، وأي سرّ مؤرشف يجب "
+    "تدويره لأن حذف الملف الحيّ لا يمحو الأرشيف. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -1371,6 +1382,7 @@ MAIN_KB = kb([
     [("🔑 كشف تسرّب المفاتيح", "secrets_card")],
     [("🔎 تسرّبات GitHub", "gh_leaks")],
     [("🧾 ملفات مكشوفة", "exposed_files")],
+    [("🕰️ تسرّب الأرشيف", "archive_leaks")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -5865,6 +5877,263 @@ def exposed_card_lookup(text, fetch=None):
     return "\n".join(lines)
 
 
+# ---- Archive leak scan (bot v12.13): the Wayback Machine's
+# ---- CDX index is queried for the domain's archived JS, JSON
+# ---- and .env-like files; the latest known capture of each
+# ---- selected file is fetched in raw (id_) form and scanned
+# ---- with the v12.8 secret families. CDX collapse keeps the
+# ---- EARLIEST capture per URL, so each selected file's latest
+# ---- capture is resolved through the availability API (with
+# ---- the CDX timestamps — uncollapsed for the targeted .env
+# ---- query — as the floor). Detection only: a found value is
+# ---- never used, tested, stored, or logged; it is masked at
+# ---- capture time. If the archive cannot be reached, the
+# ---- card says so — no result is ever invented.
+
+_ARCHIVE_CDX_URL = "https://web.archive.org/cdx/search/cdx"
+_ARCHIVE_AVAIL_URL = "https://archive.org/wayback/available"
+_ARCHIVE_MAX_FILES = 25        # archived files scanned per card
+_ARCHIVE_CDX_LIMIT = 3000      # collapsed index rows per query
+_ARCHIVE_CDX_TIMEOUT = 60
+_ARCHIVE_AVAIL_TIMEOUT = 10
+_ARCHIVE_FETCH_TIMEOUT = 15
+
+_ARCHIVE_ENV_RE = re.compile(r"/\.env(?:\.[\w-]+)?$", re.I)
+
+
+def archive_parse_cdx(data):
+    """Parsed CDX JSON (list of lists, header row first) ->
+    normalized row dicts; malformed rows are skipped."""
+    rows = []
+    if not isinstance(data, list):
+        return rows
+    for item in data:
+        if not isinstance(item, list) or len(item) < 4:
+            continue
+        ts, original = str(item[0]), str(item[1])
+        if not ts.isdigit() or not original:
+            continue
+        rows.append({"ts": ts, "original": original,
+                     "mimetype": str(item[2]),
+                     "status": str(item[3])})
+    return rows
+
+
+def _archive_classify(original):
+    """Archived file URL -> 'env' | 'js' | 'json' | None, by the
+    path's extension (query string ignored)."""
+    try:
+        path = urllib.parse.urlparse(original).path or ""
+    except Exception:
+        return None
+    low = path.lower()
+    if _ARCHIVE_ENV_RE.search(low):
+        return "env"
+    if low.endswith(".js"):
+        return "js"
+    if low.endswith(".json"):
+        return "json"
+    return None
+
+
+def archive_select(rows, cap=_ARCHIVE_MAX_FILES):
+    """Group CDX rows by original URL (status-200 only, JS/JSON/
+    .env-like only), keep the latest known timestamp per URL,
+    order .env-like first then most recent, cap the result."""
+    by_url = {}
+    for row in rows:
+        if row.get("status") != "200":
+            continue
+        kind = _archive_classify(row.get("original") or "")
+        if kind is None:
+            continue
+        cur = by_url.get(row["original"])
+        if cur is None or row["ts"] > cur["ts"]:
+            by_url[row["original"]] = {
+                "original": row["original"], "ts": row["ts"],
+                "kind": kind}
+    items = sorted(
+        by_url.values(),
+        key=lambda it: (0 if it["kind"] == "env" else 1,
+                        -int(it["ts"])))
+    return items[:cap]
+
+
+def _archive_cdx_query(params):
+    url = _ARCHIVE_CDX_URL + "?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={
+        "User-Agent": _BROWSER_UA, "Accept": "application/json"})
+    with urllib.request.urlopen(
+            req, timeout=_ARCHIVE_CDX_TIMEOUT) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+
+def _archive_cdx_fetch(domain):
+    """Two bounded CDX queries: the host's whole URL space
+    (collapsed per URL — cheap enumeration) plus a targeted
+    .env prefix query whose uncollapsed rows carry true
+    capture histories. Raises only if BOTH queries fail, i.e.
+    the archive is genuinely unreachable."""
+    queries = [
+        {"url": f"{domain}/*", "output": "json",
+         "fl": "timestamp,original,mimetype,statuscode",
+         "filter": "statuscode:200", "collapse": "urlkey",
+         "limit": str(_ARCHIVE_CDX_LIMIT)},
+        {"url": f"{domain}/.env", "matchType": "prefix",
+         "output": "json",
+         "fl": "timestamp,original,mimetype,statuscode",
+         "filter": "statuscode:200", "limit": "200"},
+    ]
+    rows, answered = [], False
+    for params in queries:
+        try:
+            rows.extend(archive_parse_cdx(
+                _archive_cdx_query(params)))
+            answered = True
+        except Exception:
+            continue
+    if not answered:
+        raise OSError("wayback CDX unreachable")
+    return rows
+
+
+def _archive_avail_fetch(original):
+    """Latest known capture timestamp for one URL via the
+    availability API -> 'YYYYMMDDHHMMSS' or None."""
+    url = _ARCHIVE_AVAIL_URL + "?" + urllib.parse.urlencode(
+        {"url": original})
+    req = urllib.request.Request(url, headers={
+        "User-Agent": _BROWSER_UA, "Accept": "application/json"})
+    with urllib.request.urlopen(
+            req, timeout=_ARCHIVE_AVAIL_TIMEOUT) as resp:
+        data = json.loads(resp.read().decode("utf-8", "replace"))
+    closest = ((data.get("archived_snapshots") or {})
+               .get("closest") or {})
+    if closest.get("available") and closest.get("timestamp"):
+        return str(closest["timestamp"])
+    return None
+
+
+def _archive_capture_fetch(ts, original):
+    """One archived capture in raw (id_) form, ~750 KB cap —
+    the file exactly as archived, no Wayback rewriting."""
+    url = f"https://web.archive.org/web/{ts}id_/{original}"
+    req = urllib.request.Request(url, headers={
+        "User-Agent": _BROWSER_UA, "Accept": "*/*"})
+    opener = urllib.request.build_opener(_RedirectLimiter())
+    try:
+        resp = opener.open(req, timeout=_ARCHIVE_FETCH_TIMEOUT)
+    except urllib.error.HTTPError as exc:
+        resp = exc
+    with resp:
+        raw = resp.read(_SECRETS_MAX_BYTES + 1)
+        return raw[:_SECRETS_MAX_BYTES].decode("utf-8", "replace")
+
+
+def _archive_fmt_date(ts):
+    if ts and len(ts) >= 8 and ts[:8].isdigit():
+        return f"{ts[0:4]}-{ts[4:6]}-{ts[6:8]}"
+    return ts or "?"
+
+
+def archive_card_lookup(text, cdx_fetch=None, avail_fetch=None,
+                        cap_fetch=None):
+    """Archive leak card: secrets found in the domain's archived
+    JS/JSON/.env files (Wayback Machine), masked, nothing
+    stored; archive-down is an explicit honest error."""
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urllib.parse.urlparse(raw).hostname or ""
+    try:
+        domain = validate_host(raw)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    cdx_fetch = cdx_fetch or _archive_cdx_fetch
+    avail_fetch = avail_fetch or _archive_avail_fetch
+    cap_fetch = cap_fetch or _archive_capture_fetch
+    try:
+        rows = cdx_fetch(domain)
+    except Exception:
+        return ("❌ تعذّر الوصول إلى الأرشيف (web.archive.org) "
+                "الآن — لا فحص ولا تخمين؛ أعد المحاولة لاحقاً.")
+    selected = archive_select(rows)
+    findings, scanned, failed = [], 0, 0
+    for item in selected:
+        ts = item["ts"]
+        try:
+            latest = avail_fetch(item["original"])
+            if latest and latest > ts:
+                ts = latest
+        except Exception:
+            pass
+        try:
+            body = cap_fetch(ts, item["original"])
+        except Exception:
+            failed += 1
+            continue
+        scanned += 1
+        source = _secrets_short_source(item["original"])
+        for found in secrets_scan_text(body, source):
+            findings.append({
+                "type": found["type"],
+                "severity": found["severity"],
+                "masked": found["masked"], "fix": found["fix"],
+                "line": found["line"],
+                "original": item["original"], "ts": ts})
+    findings.sort(key=lambda f: _SEV_RANK[f["severity"]])
+    lines = [f"🕰️ كشف تسرّب الأرشيف — {domain}"]
+    lines.append("  المصدر: أرشيف الإنترنت (web.archive.org) "
+                 "عبر فهرس CDX")
+    lines.append(f"  الملفات المؤرشفة المطابقة (JS/JSON/.env): "
+                 f"{len(selected)} — فُحص {scanned}")
+    if failed:
+        lines.append(f"  تعذّر جلب {failed} نسخة مؤرشفة — "
+                     "النتيجة جزئية بما أمكن فحصه.")
+    if not findings:
+        lines.append("\n✅ لا تسرّب ظاهر في النسخ المؤرشفة "
+                     "المفحوصة.")
+        if not selected:
+            lines.append("  (لم يُعثر في الفهرس على ملفات "
+                         "JS/JSON/.env مؤرشفة لهذا النطاق ضمن "
+                         "حدود البحث.)")
+    else:
+        counts = {_SEV_HIGH: 0, _SEV_MED: 0, _SEV_LOW: 0}
+        for item in findings:
+            counts[item["severity"]] += 1
+        lines.append(f"  النتائج: {len(findings)} — "
+                     f"🔴 عالٍ: {counts[_SEV_HIGH]} · "
+                     f"🟠 متوسط: {counts[_SEV_MED]} · "
+                     f"🟡 منخفض: {counts[_SEV_LOW]}")
+        for item in findings[:_SECRETS_MAX_SHOWN]:
+            lines.append("")
+            lines.append(f"{item['severity']} — {item['type']}")
+            original = item["original"]
+            if len(original) > 140:
+                original = original[:137] + "…"
+            lines.append(f"  الملف: {original}")
+            lines.append(f"  النسخة المؤرشفة: "
+                         f"{_archive_fmt_date(item['ts'])} "
+                         "(أحدث نسخة معروفة)")
+            lines.append(f"  السطر {item['line']} — القيمة "
+                         f"(مقنّعة): {item['masked']}")
+            lines.append(f"  الإصلاح: {item['fix']}")
+        extra = len(findings) - _SECRETS_MAX_SHOWN
+        if extra > 0:
+            lines.append(f"\n… و{extra} نتيجة إضافية لم تُعرض "
+                         "اختصاراً.")
+    lines.append("\nملاحظة: تغطية أرشيف الإنترنت جزئية بطبيعتها "
+                 "(ملفات JS/JSON/.env المؤرشفة فقط، حتى "
+                 f"{_ARCHIVE_MAX_FILES} ملفاً، بأحدث نسخة معروفة "
+                 "لكل ملف) — وغياب النتيجة لا يضمن خلوّ الأرشيف "
+                 "أو الموقع من التسرّب. أي سرّ يظهر هنا يجب "
+                 "تدويره فوراً: حذف الملف من الموقع الحيّ لا "
+                 "يمحو النسخ المؤرشفة، والمفتاح المنشور مرة "
+                 "يبقى مخترَقاً ما لم يُدوَّر. القيم مقنّعة "
+                 "(أول 4 + آخر 4) ولا تُخزَّن ولا تُجرَّب ولا "
+                 "تُستخدَم.")
+    return "\n".join(lines)
+
+
 # ---- Deep headers / CORS / CSP card (bot v12.10): analysis of
 # ---- the REAL response of one polite GET, plus up to three benign
 # ---- CORS probe GETs carrying Origin headers (no preflight, no
@@ -7051,6 +7320,15 @@ EXPOSED_PROMPT = ("🧾 كشف الملفات الحساسة المكشوفة: �
                   "إلا بتوقيع محتوى حقيقي، والردّ 200 بلا توقيع "
                   "يُوسم «يُشتبه» بثقة منخفضة.\nكشف فقط: القيم "
                   "تظهر مقنّعة ولا تُخزَّن ولا تُستخدَم.")
+ARCHIVE_PROMPT = ("🕰️ كشف تسرّب الأرشيف: أرسل اسم النطاق "
+                  "(مثال: example.com) وسأبحث في أرشيف الإنترنت "
+                  "(web.archive.org) عن نسخه المؤرشفة من ملفات "
+                  "JS وJSON و.env — السرّ الذي حُذف من الموقع "
+                  "اليوم قد يبقى مكشوفاً في الأرشيف لسنوات — "
+                  "وأفحص أحدث نسخة معروفة لكل ملف بأنماط كشف "
+                  "التسرّب.\nكشف فقط: القيم تظهر مقنّعة ولا "
+                  "تُخزَّن ولا تُجرَّب، وأي سرّ مؤرشف يجب "
+                  "تدويره فوراً.")
 JWT_PROMPT = ("🎫 محلّل JWT: الصق رمز JWT وسأفكّ ترميزه وأدقّقه "
               "محلياً بالكامل: الخوارزمية والانتهاء وحقول حساسة "
               "الأسماء.\n⚠️ الصق فقط رموز اختبار تخصّك أنت — لا "
@@ -7117,6 +7395,10 @@ def handle_message(msg):
     if text.startswith("/exposed"):
         STATE[chat_id] = {"step": "exposed_await_target"}
         send(chat_id, EXPOSED_PROMPT)
+        return
+    if text.startswith("/archive"):
+        STATE[chat_id] = {"step": "archive_await_domain"}
+        send(chat_id, ARCHIVE_PROMPT)
         return
     if text.startswith("/headers"):
         STATE[chat_id] = {"step": "headers_await_target"}
@@ -7480,6 +7762,16 @@ def handle_message(msg):
             card = exposed_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "archive_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ البحث في أرشيف الإنترنت عن نسخ "
+                      "مؤرشفة مسرّبة…")
+        try:
+            card = archive_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال البحث: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "headers_await_target":
@@ -7908,6 +8200,9 @@ def handle_callback(cb):
     elif data == "exposed_files":
         STATE[chat_id] = {"step": "exposed_await_target"}
         send(chat_id, EXPOSED_PROMPT)
+    elif data == "archive_leaks":
+        STATE[chat_id] = {"step": "archive_await_domain"}
+        send(chat_id, ARCHIVE_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
