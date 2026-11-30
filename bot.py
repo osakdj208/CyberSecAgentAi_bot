@@ -50,7 +50,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.11"
+BOT_VERSION = "v12.12"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -205,6 +205,18 @@ CATALOG_NOTE = (
     "الذاكرة ويُحذف فوراً: لا يُخزَّن ولا يُرفع لأي طرف ولا "
     "يُسجَّل، والملفات التالفة أو غير المدعومة تُرفض برسالة "
     "صادقة. "
+    "(25) كشف الملفات الحساسة المكشوفة: جسّ محدود لـ24 مسار "
+    "انكشاف معروفاً على مضيف واحد (‎.env‎ و‎.git‎ و‎.svn‎ "
+    "و‎.hg‎ ونسخ احتياطية ‎zip/tar.gz/SQL‎ ونسخ إعدادات ‎PHP‎ "
+    "احتياطية و‎phpinfo‎ وحالة الخادم وبيانات اعتماد ‎AWS‎ "
+    "وملفات سجلّات)، يُقاس أولاً ضدّ خطّ أساس ‎soft-404‎ من "
+    "مسار وهمي عشوائي: لا يُعلَن «مكشوف مؤكد» إلا بتوقيع "
+    "محتوى حقيقي (بصمة أرشيف، صيغة ‎.env‎/‎Git‎، أو نمط سرّي "
+    "من عائلات البند 21 مقنّعاً)، والردّ ‎200‎ المختلف بلا "
+    "توقيع يُوسم «يُشتبه» بثقة منخفضة صراحة، والمطابق لخطّ "
+    "الأساس ليس مكشوفاً. حدّ قراءة ‎64KB‎ لكل ردّ، والتحويل "
+    "خارج المضيف يُبطل الجسّ، ولا يُستخدَم أي سرّ ولا "
+    "يُخزَّن. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -1358,6 +1370,7 @@ MAIN_KB = kb([
     [("🎫 محلّل JWT", "jwt_tool")],
     [("🔑 كشف تسرّب المفاتيح", "secrets_card")],
     [("🔎 تسرّبات GitHub", "gh_leaks")],
+    [("🧾 ملفات مكشوفة", "exposed_files")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -5505,6 +5518,353 @@ def ghleaks_card_lookup(text):
     return "\n".join(lines)
 
 
+# ---- Exposed sensitive files (bot v12.12): bounded probes of
+# ---- well-known exposure paths on ONE host, measured against a
+# ---- soft-404 baseline (one random nonexistent path probed
+# ---- first). A path is «مكشوف مؤكد» only on a content-signature
+# ---- match; a bare 200 that merely differs from the baseline is
+# ---- labeled «يُشتبه — 200 بلا توقيع محتوى» at low confidence;
+# ---- anything byte-identical to the baseline is not exposed.
+# ---- At most 64 KB is read from any response, a redirect that
+# ---- leaves the host's canonical netlocs voids the probe, and
+# ---- a found secret is never used, tested, stored, or logged —
+# ---- evidence is masked by the v12.8 families at capture time.
+
+_EXPOSED_MAX_BYTES = 65536     # 64 KB read cap per response
+_EXPOSED_TIMEOUT = 10
+
+_EXPOSED_PATHS = [
+    ("/.env", "env"), ("/.env.local", "env"),
+    ("/.env.production", "env"),
+    ("/.git/HEAD", "git_head"), ("/.git/config", "git_config"),
+    ("/.gitignore", "plain"),
+    ("/.svn/entries", "svn"), ("/.hg/hgrc", "hg"),
+    ("/backup.zip", "zip"), ("/backup.tar.gz", "gzip"),
+    ("/backup.sql", "sql"), ("/db.sql", "sql"),
+    ("/dump.sql", "sql"),
+    ("/config.php.bak", "phpbak"), ("/config.bak", "phpbak"),
+    ("/wp-config.php.bak", "phpbak"),
+    ("/.DS_Store", "dsstore"),
+    ("/phpinfo.php", "phpinfo"), ("/info.php", "phpinfo"),
+    ("/server-status", "server_status"),
+    ("/.aws/credentials", "aws_creds"),
+    ("/credentials.txt", "creds"),
+    ("/debug.log", "log"), ("/error.log", "log"),
+]
+
+_EXPOSED_LABELS = {
+    "env": "ملف بيئة (.env) مكشوف",
+    "git_head": "مستودع Git مكشوف (.git/HEAD)",
+    "git_config": "ملف إعدادات Git مكشوف (.git/config)",
+    "plain": "ملف (.gitignore)",
+    "svn": "بيانات SVN مكشوفة (.svn/entries)",
+    "hg": "بيانات Mercurial مكشوفة (.hg/hgrc)",
+    "zip": "نسخة احتياطية (ZIP) مكشوفة",
+    "gzip": "نسخة احتياطية (tar.gz) مكشوفة",
+    "sql": "تفريغ قاعدة بيانات (SQL) مكشوف",
+    "phpbak": "نسخة احتياطية من ملف إعدادات PHP مكشوفة",
+    "dsstore": "ملف .DS_Store مكشوف",
+    "phpinfo": "صفحة phpinfo مكشوفة",
+    "server_status": "صفحة حالة الخادم مكشوفة",
+    "aws_creds": "ملف بيانات اعتماد AWS مكشوف",
+    "creds": "ملف بيانات اعتماد مكشوف",
+    "log": "ملف سجلّ مكشوف",
+}
+
+_EXPOSED_FIX_DEFAULT = (
+    "امنع الوصول العام إلى هذا المسار فوراً: انقله خارج جذر "
+    "الويب أو أضف قاعدة رفض صريحة في إعدادات الخادم، ودوّر أي "
+    "سرّ كان بداخله — ما نُشر مرة يُعتبَر مخترَقاً.")
+_EXPOSED_FIXES = {
+    "env": "انقل ملف .env خارج جذر الويب وامنع تقديم أي ملف "
+           "يبدأ بـ.env في إعدادات الخادم، ودوّر كل مفتاح "
+           "وكلمة مرور بداخله فوراً.",
+    "git_head": "أزل مجلد .git من خادم الإنتاج أو امنع أي طلب "
+                "يبدأ بـ/.git/ في إعدادات الخادم — انكشافه "
+                "يعني انكشاف الكود المصدري كاملاً بتاريخه.",
+    "git_config": "أزل مجلد .git من خادم الإنتاج أو امنع أي "
+                  "طلب يبدأ بـ/.git/ في إعدادات الخادم، ودوّر "
+                  "أي بيانات اعتماد داخل عناوين المستودعات.",
+    "zip": "احذف النسخ الاحتياطية من جذر الويب نهائياً وخزّنها "
+           "في مكان غير منشور، ودوّر أي سرّ كان داخلها.",
+    "gzip": "احذف النسخ الاحتياطية من جذر الويب نهائياً "
+            "وخزّنها في مكان غير منشور، ودوّر أي سرّ كان "
+            "داخلها.",
+    "sql": "احذف ملف التفريغ من جذر الويب فوراً وغيّر كلمات "
+           "مرور قواعد البيانات والحسابات الظاهرة فيه — "
+           "التفريغ المكشوف نسخة كاملة من بياناتك.",
+    "phpbak": "احذف النسخ الاحتياطية من ملفات الإعدادات من "
+              "جذر الويب ودوّر كلمات مرور قواعد البيانات "
+              "والأسرار الظاهرة فيها.",
+    "aws_creds": "دوّر مفاتيح AWS هذه فوراً من وحدة تحكّم IAM "
+                 "وراجع سجلّات استخدامها، ولا تضع ملفات بيانات "
+                 "الاعتماد داخل أي مجلد منشور أبداً.",
+}
+
+_EXPOSED_ENV_LINE_RE = re.compile(
+    r"^[A-Za-z_][A-Za-z0-9_]*\s*=\s*\S+", re.M)
+_EXPOSED_LOG_LINE_RE = re.compile(
+    r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}"
+    r"|\[(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) "
+    r"|PHP (?:Fatal error|Warning|Notice)"
+    r"|Traceback \(most recent call last\)")
+
+
+def _exposed_secret_evidence(text):
+    """Highest-severity v12.8 finding in the text, rendered as a
+    masked evidence string — or None. The raw value never leaves
+    secrets_scan_text unmasked."""
+    found = secrets_scan_text(text, "exposed")
+    if not found:
+        return None
+    found.sort(key=lambda item: _SEV_RANK[item["severity"]])
+    top = found[0]
+    return f"{top['type']}: {top['masked']}"
+
+
+def _exposed_signature(kind, raw, text):
+    """Content-signature match for one probed path ->
+    (severity, evidence) or None. Signatures are format markers,
+    never guesses: magic bytes for archives/.DS_Store, format
+    tokens for .env/.git/phpinfo/logs, secret patterns elsewhere."""
+    secret_ev = _exposed_secret_evidence(text)
+    if kind == "env":
+        if secret_ev:
+            return _SEV_HIGH, secret_ev
+        lines = _EXPOSED_ENV_LINE_RE.findall(text)
+        if len(lines) >= 3:
+            key, _, value = lines[0].partition("=")
+            masked = _mask_secret(value.strip().strip("\"'"))
+            return _SEV_HIGH, f"بنية ملف بيئة: {key.strip()}={masked}"
+        return None
+    if kind == "git_head":
+        head = text.strip()
+        if head.startswith("ref:"):
+            return _SEV_HIGH, head.splitlines()[0][:60]
+        if re.fullmatch(r"[0-9a-f]{40}", head):
+            return _SEV_HIGH, f"HEAD منفصل عند الالتزام {head[:8]}…"
+        return None
+    if kind == "git_config":
+        if "[core]" in text:
+            return _SEV_HIGH, secret_ev or (
+                "مقطع [core] — ملف إعدادات مستودع Git كامل")
+        return None
+    if kind == "svn":
+        first = text.strip().splitlines()[0] if text.strip() else ""
+        if (first.isdigit() and "\ndir" in text[:200]) or \
+                "<entries" in text[:512] or \
+                "<wc-entries" in text[:512]:
+            return _SEV_MED, "توقيع ملف إدخالات SVN"
+        return None
+    if kind == "hg":
+        if "[paths]" in text or "[ui]" in text:
+            return _SEV_MED, "مقطع إعدادات Mercurial ([paths]/[ui])"
+        return None
+    if kind == "zip":
+        if raw[:4] == b"PK\x03\x04":
+            return _SEV_HIGH, "بصمة أرشيف ZIP في أوّل البايتات"
+        return None
+    if kind == "gzip":
+        if raw[:2] == b"\x1f\x8b":
+            return _SEV_HIGH, "بصمة أرشيف gzip في أوّل البايتات"
+        return None
+    if kind == "sql":
+        low = text.lower()
+        for marker in ("insert into", "create table",
+                       "-- mysql dump", "postgresql database dump",
+                       "create database"):
+            if marker in low:
+                return _SEV_HIGH, secret_ev or (
+                    f"علامة تفريغ قاعدة بيانات: {marker}")
+        return None
+    if kind == "phpbak":
+        if "<?php" in text or "define(" in text or \
+                "DB_PASSWORD" in text:
+            return _SEV_HIGH, secret_ev or (
+                "كود PHP وثوابت إعدادات ظاهرة في النسخة الاحتياطية")
+        if secret_ev:
+            return _SEV_HIGH, secret_ev
+        return None
+    if kind == "dsstore":
+        if raw[4:8] == b"Bud1":
+            return _SEV_LOW, "بصمة ملف .DS_Store (Bud1)"
+        return None
+    if kind == "phpinfo":
+        if "PHP Version" in text and ("phpinfo()" in text or
+                                      "Configuration" in text):
+            return _SEV_MED, "صفحة phpinfo() كاملة التوقيع"
+        return None
+    if kind == "server_status":
+        if "Apache Server Status" in text or "Scoreboard" in text:
+            return _SEV_MED, "صفحة حالة خادم (mod_status) ظاهرة"
+        return None
+    if kind == "aws_creds":
+        if "aws_access_key_id" in text.lower() or \
+                "[default]" in text:
+            return _SEV_HIGH, secret_ev or (
+                "ملف بيانات اعتماد AWS بصيغته القياسية")
+        if secret_ev:
+            return _SEV_HIGH, secret_ev
+        return None
+    if kind == "creds":
+        if secret_ev:
+            return _SEV_HIGH, secret_ev
+        return None
+    if kind == "log":
+        if len(_EXPOSED_LOG_LINE_RE.findall(text)) >= 2:
+            return _SEV_MED, secret_ev or (
+                "أسطر سجلّ مؤرّخة/أخطاء ظاهرة")
+        if secret_ev:
+            return _SEV_MED, secret_ev
+        return None
+    return None
+
+
+def _exposed_fetch(url):
+    """One polite GET for the exposed-files probe (browser UA,
+    10s, <=5 redirects, 64 KB read cap). HTTP error responses are
+    returned, not raised; only transport failures raise."""
+    req = urllib.request.Request(url, headers={
+        "User-Agent": _BROWSER_UA, "Accept": "*/*"})
+    opener = urllib.request.build_opener(_RedirectLimiter())
+    try:
+        resp = opener.open(req, timeout=_EXPOSED_TIMEOUT)
+    except urllib.error.HTTPError as exc:
+        resp = exc
+    with resp:
+        raw = resp.read(_EXPOSED_MAX_BYTES + 1)
+        return {"final_url": resp.geturl(),
+                "status": getattr(resp, "status", None) or
+                getattr(resp, "code", None),
+                "body": raw[:_EXPOSED_MAX_BYTES]}
+
+
+def exposed_evaluate(path, kind, resp, baseline):
+    """One probe response -> finding dict or None (not exposed).
+    baseline: {"status", "body", "netlocs"} measured from one
+    random nonexistent path on the same host."""
+    if resp is None or resp.get("status") != 200:
+        return None
+    final_netloc = urllib.parse.urlparse(
+        resp.get("final_url") or "").netloc
+    if final_netloc not in baseline["netlocs"]:
+        return None                      # redirect left the host
+    body = resp["body"]
+    same = baseline["status"] == 200 and body == baseline["body"]
+    text = body.decode("utf-8", "replace")
+    sig = _exposed_signature(kind, body, text)
+    if sig and not same:
+        sev, evidence = sig
+        return {"path": path, "verdict": "confirmed",
+                "label": _EXPOSED_LABELS[kind], "severity": sev,
+                "evidence": evidence,
+                "fix": _EXPOSED_FIXES.get(kind,
+                                          _EXPOSED_FIX_DEFAULT)}
+    if same:
+        return None
+    return {"path": path, "verdict": "suspected",
+            "label": _EXPOSED_LABELS[kind], "severity": _SEV_LOW,
+            "evidence": "ردّ 200 مختلف عن خطّ الأساس بلا توقيع "
+                        "محتوى",
+            "fix": _EXPOSED_FIX_DEFAULT}
+
+
+def exposed_card_lookup(text, fetch=None):
+    """Exposed sensitive-files card: ~24 known exposure paths on
+    one host, soft-404-baseline compared, signature-confirmed,
+    secrets masked, nothing stored."""
+    fetch = fetch or _exposed_fetch
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        parsed = urllib.parse.urlparse(raw[:600])
+        if not parsed.hostname:
+            return ("❌ أرسل رابطاً صحيحاً أو اسم نطاق "
+                    "(مثال: example.com).")
+        host_part = parsed.hostname
+        netloc = parsed.netloc
+        schemes = [parsed.scheme]
+    else:
+        try:
+            host_part = validate_host(raw)
+        except ValueError as exc:
+            return f"❌ {exc}"
+        netloc = host_part
+        schemes = ["https", "http"]
+    token = uuid.uuid4().hex[:12]
+    baseline = None
+    used_base = None
+    for scheme in schemes:
+        candidate = f"{scheme}://{netloc}"
+        try:
+            probe = fetch(candidate + f"/haris-baseline-{token}")
+        except Exception:
+            continue
+        baseline = probe
+        used_base = candidate
+        break
+    if baseline is None:
+        return ("❌ تعذّبت زيارة الموقع الآن — لا فحص ولا "
+                "تخمين؛ أعد المحاولة لاحقاً.")
+    final_netloc = urllib.parse.urlparse(
+        baseline.get("final_url") or "").netloc
+    netlocs = {n for n in (netloc, final_netloc) if n}
+    base_info = {"status": baseline.get("status"),
+                 "body": baseline.get("body") or b"",
+                 "netlocs": netlocs}
+    findings, failed = [], 0
+    for path, kind in _EXPOSED_PATHS:
+        try:
+            resp = fetch(used_base + path)
+        except Exception:
+            failed += 1
+            continue
+        found = exposed_evaluate(path, kind, resp, base_info)
+        if found:
+            findings.append(found)
+    confirmed = [f for f in findings if f["verdict"] == "confirmed"]
+    suspected = [f for f in findings if f["verdict"] == "suspected"]
+    confirmed.sort(key=lambda f: _SEV_RANK[f["severity"]])
+    lines = [f"🧾 كشف الملفات الحساسة المكشوفة — {host_part}"]
+    lines.append(f"  القاعدة: {used_base}")
+    lines.append(f"  المسارات المفحوصة: {len(_EXPOSED_PATHS)}")
+    if base_info["status"] == 200:
+        lines.append("  خطّ الأساس: الموقع يردّ 200 على المسارات "
+                     "الوهمية أيضاً (soft-404) — طُبّقت مقارنة "
+                     "المحتوى حرفياً.")
+    else:
+        lines.append(f"  خطّ الأساس: الموقع يردّ "
+                     f"{base_info['status']} على مسار وهمي "
+                     "(لا soft-404).")
+    if failed:
+        lines.append(f"  تعذّر فحص {failed} مساراً (أخطاء نقل) — "
+                     "النتيجة جزئية بما أمكن فحصه.")
+    if not findings:
+        lines.append("\n✅ لا ملفات حساسة مكشوفة في المسارات "
+                     "المفحوصة.")
+    else:
+        lines.append(f"  النتائج: مؤكّد {len(confirmed)} · "
+                     f"يُشتبه {len(suspected)}")
+        for item in confirmed + suspected:
+            lines.append("")
+            if item["verdict"] == "confirmed":
+                lines.append(f"{item['severity']} — {item['label']}")
+            else:
+                lines.append("🟡 منخفض — يُشتبه: "
+                             f"{item['label']} — 200 بلا توقيع "
+                             "محتوى (ثقة منخفضة)")
+            lines.append(f"  المسار: {item['path']}")
+            lines.append(f"  الدليل: {item['evidence']}")
+            lines.append(f"  الإصلاح: {item['fix']}")
+    lines.append("\nملاحظة: الفحص شمل مسارات انكشاف معروفة فقط "
+                 f"({len(_EXPOSED_PATHS)} مساراً) على هذا المضيف "
+                 "لحظة الطلب، بحدّ قراءة 64KB لكل ردّ ومقارنةً "
+                 "بخطّ أساس من مسار وهمي عشوائي؛ وغياب النتيجة "
+                 "لا ينفي وجود ملفات حساسة بأسماء أو مسارات "
+                 "أخرى. أي قيمة سرّية تظهر مقنّعة فقط (أول 4 + "
+                 "آخر 4) ولا تُستخدَم ولا تُخزَّن ولا تُسجَّل.")
+    return "\n".join(lines)
+
+
 # ---- Deep headers / CORS / CSP card (bot v12.10): analysis of
 # ---- the REAL response of one polite GET, plus up to three benign
 # ---- CORS probe GETs carrying Origin headers (no preflight, no
@@ -6681,6 +7041,16 @@ GHLEAKS_PROMPT = ("🔎 تسرّبات GitHub العامة: أرسل اسم ال
                   "التسرّب.\nكشف فقط: القيم تظهر مقنّعة ولا "
                   "تُخزَّن ولا تُجرَّب، ومقتطفات الكود الخام لا "
                   "تُعرض أبداً.")
+EXPOSED_PROMPT = ("🧾 كشف الملفات الحساسة المكشوفة: أرسل اسم "
+                  "النطاق أو رابط الصفحة (مثال: example.com) "
+                  "وسأجسّ 24 مسار انكشاف معروفاً على المضيف: "
+                  "ملفات .env و.git ونسخاً احتياطية (zip وSQL) "
+                  "ونسخ إعدادات PHP وphpinfo وملفات سجلّات "
+                  "وبيانات اعتماد — أقيس أولاً خطّ أساس "
+                  "soft-404 من مسار وهمي، ولا أعلن «مكشوفاً» "
+                  "إلا بتوقيع محتوى حقيقي، والردّ 200 بلا توقيع "
+                  "يُوسم «يُشتبه» بثقة منخفضة.\nكشف فقط: القيم "
+                  "تظهر مقنّعة ولا تُخزَّن ولا تُستخدَم.")
 JWT_PROMPT = ("🎫 محلّل JWT: الصق رمز JWT وسأفكّ ترميزه وأدقّقه "
               "محلياً بالكامل: الخوارزمية والانتهاء وحقول حساسة "
               "الأسماء.\n⚠️ الصق فقط رموز اختبار تخصّك أنت — لا "
@@ -6743,6 +7113,10 @@ def handle_message(msg):
     if text.startswith("/ghleaks"):
         STATE[chat_id] = {"step": "gh_await_domain"}
         send(chat_id, GHLEAKS_PROMPT)
+        return
+    if text.startswith("/exposed"):
+        STATE[chat_id] = {"step": "exposed_await_target"}
+        send(chat_id, EXPOSED_PROMPT)
         return
     if text.startswith("/headers"):
         STATE[chat_id] = {"step": "headers_await_target"}
@@ -7096,6 +7470,16 @@ def handle_message(msg):
             card = ghleaks_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال البحث: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "exposed_await_target":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ جسّ مسارات الانكشاف المعروفة على "
+                      "المضيف…")
+        try:
+            card = exposed_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "headers_await_target":
@@ -7521,6 +7905,9 @@ def handle_callback(cb):
     elif data == "gh_leaks":
         STATE[chat_id] = {"step": "gh_await_domain"}
         send(chat_id, GHLEAKS_PROMPT)
+    elif data == "exposed_files":
+        STATE[chat_id] = {"step": "exposed_await_target"}
+        send(chat_id, EXPOSED_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
