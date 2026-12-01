@@ -50,7 +50,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.24"
+BOT_VERSION = "v12.25"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1485,6 +1485,7 @@ MAIN_KB = kb([
     [("💬 محلّل الرسائل", "scam_check")],
     [("🔑 كشف اختراق كلمات المرور", "pwned_check")],
     [("🪣 الدلاء السحابية", "buckets_card")],
+    [("🐳 أسرار Docker", "docker_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -11440,6 +11441,296 @@ def buckets_card_lookup(text):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.25
+# Docker Hub public image config secrets (bot v12.25): the
+# user names a Docker Hub namespace or a search keyword;
+# the bot finds up to 5 public images via the Hub search
+# API, takes each image's `latest` (or first listed) tag,
+# obtains the registry's ANONYMOUS pull token, resolves
+# manifest -> config blob, and scans the image CONFIG
+# METADATA — the Env array and Labels — with the 25
+# families. Config metadata only, by construction: layer
+# blobs and file contents are never requested (the only
+# blob ever fetched is the config digest the manifest
+# itself names). Image configs are a real leak channel:
+# build-time ENV values (database URLs, cloud keys) are
+# world-readable for every public image. Env pairs are
+# assignments, so each pair is scanned twice — raw, and
+# rendered as KEY="VALUE" — because several families key
+# on quoted assignment syntax; findings dedupe on
+# (type, masked) per context so the double scan never
+# double-reports. Every step is measured: a step that
+# fails is named in the card for that image, and if the
+# Hub search itself cannot be reached the card says so
+# and judges nothing. Measured live from the build
+# egress (2026-12-01): Hub search, anonymous token,
+# registry manifest index, and config blob all answer.
+
+_DOCKER_MAX_IMAGES = 5
+_DOCKER_MAX_BYTES = 2000000     # 2 MB read cap per JSON
+_DOCKER_TIMEOUT = 20
+_DOCKER_HUB_SEARCH = ("https://hub.docker.com/v2/search/"
+                      "repositories/")
+_DOCKER_HUB_TAGS = "https://hub.docker.com/v2/repositories/"
+_DOCKER_AUTH_URL = "https://auth.docker.io/token"
+_DOCKER_REGISTRY = "https://registry-1.docker.io"
+_DOCKER_ACCEPT = ", ".join((
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+    "application/vnd.oci.image.manifest.v1+json"))
+
+
+class _DockerStepError(Exception):
+    """A named pipeline step failed for one image."""
+
+    def __init__(self, stage):
+        super().__init__(stage)
+        self.stage = stage
+
+
+def _docker_fetch_json(url, headers=None):
+    """One JSON GET for the Docker pipeline (browser UA,
+    20s, 2 MB cap). Raises on any transport/HTTP/JSON
+    failure — callers name the step that failed."""
+    req = urllib.request.Request(
+        url, headers={"User-Agent": _BROWSER_UA,
+                      "Accept": "application/json",
+                      **(headers or {})})
+    with urllib.request.urlopen(
+            req, timeout=_DOCKER_TIMEOUT) as resp:
+        return json.loads(
+            resp.read(_DOCKER_MAX_BYTES).decode(
+                "utf-8", "replace"))
+
+
+def _docker_registry_repo(repo_name):
+    """Hub search names official images bare ('nginx');
+    the registry and the Hub repositories API both want
+    the 'library/' prefix for them."""
+    return (repo_name if "/" in repo_name
+            else "library/" + repo_name)
+
+
+def docker_pick_manifest(index):
+    """Manifest-list/index -> one image manifest digest:
+    linux/amd64 first, then any concrete platform
+    (skipping attestation entries whose platform is
+    'unknown'), then simply the first entry. None when
+    the list is empty."""
+    entries = (index or {}).get("manifests") or []
+    if not entries:
+        return None
+    for entry in entries:
+        plat = entry.get("platform") or {}
+        if (plat.get("architecture") == "amd64"
+                and plat.get("os") == "linux"):
+            return entry.get("digest")
+    for entry in entries:
+        plat = entry.get("platform") or {}
+        if plat.get("architecture") not in (None, "unknown"):
+            return entry.get("digest")
+    return entries[0].get("digest")
+
+
+def docker_first_tag(repo_name, fetch_json):
+    """The image's `latest` tag when it is among the most
+    recently updated, else the first listed tag; 'latest'
+    blind when the tags call fails (the manifest step
+    then judges existence)."""
+    reg = _docker_registry_repo(repo_name)
+    url = (f"{_DOCKER_HUB_TAGS}{reg}/tags?page_size=10"
+           "&ordering=last_updated")
+    try:
+        data = fetch_json(url)
+        names = [t.get("name") for t in
+                 (data.get("results") or []) if t.get("name")]
+    except Exception:
+        names = []
+    if "latest" in names:
+        return "latest"
+    return names[0] if names else "latest"
+
+
+def docker_config_for(repo_name, tag, fetch_json):
+    """Anonymous token -> manifest (resolving a manifest
+    list to one image) -> the config blob it names.
+    Returns the parsed image config JSON. Raises
+    _DockerStepError naming the failed step."""
+    reg = _docker_registry_repo(repo_name)
+    scope = urllib.parse.urlencode({
+        "service": "registry.docker.io",
+        "scope": f"repository:{reg}:pull"})
+    try:
+        tok = fetch_json(f"{_DOCKER_AUTH_URL}?{scope}")
+    except Exception:
+        raise _DockerStepError("رمز السحب المجهول")
+    token = tok.get("token") or tok.get("access_token")
+    if not token:
+        raise _DockerStepError("رمز السحب المجهول")
+    headers = {"Authorization": f"Bearer {token}",
+               "Accept": _DOCKER_ACCEPT}
+    try:
+        doc = fetch_json(
+            f"{_DOCKER_REGISTRY}/v2/{reg}/manifests/{tag}",
+            headers)
+        if "manifests" in doc:
+            digest = docker_pick_manifest(doc)
+            if not digest:
+                raise _DockerStepError("بيان الصورة")
+            doc = fetch_json(
+                f"{_DOCKER_REGISTRY}/v2/{reg}/manifests/"
+                f"{digest}", headers)
+    except _DockerStepError:
+        raise
+    except Exception:
+        raise _DockerStepError("بيان الصورة")
+    cfg_digest = (doc.get("config") or {}).get("digest")
+    if not cfg_digest:
+        raise _DockerStepError("بيان الصورة")
+    try:
+        return fetch_json(
+            f"{_DOCKER_REGISTRY}/v2/{reg}/blobs/"
+            f"{cfg_digest}", headers)
+    except Exception:
+        raise _DockerStepError("بيانات إعداد الصورة")
+
+
+def _docker_scan_config(cfg, image_label):
+    """Scan one image config's Env + Labels with the 25
+    families -> findings (masked, attributed to
+    image:tag + context). Each assignment is scanned raw
+    and rendered KEY="VALUE" (see the section header);
+    dedupe is per (context, type, masked)."""
+    conf = (cfg or {}).get("config") or {}
+    findings = []
+    seen = set()
+
+    def scan(lines, context):
+        source = f"{image_label} — {context}"
+        texts = ["\n".join(lines)]
+        quoted = []
+        for line in lines:
+            key, sep, value = line.partition("=")
+            if sep:
+                quoted.append(f'{key}="{value}"')
+        if quoted:
+            texts.append("\n".join(quoted))
+        for text in texts:
+            for found in secrets_scan_text(text, source):
+                key = (context, found["type"],
+                       found["masked"])
+                if key in seen:
+                    continue
+                seen.add(key)
+                findings.append(found)
+
+    env = [e for e in (conf.get("Env") or [])
+           if isinstance(e, str)]
+    if env:
+        scan(env, "متغير بيئة")
+    labels = conf.get("Labels") or {}
+    if isinstance(labels, dict) and labels:
+        scan([f"{k}={v}" for k, v in
+              sorted(labels.items())], "وسم (Label)")
+    findings.sort(key=lambda f: _SEV_RANK[f["severity"]])
+    return findings
+
+
+def docker_collect(query, fetch_json=None):
+    """Hub search -> up to _DOCKER_MAX_IMAGES public
+    images -> per-image config scan. Returns {"ok",
+    "query", "images": [{repo, tag, ok, stage, findings}]}.
+    Raises whatever the Hub search raises (the card then
+    declares the search unreachable and judges nothing)."""
+    fetch_json = fetch_json or _docker_fetch_json
+    q = (query or "").strip()
+    url = _DOCKER_HUB_SEARCH + "?" + urllib.parse.urlencode(
+        {"query": q, "page_size": _DOCKER_MAX_IMAGES})
+    data = fetch_json(url)
+    repos = []
+    for item in (data.get("results") or []):
+        name = item.get("repo_name")
+        if name and name not in repos:
+            repos.append(name)
+        if len(repos) >= _DOCKER_MAX_IMAGES:
+            break
+    images = []
+    for repo in repos:
+        entry = {"repo": repo, "tag": None, "ok": False,
+                 "stage": None, "findings": []}
+        try:
+            entry["tag"] = docker_first_tag(repo, fetch_json)
+            cfg = docker_config_for(repo, entry["tag"],
+                                    fetch_json)
+        except _DockerStepError as exc:
+            entry["stage"] = exc.stage
+        except Exception:
+            entry["stage"] = "خطوات السجلّ"
+        else:
+            entry["ok"] = True
+            entry["findings"] = _docker_scan_config(
+                cfg, f"{repo}:{entry['tag']}")
+        images.append(entry)
+    return {"ok": True, "query": q, "images": images}
+
+
+def docker_card_lookup(text):
+    """Docker Hub config-secrets card: public images whose
+    config metadata (Env/Labels) matches a known secret
+    family — masked, attributed, layers never touched."""
+    q = (text or "").strip()
+    if len(q) < 2 or len(q) > 100:
+        return ("❌ أرسل اسم مساحة Docker Hub أو كلمة بحث "
+                "(من حرفين إلى 100 حرف).")
+    try:
+        res = docker_collect(q)
+    except Exception:
+        return ("❌ تعذّر الوصول إلى Docker Hub الآن — لا "
+                "فحص ولا تخمين؛ أعد المحاولة لاحقاً.")
+    lines = [f"🐳 أسرار Docker العامة — «{q}»"]
+    images = res["images"]
+    if not images:
+        lines.append("  لا صور عامة مطابقة في نتائج بحث "
+                     "Docker Hub.")
+    scanned = [i for i in images if i["ok"]]
+    failed = [i for i in images if not i["ok"]]
+    total = sum(len(i["findings"]) for i in images)
+    lines.append(f"  صور مفحوصة الإعداد: {len(scanned)} من "
+                 f"{len(images)} · نتائج بأنماط أسرار: "
+                 f"{total}")
+    for item in images:
+        label = f"{item['repo']}:{item['tag'] or '؟'}"
+        if not item["ok"]:
+            lines.append(f"\n⚠️ {item['repo']} — تعذّرت "
+                         f"خطوة «{item['stage']}»؛ لم "
+                         "تُفحص هذه الصورة.")
+            continue
+        if not item["findings"]:
+            lines.append(f"\n✅ {label} — لا أسرار بأنماط "
+                         "معروفة في بيانات الإعداد (Env "
+                         "والوسوم).")
+            continue
+        for found in item["findings"]:
+            lines.append("")
+            lines.append(f"{found['severity']} — "
+                         f"{found['type']}")
+            lines.append(f"  الصورة: {label}")
+            lines.append(f"  الموضع: {found['source']}")
+            lines.append(f"  القيمة (مقنّعة): "
+                         f"{found['masked']}")
+            lines.append(f"  الإصلاح: {found['fix']}")
+    lines.append(
+        "\nملاحظة: الفحص يغطي بيانات إعداد الصورة الوصفية "
+        "فقط (متغيرات البيئة والوسوم في config) — طبقات "
+        "الصورة وملفاتها لا تُسحب ولا تُقرأ أبداً، فسرٌّ "
+        "مخبّأ داخل ملف في الصورة لا يظهر هنا. بيانات "
+        "إعداد أي صورة عامة قابلة للقراءة عالمياً برمز "
+        "سحب مجهول — ما وُجد هنا مكشوف للعالم كله قبلك. "
+        "القيم مقنّعة ولا تُخزَّن ولا تُجرَّب.")
+    return "\n".join(lines)
+
+
 TLS_PROMPT = ("🏅 بطاقة TLS عميقة: أرسل اسم المضيف (مثال: "
               "example.com) وسأقيس إعداداته العامة: البروتوكولات "
               "المفعّلة 1.0–1.3، التشفير المتفاوَض، تفاصيل الشهادة "
@@ -11572,6 +11863,15 @@ PWNED_PROMPT = ("🔑 كشف اختراق كلمات المرور: أرسل كل
                 "الحكم أيضاً.\nنصيحة: افحص كلمات مرور "
                 "تشتبه بها أو قديمة تعيد استخدامها — "
                 "والنتيجة «نظيفة» لا تعني «قوية».")
+DOCKER_PROMPT = ("🐳 أسرار Docker العامة: أرسل اسم مساحة "
+                 "Docker Hub أو كلمة بحث (مثال: اسم شركتك) "
+                 "وسأبحث عن الصور العامة المطابقة (حتى 5) "
+                 "وأفحص بيانات إعداد كل صورة — متغيرات "
+                 "البيئة والوسوم في config — بحثاً عن أسرار "
+                 "بأنماط معروفة.\nبيانات الإعداد الوصفية "
+                 "فقط: طبقات الصورة وملفاتها لا تُسحب "
+                 "أبداً، والقيم تظهر مقنّعة ولا تُخزَّن "
+                 "ولا تُجرَّب.")
 BUCKETS_PROMPT = ("🪣 الدلاء السحابية المكشوفة: أرسل اسم "
                   "النطاق (مثال: example.com) وسأشتقّ منه "
                   "أسماء دلاء تخزين مرشّحة (حتى 40 اسماً "
@@ -11683,6 +11983,10 @@ def handle_message(msg):
     if text.startswith("/buckets"):
         STATE[chat_id] = {"step": "buckets_await_domain"}
         send(chat_id, BUCKETS_PROMPT)
+        return
+    if text.startswith("/docker"):
+        STATE[chat_id] = {"step": "docker_await_query"}
+        send(chat_id, DOCKER_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -12090,6 +12394,16 @@ def handle_message(msg):
                       "وجسّ حالتها على المنصات الثلاث…")
         try:
             card = buckets_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "docker_await_query":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ البحث في Docker Hub وفحص "
+                      "بيانات إعداد الصور العامة…")
+        try:
+            card = docker_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
@@ -12562,6 +12876,9 @@ def handle_callback(cb):
     elif data == "buckets_card":
         STATE[chat_id] = {"step": "buckets_await_domain"}
         send(chat_id, BUCKETS_PROMPT)
+    elif data == "docker_card":
+        STATE[chat_id] = {"step": "docker_await_query"}
+        send(chat_id, DOCKER_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
