@@ -210,7 +210,7 @@ class WiringTest(unittest.TestCase):
                 callbacks.add(btn["callback_data"])
         self.assertIn("graveyard_card", callbacks)
         self.assertIn("⚰️", bot.GRAVEYARD_PROMPT)
-        self.assertEqual(bot.BOT_VERSION, "v12.44")
+        self.assertEqual(bot.BOT_VERSION, "v12.45")
 
 
 if __name__ == "__main__":
