@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.49"
+BOT_VERSION = "v12.50"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -525,6 +525,29 @@ CATALOG_NOTE = (
     "حرفياً، والخاتمة تصرّح أن الملف إعادة عرض "
     "للتقرير المسجّل نفسه في /exposure لا فحص "
     "منفصل. "
+    "(46) عين شودان: النظرة الخارجية لهدف من "
+    "تعداد شودان العام عبر مفتاح API الخاص "
+    "بمالك البوت — المفتاح يعيش في بيئة الخدمة "
+    "فقط (SHODAN_API_KEY) يضيفه المالك بيده في "
+    "لوحة Render، ولا يُطلب في المحادثة ولا "
+    "يُسجَّل ولا يظهر في أي بطاقة، ويمرّ فقط "
+    "داخل سلسلة استعلام طلبات api.shodan.io. "
+    "بلا مفتاح تجيب البطاقة بحالة «غير مهيّأة "
+    "بعد» الصريحة: ما ستعرضه حين التفعيل وخطوات "
+    "التهيئة الثلاث — بلا بيانات نائبة أبداً. "
+    "ومعه: النطاق يُحلّ عبر DNS البوت (حتى 3 "
+    "عناوين تُعايَن والباقي يُحصى ويُعلن) أو "
+    "العنوان المباشر، ويُعرض سجلّ شودان كما "
+    "نشره: المنظمة والمزوّد والموقع وأسماء "
+    "مرتبطة وآخر تحديث، والخدمات المرئية "
+    "بمنتجاتها وإصداراتها (حتى 25)، والثغرات "
+    "التي يربطها شودان نفسه بالمضيف موسومة "
+    "«حسب بيانات شودان» مع إحالة إلى /cve "
+    "للتحقق من نطاق الإصدارات. أخطاؤه بأسمائها: "
+    "401 مفتاح مرفوض، و429 حدّ خطة، و«لا "
+    "معلومات» صفر صادق (تعدادهم لم يمسح "
+    "العنوان) لا فشل، والعنوان غير العام لا "
+    "يُستعلم عنه أصلاً. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -1910,6 +1933,7 @@ MAIN_KB = kb([
     [("⚔️ مبارزة النطاقات", "duel_card")],
     [("🎭 صيّاد الانتحال", "impersonate_card")],
     [("📋 ملف المهاجم", "dossier_card")],
+    [("👁️ عين شودان", "shodan_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -19472,6 +19496,381 @@ def dossier_card_lookup(text, deps=None, build=None):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.50
+# «عين شودان» (bot v12.50): the external view of a
+# target from Shodan's internet-wide scan census,
+# through the OWNER's own Shodan API key. The key
+# lives only in the service environment
+# (SHODAN_API_KEY), added by the owner's hand in
+# the Render dashboard; the bot never asks for it
+# in chat, never logs it, and passes it only inside
+# the query string of requests to api.shodan.io.
+# While the key is absent the card answers with an
+# honest «غير مهيّأة بعد» setup card (shared with
+# /shadowservices) — no placeholder data, ever.
+# Configured: a domain is resolved through the
+# bot's DoH plumbing (up to 3 addresses looked up,
+# the rest counted and declared), an IP is used
+# directly, and each address is rendered from
+# Shodan's host record as Shodan published it —
+# organization, location, services with product/
+# version banners, and the CVEs Shodan itself
+# attaches, labelled «حسب بيانات شودان» with a
+# cross-reference to /cve for range verification.
+# Shodan's errors stay Shodan's: 401 is a rejected
+# key, 429 a plan limit, and «no information» is an
+# honest zero (their census never scanned it), not
+# a failure dressed up as one.
+
+SHODAN_API_BASE = "https://api.shodan.io"
+_SHODAN_MAX_IPS = 3
+_SHODAN_MAX_SERVICES = 25
+_SHODAN_MAX_VULNS = 15
+
+SHODAN_PROMPT = (
+    "👁️ عين شودان: أرسل نطاقاً أو عنوان IP "
+    "(مثال: example.com أو 203.0.113.10) وسأعرض "
+    "ما يعرفه تعداد شودان العام عنه: المنظمة "
+    "والموقع، والمنافذ المفتوحة بخدماتها وإصداراتها "
+    "كما رآها شودان، والثغرات التي يربطها شودان "
+    "نفسه بالمضيف — كلها موسومة «حسب بيانات "
+    "شودان» وبتواريخ مشاهدتها.\nالبطاقة تعمل "
+    "بمفتاح شودان الخاص بمالك البوت من بيئة "
+    "الخدمة؛ إن لم يكن مضبوطاً بعد ستصلك بطاقة "
+    "التهيئة بخطوات ضبطه — لا ترسل أي مفتاح هنا "
+    "أبداً.")
+
+
+def _shodan_api_key():
+    """The owner's Shodan key from the service
+    environment, or None. Read at call time; the
+    value is never logged or rendered anywhere."""
+    return (os.environ.get("SHODAN_API_KEY")
+            or "").strip() or None
+
+
+def _shodan_key_of(key):
+    """key=None means «read the environment»;
+    an explicit empty string forces unconfigured."""
+    if key is None:
+        return _shodan_api_key()
+    return (key or "").strip() or None
+
+
+def shodan_setup_card():
+    """The shared unconfigured state for the Shodan
+    pair (v12.50 eye + v12.51 shadow services): what
+    the cards will show once enabled, and the exact
+    owner steps. No fake data, no placeholder
+    results — the feature is simply not wired yet."""
+    return (
+        "👁️ عين شودان — غير مهيّأة بعد\n"
+        "هذه البطاقة (وشقيقتها «🕶️ خدمات الظل») "
+        "تعرض ما يعرفه تعداد شودان العام عن هدفك: "
+        "المنافذ والخدمات والإصدارات كما رآها "
+        "شودان، والثغرات التي يربطها بالمضيف، "
+        "وإحصاء خدمات الظل على أسمائك. لكنها تعمل "
+        "بمفتاح API خاص بك، ولم يُضبط بعد في بيئة "
+        "الخدمة.\n"
+        "خطوات التهيئة (بيدك أنت وحدك):\n"
+        "١) أنشئ حساباً مجانياً في shodan.io.\n"
+        "٢) من صفحة حسابك انسخ مفتاح الـAPI.\n"
+        "٣) في Render ← خدمة البوت ← Environment "
+        "أضف متغيّراً باسم SHODAN_API_KEY وقيمته "
+        "المفتاح، ثم احفظ ليعاد النشر.\n"
+        "⚠️ المفتاح سرّك: يُلصق في لوحة Render "
+        "فقط، ولا يُرسل في هذه المحادثة أبداً — "
+        "والبوت لا يطلبه هنا ولا يعرضه في أي بطاقة "
+        "ولا يسجّله.")
+
+
+def _shodan_fetch(path, key, timeout=25):
+    """One Shodan API GET -> (status, obj): status
+    is the HTTP status int, or None on transport
+    failure; obj is the parsed JSON dict or None.
+    The key travels ONLY in this request's query
+    string to api.shodan.io."""
+    sep = "&" if "?" in path else "?"
+    url = (f"{SHODAN_API_BASE}{path}{sep}key="
+           f"{urllib.parse.quote(key)}")
+    req = urllib.request.Request(
+        url, headers={"User-Agent":
+                      "CyberSecurityAI-Agent/1.0"})
+    try:
+        with urllib.request.urlopen(
+                req, timeout=timeout) as resp:
+            body = resp.read().decode("utf-8", "replace")
+            status = resp.status
+    except urllib.error.HTTPError as exc:
+        try:
+            body = exc.read().decode("utf-8", "replace")
+        except Exception:
+            body = ""
+        status = exc.code
+    except Exception:
+        return None, None
+    try:
+        obj = json.loads(body)
+    except Exception:
+        obj = None
+    return status, obj if isinstance(obj, dict) else None
+
+
+def shodan_eye_parse(text):
+    """Eye input -> ("ip", ip) or ("domain", host).
+    Raises ValueError (Arabic) on unusable input."""
+    raw = (text or "").strip().lower()
+    if raw.startswith(("http://", "https://")):
+        raw = urllib.parse.urlparse(raw).hostname or ""
+    raw = raw.split("/")[0].split(":")[0].rstrip(".")
+    try:
+        ip = ipaddress.ip_address(raw)
+        return "ip", str(ip)
+    except ValueError:
+        pass
+    return "domain", validate_host(raw)
+
+
+def _shodan_resolve_ips(host, doh=None):
+    """Domain -> (unique IPs in answer order,
+    lookup_failed). A/AAAA via the DoH plumbing;
+    answers that are not IP literals (CNAME targets
+    surface inside A answers and resolve onwards
+    within the same answer set) are skipped — only
+    literal addresses are looked up in Shodan."""
+    if doh is None:
+        doh = _doh_raw
+    ips = []
+    failed = True
+    for rtype in ("A", "AAAA"):
+        res = doh(host, rtype)
+        if res is None:
+            continue
+        failed = False
+        for ans in res.get("answers") or []:
+            try:
+                ip = str(ipaddress.ip_address(
+                    str(ans).strip()))
+            except ValueError:
+                continue
+            if ip not in ips:
+                ips.append(ip)
+    return ips, failed and not ips
+
+
+def shodan_eye_collect(text, fetch=None, doh=None,
+                       key=None):
+    """Structured Shodan host census -> {ok, ...}
+    or {ok: False, unconfigured/text}. Per-IP result
+    states: data / nodata / auth / plan / transport /
+    other — rendered, never silently dropped."""
+    k = _shodan_key_of(key)
+    if not k:
+        return {"ok": False, "unconfigured": True}
+    if fetch is None:
+        fetch = _shodan_fetch
+    try:
+        kind, target = shodan_eye_parse(text)
+    except ValueError as exc:
+        return {"ok": False, "text": f"❌ {exc}"}
+    if kind == "ip":
+        addr = ipaddress.ip_address(target)
+        if any(addr in net
+               for net in _SHADOWS_PRIVATE_NETS):
+            return {"ok": True, "configured": True,
+                    "target": target, "kind": "ip",
+                    "private_ip": target, "ips": [],
+                    "results": [], "skipped": 0}
+        ips = [target]
+        skipped = 0
+    else:
+        ips, failed = _shodan_resolve_ips(target, doh=doh)
+        if failed:
+            return {"ok": False,
+                    "text": "❌ تعذّر حلّ النطاق — فشل "
+                            "استعلام DNS نفسه؛ لم "
+                            "يُستعلم من شودان."}
+        if not ips:
+            return {"ok": False,
+                    "text": "❌ النطاق لا يُحلّ إلى أي "
+                            "عنوان IP — لا هدف لشودان "
+                            "هنا."}
+        skipped = max(0, len(ips) - _SHODAN_MAX_IPS)
+        ips = ips[:_SHODAN_MAX_IPS]
+    results = []
+    for ip in ips:
+        status, obj = fetch(f"/shodan/host/{ip}", k)
+        if status == 200 and obj is not None:
+            state, err = "data", None
+        elif status == 404:
+            state, err = "nodata", None
+        elif status == 401:
+            state, err = "auth", None
+        elif status == 429:
+            state, err = "plan", None
+        elif status is None:
+            state, err = "transport", None
+        else:
+            state, err = "other", status
+        results.append({"ip": ip, "state": state,
+                        "error_status": err,
+                        "data": obj if state == "data"
+                        else None})
+    return {"ok": True, "configured": True,
+            "target": target, "kind": kind,
+            "private_ip": None, "ips": ips,
+            "results": results, "skipped": skipped}
+
+
+def _shodan_service_line(entry):
+    port = entry.get("port")
+    transport = entry.get("transport") or "tcp"
+    name = (entry.get("product") or "").strip()
+    version = (entry.get("version") or "").strip()
+    label = " ".join(p for p in (name, version) if p)
+    if not label:
+        label = (entry.get("module") or "").strip() \
+            or "خدمة بلا اسم منتج معلن"
+    return f"  • {port}/{transport} — {label}"
+
+
+def _shodan_host_block(res):
+    ip = res["ip"]
+    state = res["state"]
+    if state == "nodata":
+        return [f"🌐 {ip}: لا بيانات لدى شودان عن "
+                "هذا العنوان — تعدادهم لم يمسحه بعد؛ "
+                "هذا صفر صادق، لا فشل."]
+    if state == "auth":
+        return [f"🌐 {ip}: 🔑 مفتاح شودان مرفوض "
+                "(401) — على المالك التحقق من قيمة "
+                "SHODAN_API_KEY في بيئة الخدمة؛ "
+                "البطاقة لا ترى المفتاح ولا تعرضه."]
+    if state == "plan":
+        return [f"🌐 {ip}: ⛔ حدّ خطة شودان (429) — "
+                "تجاوز المفتاح حصّته الحالية؛ أعد "
+                "المحاولة لاحقاً."]
+    if state == "transport":
+        return [f"🌐 {ip}: تعذّر الوصول إلى "
+                "api.shodan.io من خادم البوت — لم "
+                "يُقَس هذا العنوان."]
+    if state == "other":
+        return [f"🌐 {ip}: أجاب شودان بحالة غير "
+                f"متوقعة ({res['error_status']}) — "
+                "لا حكم لهذا العنوان."]
+    d = res["data"] or {}
+    lines = [f"🌐 {ip}"]
+    org = (d.get("org") or "").strip()
+    isp = (d.get("isp") or "").strip()
+    if org or isp:
+        bits = []
+        if org:
+            bits.append(f"المنظمة: {org}")
+        if isp and isp != org:
+            bits.append(f"المزوّد: {isp}")
+        lines.append("  " + " · ".join(bits))
+    loc = d.get("location") or {}
+    place = ", ".join(
+        p for p in ((loc.get("city") or "").strip(),
+                    (loc.get("country_name")
+                     or "").strip()) if p)
+    if place:
+        lines.append(f"  الموقع: {place}")
+    if (d.get("os") or "").strip():
+        lines.append(f"  نظام التشغيل (تخمين شودان): "
+                     f"{d['os']}")
+    hostnames = [h for h in (d.get("hostnames") or [])
+                 if h]
+    if hostnames:
+        lines.append("  أسماء مرتبطة: "
+                     + "، ".join(hostnames[:8]))
+    domains = [h for h in (d.get("domains") or []) if h]
+    if domains:
+        lines.append("  نطاقات مرتبطة: "
+                     + "، ".join(domains[:8]))
+    updated = (d.get("last_update") or "")[:10]
+    if updated:
+        lines.append(f"  آخر تحديث لدى شودان: {updated}")
+    services = sorted(
+        (d.get("data") or []),
+        key=lambda e: (e.get("port") or 0))
+    if services:
+        lines.append(f"  الخدمات المرئية "
+                     f"({len(services)}):")
+        for entry in services[:_SHODAN_MAX_SERVICES]:
+            lines.append(_shodan_service_line(entry))
+        extra = len(services) - _SHODAN_MAX_SERVICES
+        if extra > 0:
+            lines.append(f"  …و{extra} خدمة أخرى لم "
+                         "تُعرض (حدّ العرض).")
+    elif d.get("ports"):
+        ports = ", ".join(str(p) for p in d["ports"])
+        lines.append(f"  منافذ مفتوحة (بلا تفاصيل "
+                     f"خدمات): {ports}")
+    else:
+        lines.append("  لا خدمات مرئية في سجلّ "
+                     "شودان لهذا العنوان.")
+    vulns = d.get("vulns") or []
+    if isinstance(vulns, dict):
+        vulns = sorted(vulns.keys())
+    else:
+        vulns = sorted(str(v) for v in vulns)
+    if vulns:
+        lines.append(
+            f"  ⚠️ ثغرات يربطها شودان بهذا المضيف "
+            f"({len(vulns)}) — حسب بيانات شودان:")
+        for v in vulns[:_SHODAN_MAX_VULNS]:
+            lines.append(f"    • {v}")
+        extra = len(vulns) - _SHODAN_MAX_VULNS
+        if extra > 0:
+            lines.append(f"    …و{extra} أخرى لم "
+                         "تُعرض (حدّ العرض).")
+        lines.append("  شودان يربط الثغرة من بصمة "
+                     "الإصدار؛ التحقق من نطاق "
+                     "الإصدارات المتأثّرة فعلياً في "
+                     "بطاقة /cve.")
+    return lines
+
+
+def shodan_card_lookup(text, fetch=None, doh=None,
+                       key=None):
+    """Shodan eye card: the setup card while
+    unconfigured, otherwise the external view from
+    Shodan's own records, errors by kind."""
+    res = shodan_eye_collect(text, fetch=fetch,
+                             doh=doh, key=key)
+    if not res.get("ok"):
+        if res.get("unconfigured"):
+            return shodan_setup_card()
+        return res["text"]
+    if res.get("private_ip"):
+        return (f"👁️ عين شودان — {res['private_ip']}\n"
+                "هذا عنوان غير عام (شبكة خاصة/محلية) "
+                "— تعداد شودان العام لا يملك بيانات "
+                "عن الشبكات الخاصة، فلا استعلام "
+                "يُرسل أصلاً.")
+    lines = [f"👁️ عين شودان — {res['target']}",
+             "ما يراه الإنترنت عن هذا الهدف من "
+             "تعداد شودان العام — بيانات شودان كما "
+             "نشرها، بتواريخ مشاهدتها، لا قياس "
+             "جديد من البوت."]
+    if res["kind"] == "domain":
+        lines.append("حُلّ النطاق إلى: "
+                     + "، ".join(res["ips"]))
+    if res["skipped"]:
+        lines.append(f"⚠️ و{res['skipped']} عنواناً "
+                     "آخر لم يُعايَن (حدّ 3 عناوين "
+                     "لكل بطاقة).")
+    for r in res["results"]:
+        lines.append("")
+        lines.extend(_shodan_host_block(r))
+    lines.append(
+        "\nملاحظة الصدق: شودان تعداد دوري — ما "
+        "تراه لقطة من آخر مسح لديهم لا حالة اللحظة، "
+        "وقد تكون الخدمة تغيّرت منذها. البوت عرض "
+        "سجلّهم كما هو ولم يتصل بالهدف نفسه.")
+    return "\n".join(lines)
+
 UNDEAD_PROMPT = ("🗑️ أرشيف لم يمت: أرسل اسم النطاق "
                  "(مثال: example.com) وسأبحث في أرشيف "
                  "الإنترنت عن روابطه المؤرشفة من "
@@ -19803,6 +20202,10 @@ def handle_message(msg):
     if text.startswith("/dossier"):
         STATE[chat_id] = {"step": "dossier_await_domain"}
         send(chat_id, DOSSIER_PROMPT)
+        return
+    if text.startswith("/shodan"):
+        STATE[chat_id] = {"step": "shodan_await_target"}
+        send(chat_id, SHODAN_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -20342,6 +20745,16 @@ def handle_message(msg):
             card = dossier_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال الملف: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "shodan_await_target":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ سؤال تعداد شودان "
+                      "عن هذا الهدف…")
+        try:
+            card = shodan_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال العين: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "forecast_await_domain":
@@ -20965,6 +21378,9 @@ def handle_callback(cb):
     elif data == "dossier_card":
         STATE[chat_id] = {"step": "dossier_await_domain"}
         send(chat_id, DOSSIER_PROMPT)
+    elif data == "shodan_card":
+        STATE[chat_id] = {"step": "shodan_await_target"}
+        send(chat_id, SHODAN_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
