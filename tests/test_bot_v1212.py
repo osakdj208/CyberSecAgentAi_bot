@@ -1,5 +1,5 @@
 """Bot v12.12 exposed sensitive-files card:
-(1) bounded probes of 24 well-known exposure paths on ONE host,
+(1) bounded probes of 48 well-known exposure paths on ONE host,
     measured against a soft-404 baseline from a random path;
 (2) «مكشوف مؤكد» only on a content-signature match (magic
     bytes, format tokens, or a v12.8 secret pattern — masked);
@@ -41,10 +41,10 @@ BASE_SOFT = {"status": 200, "body": SOFT404,
 
 
 class PathListTest(unittest.TestCase):
-    def test_exactly_24_unique_paths(self):
+    def test_exactly_48_unique_paths(self):
         paths = [p for p, _ in bot._EXPOSED_PATHS]
-        self.assertEqual(len(paths), 24)
-        self.assertEqual(len(set(paths)), 24)
+        self.assertEqual(len(paths), 48)
+        self.assertEqual(len(set(paths)), 48)
 
     def test_mandated_paths_present(self):
         paths = {p for p, _ in bot._EXPOSED_PATHS}
@@ -321,7 +321,7 @@ class WiringTest(unittest.TestCase):
         self.assertIn("exposed_files", callbacks)
 
     def test_version_bumped(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.13")
+        self.assertEqual(bot.BOT_VERSION, "v12.14")
 
     def test_read_cap_is_64kb(self):
         self.assertEqual(bot._EXPOSED_MAX_BYTES, 65536)
