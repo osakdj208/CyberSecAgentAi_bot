@@ -56,7 +56,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.37"
+BOT_VERSION = "v12.38"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -362,6 +362,16 @@ CATALOG_NOTE = (
     "المتغيّر وإعادة النشر. وهذه هي البنية التي ستُبنى "
     "عليها لاحقاً أدوات الرادار والدرع ولوحات الشرف — "
     "ليست جزءاً من هذه النسخة. "
+    "(34) شهادات الشبح: إحصاء جهات إصدار شهادات "
+    "النطاق من سجلّات الشفافية العامة (عدد الشهادات "
+    "لكل جهة وأقرب/أحدث إصدار والأسماء المغطّاة)، ثم "
+    "قياس حلّ الأسماء المغطّاة في DNS اليوم (حتى 25 "
+    "اسماً عبر DNS-over-HTTPS بسجلّات A/AAAA/CNAME): "
+    "الاسم الذي صدرت له شهادة ولم يعد يحلّ «اسم شبح» "
+    "يُعرض بجهة إصدار آخر شهاداته وتاريخ صدورها، "
+    "والشهادة ما زالت ضمن صلاحيتها لاسم ميت تُميَّز "
+    "🔴 كخطر حقيقي يستحق الإلغاء، وفشل استعلام DNS "
+    "«تعذّر تحقق» لا يُحكم به على أي اسم. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -1738,6 +1748,7 @@ MAIN_KB = kb([
     [("👯 التوائم المكشوفة", "twins_card")],
     [("🧬 ثغرات معروفة", "cve_card")],
     [("🛡️ تدقيق CSRF والجلسات", "csrf_card")],
+    [("🪦 شهادات الشبح", "ghostcerts_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -15345,6 +15356,286 @@ def format_gated_trio_section(trio):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.38
+# Ghost certificates (bot v12.38): an issuer census over
+# the domain's crt.sh certificate-transparency entries,
+# plus a ghost layer. The census answers «who issued
+# certificates for this domain, how many, when, covering
+# which names» — all public CT data. The ghost layer
+# then measures, for every certificated name (<=25
+# checked), whether the name still resolves TODAY
+# (A/AAAA/CNAME via DNS-over-HTTPS): a name that was
+# certificated once and resolves nowhere now is a
+# «ghost name» — it is listed with the issuer and
+# not-before date of its latest certificate (its birth
+# certificate, literally). The dangerous combination —
+# a certificate STILL WITHIN VALIDITY for a dead name —
+# is flagged distinctly: the name is unclaimed in DNS
+# while a valid certificate for it exists. A DNS lookup
+# failure is «تعذّر التحقق», never a death verdict.
+# Census-and-compare over public records only: no
+# server is contacted, no name is claimed or touched.
+
+_GHOSTCERTS_MAX_CHECKED = 25
+_GHOSTCERTS_MAX_ISSUERS_SHOWN = 10
+
+
+def _cert_day(value):
+    """crt.sh timestamp ('2023-05-01T00:00:00') -> date,
+    or None when unparseable (an unparseable date is
+    never guessed)."""
+    if not value:
+        return None
+    try:
+        return datetime.date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def ghostcerts_census(entries):
+    """(census, coverage) from raw crt.sh entries.
+    census: [{issuer, count, earliest, latest, names}]
+    sorted by count desc then issuer. coverage:
+    {name: {issuer, not_before, not_after, live,
+    live_until}} — the name's LATEST certificate by
+    not_before supplies issuer/dates; live is True when
+    ANY covering certificate is within its validity
+    window today, and live_until is the latest expiry
+    among the live ones. Pure function, no network."""
+    issuers = {}
+    coverage = {}
+    for entry in entries or []:
+        issuer = (str(entry.get("issuer_name") or "")
+                  .strip() or "جهة إصدار غير مذكورة")
+        nb = _cert_day(entry.get("not_before"))
+        na = _cert_day(entry.get("not_after"))
+        slot = issuers.setdefault(
+            issuer, {"issuer": issuer, "count": 0,
+                     "earliest": None, "latest": None,
+                     "names": set()})
+        slot["count"] += 1
+        if nb is not None:
+            if slot["earliest"] is None or \
+                    nb < slot["earliest"]:
+                slot["earliest"] = nb
+            if slot["latest"] is None or nb > slot["latest"]:
+                slot["latest"] = nb
+        raw_names = []
+        name_value = entry.get("name_value") or ""
+        raw_names.extend(str(name_value).splitlines())
+        if entry.get("common_name"):
+            raw_names.append(str(entry["common_name"]))
+        for name in raw_names:
+            name = name.strip().lower().rstrip(".")
+            if name.startswith("*."):
+                name = name[2:]
+            if not name:
+                continue
+            slot["names"].add(name)
+            cov = coverage.setdefault(
+                name, {"issuer": None, "not_before": None,
+                       "not_after": None, "live": False,
+                       "live_until": None})
+            if nb is not None and (cov["not_before"] is None
+                                   or nb >= cov["not_before"]):
+                cov["issuer"] = issuer
+                cov["not_before"] = nb
+                cov["not_after"] = na
+            cov["_certs"] = cov.get("_certs", [])
+            cov["_certs"].append((nb, na))
+    census = sorted(
+        issuers.values(),
+        key=lambda s: (-s["count"], s["issuer"]))
+    return census, coverage
+
+
+def _ghostcerts_live(coverage, today):
+    """Fill live/live_until on every coverage record
+    against `today` (a date). A certificate counts as
+    live when both dates parse and today is inside
+    [not_before, not_after]."""
+    for cov in coverage.values():
+        live_until = None
+        for nb, na in cov.pop("_certs", []):
+            if nb is not None and na is not None \
+                    and nb <= today <= na:
+                if live_until is None or na > live_until:
+                    live_until = na
+        cov["live"] = live_until is not None
+        cov["live_until"] = live_until
+
+
+def ghostcerts_resolve(name, doh):
+    """One certificated name's DNS state today ->
+    'alive' | 'dead' | 'unknown'. Dead requires real
+    evidence: A, AAAA and CNAME all answered (status
+    NOERROR or NXDOMAIN) with no address/target
+    anywhere. Any failed lookup or any unexpected
+    status (SERVFAIL…) is 'unknown' — never judged."""
+    answered = True
+    for rtype in ("A", "AAAA", "CNAME"):
+        res = doh(name, rtype)
+        if res is None:
+            return "unknown"
+        if res.get("answers"):
+            return "alive"
+        if res.get("status") not in (0, 3, None):
+            answered = False
+    return "dead" if answered else "unknown"
+
+
+def ghostcerts_collect(text, crtsh_entries=None, doh=None,
+                       now=None):
+    """Structured ghost-certificates scan — the data
+    behind ghostcerts_card_lookup: {ok, domain, census,
+    total_certs, names_total, checked, unchecked,
+    ghosts, unknown, alive} on success; {ok: False,
+    text} otherwise. crt.sh failure is named, never
+    dressed as 'no certificates'."""
+    if crtsh_entries is None:
+        crtsh_entries = _crtsh_entries
+    if doh is None:
+        doh = _doh_raw
+    if now is None:
+        now = datetime.datetime.now(
+            datetime.timezone.utc).date()
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urllib.parse.urlparse(raw).hostname or ""
+    try:
+        domain = validate_host(raw)
+    except ValueError as exc:
+        return {"ok": False, "text": f"❌ {exc}"}
+    entries = crtsh_entries(domain)
+    if entries is None:
+        return {"ok": False,
+                "text": "❌ تعذّر الاستعلام من crt.sh الآن "
+                        "— لا حكم على الشهادات؛ غياب الردّ "
+                        "ليس غياب شهادات. أعد المحاولة "
+                        "لاحقاً."}
+    census, coverage = ghostcerts_census(entries)
+    names = set()
+    for name in coverage:
+        if name != domain and \
+                not name.endswith("." + domain):
+            continue
+        try:
+            validate_host(name)
+        except ValueError:
+            continue
+        names.add(name)
+    if domain in coverage:
+        names.add(domain)
+    _ghostcerts_live(coverage, now)
+    names = sorted(names)
+    checked = names[:_GHOSTCERTS_MAX_CHECKED]
+    ghosts, unknown = [], []
+    alive = 0
+    for name in checked:
+        state = ghostcerts_resolve(name, doh)
+        if state == "alive":
+            alive += 1
+        elif state == "dead":
+            cov = coverage[name]
+            ghosts.append({
+                "name": name, "issuer": cov["issuer"],
+                "not_before": cov["not_before"],
+                "not_after": cov["not_after"],
+                "live": cov["live"],
+                "live_until": cov["live_until"]})
+        else:
+            unknown.append(name)
+    ghosts.sort(key=lambda g: (not g["live"], g["name"]))
+    return {"ok": True, "domain": domain, "census": census,
+            "total_certs": len(entries),
+            "names_total": len(names), "checked": checked,
+            "unchecked": len(names) - len(checked),
+            "ghosts": ghosts, "unknown": unknown,
+            "alive": alive}
+
+
+def ghostcerts_card_lookup(text, crtsh_entries=None,
+                           doh=None, now=None):
+    """Ghost certificates card: issuer census from
+    public CT logs + the names those certificates cover
+    that no longer resolve — with live certificates for
+    dead names flagged as the real risk."""
+    res = ghostcerts_collect(text, crtsh_entries=crtsh_entries,
+                             doh=doh, now=now)
+    if not res["ok"]:
+        return res["text"]
+    domain = res["domain"]
+    lines = [f"🪦 شهادات الشبح — {domain}"]
+    if not res["census"]:
+        lines.append("\n✅ لا شهادات منشورة لهذا النطاق في "
+                     "سجلّات الشفافية العامة (crt.sh) — "
+                     "لا إحصاء ولا أشباح بلا شهادات.")
+        return "\n".join(lines)
+    lines.append(f"  الشهادات المنشورة في سجلّات الشفافية: "
+                 f"{res['total_certs']} شهادة تغطي "
+                 f"{res['names_total']} اسماً")
+    lines.append("\n📜 إحصاء جهات الإصدار:")
+    for slot in res["census"][:_GHOSTCERTS_MAX_ISSUERS_SHOWN]:
+        span = ""
+        if slot["earliest"] and slot["latest"]:
+            span = (f" — إصدارات من {slot['earliest']} "
+                    f"إلى {slot['latest']}")
+        elif slot["latest"]:
+            span = f" — آخر إصدار {slot['latest']}"
+        lines.append(f"  • {slot['issuer']}: "
+                     f"{slot['count']} شهادة{span} — "
+                     f"تغطي {len(slot['names'])} اسماً")
+    extra = len(res["census"]) - _GHOSTCERTS_MAX_ISSUERS_SHOWN
+    if extra > 0:
+        lines.append(f"  …و{extra} جهة إصدار أخرى لم تُعرض.")
+    lines.append(f"\n  فُحص حلّ {len(res['checked'])} اسماً "
+                 f"في DNS اليوم: {res['alive']} حيّ، "
+                 f"{len(res['ghosts'])} شبح، "
+                 f"{len(res['unknown'])} تعذّر التحقق منه")
+    if res["unchecked"]:
+        lines.append(f"  …و{res['unchecked']} اسماً فوق حدّ "
+                     f"الفحص ({_GHOSTCERTS_MAX_CHECKED}) — "
+                     "لم يُفحص حلّها.")
+    if res["unknown"]:
+        lines.append("  أسماء تعذّر التحقق منها (فشلت "
+                     "استعلامات DNS — لم يُحكم عليها): "
+                     + "، ".join(res["unknown"][:10]))
+    if not res["ghosts"]:
+        lines.append("\n✅ لا أسماء شبح بين الأسماء "
+                     "المفحوصة — كل اسم غطّته شهادة ما زال "
+                     "يحلّ في DNS اليوم.")
+    else:
+        lines.append("\n🪦 الأسماء الشبح (صدرت لها شهادات "
+                     "ولا تحلّ في DNS اليوم):")
+        for g in res["ghosts"]:
+            lines.append("")
+            lines.append(f"🪦 {g['name']}")
+            nb = g["not_before"] or "تاريخ غير مقروء"
+            lines.append(f"  آخر شهادة: {g['issuer']} — "
+                         f"صدرت {nb}")
+            if g["live"]:
+                lines.append(
+                    "  🔴 شهادة حيّة لاسم ميت: ما زالت "
+                    f"صالحة حتى {g['live_until']} بينما "
+                    "الاسم لا يوجّه إلى أي خادم — هذا هو "
+                    "الخطر الحقيقي: الاسم غير مُدّعى في "
+                    "DNS وشهادته سارية.")
+            else:
+                na = g["not_after"] or "تاريخ غير مقروء"
+                lines.append(f"  شهادتها منتهية منذ {na} — "
+                             "أثر تاريخي فقط.")
+    lines.append(
+        "\nملاحظة: الإحصاء من سجلّات شفافية الشهادات "
+        "العامة (crt.sh)، والحلّ قيس الآن عبر "
+        "DNS-over-HTTPS (A/AAAA/CNAME). الاسم الشبح قد "
+        "يكون اسماً أُلغي عمداً وانتهى أمره — لكن الشهادة "
+        "الحيّة لاسم ميت تستحق الإلغاء من جهة الإصدار أو "
+        "إعادة الاسم إلى سيطرتك، فقد يُعاد إنشاء الاسم "
+        "عند مزوّد آخر بينما الشهادة ما زالت صالحة. لا "
+        "اتصال بأي خادم في هذا الفحص ولا مطالبة بأي اسم.")
+    return "\n".join(lines)
+
+
 CSRF_PROMPT = ("🛡️ تدقيق CSRF والجلسات: أرسل اسم النطاق "
                "أو رابط الصفحة (مثال: example.com) وسأقرأ "
                "النماذج من HTML المخدوم فعلياً — الرئيسية "
@@ -15502,6 +15793,19 @@ PACKAGES_PROMPT = ("📦 حزم باسم العلامة: أرسل اسم علا�
                    "مراجعتك — الوجود وحده لا يثبت "
                    "الانتحال.\nالقيم السرّية تظهر مقنّعة "
                    "ولا تُخزَّن ولا تُجرَّب.")
+GHOSTCERTS_PROMPT = ("🪦 شهادات الشبح: أرسل اسم النطاق "
+                     "(مثال: example.com) وسأبني إحصاءً "
+                     "بجهات إصدار شهاداته من سجلّات "
+                     "الشفافية العامة — كم شهادة لكل جهة "
+                     "ومتى صدرت وأي أسماء تغطي — ثم "
+                     "أتحقق أيّ الأسماء المغطّاة لم يعد "
+                     "يحلّ في DNS اليوم: «أسماء شبح» "
+                     "بشهادات ميلادها (جهة الإصدار "
+                     "وتاريخ الصدور)، مع تمييز الشهادة "
+                     "الحيّة لاسم ميت 🔴 لأنها الخطر "
+                     "الحقيقي.\nقياس من سجلّات عامة "
+                     "وDNS فقط: لا اتصال بأي خادم ولا "
+                     "مطالبة بأي اسم.")
 APIMAP_PROMPT = ("🗺️ خريطة واجهات API: أرسل اسم النطاق "
                  "أو رابط الصفحة (مثال: example.com) وسأنقّب "
                  "الكود الذي يخدّمه الموقع نفسه علناً — "
@@ -15697,6 +16001,10 @@ def handle_message(msg):
     if text.startswith("/csrf"):
         STATE[chat_id] = {"step": "csrf_await_domain"}
         send(chat_id, CSRF_PROMPT)
+        return
+    if text.startswith("/ghostcerts"):
+        STATE[chat_id] = {"step": "ghostcerts_await_domain"}
+        send(chat_id, GHOSTCERTS_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -16175,6 +16483,17 @@ def handle_message(msg):
                       "الجلسة…")
         try:
             card = csrf_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "ghostcerts_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ بناء إحصاء الشهادات من "
+                      "سجلّات الشفافية وقياس حلّ الأسماء "
+                      "في DNS…")
+        try:
+            card = ghostcerts_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
@@ -16668,6 +16987,9 @@ def handle_callback(cb):
     elif data == "csrf_card":
         STATE[chat_id] = {"step": "csrf_await_domain"}
         send(chat_id, CSRF_PROMPT)
+    elif data == "ghostcerts_card":
+        STATE[chat_id] = {"step": "ghostcerts_await_domain"}
+        send(chat_id, GHOSTCERTS_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
