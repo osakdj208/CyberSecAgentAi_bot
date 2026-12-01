@@ -218,7 +218,7 @@ class InterplayTest(unittest.TestCase):
 
 class WiringTest(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.34")
+        self.assertEqual(bot.BOT_VERSION, "v12.35")
 
     def test_button_and_prompt(self):
         callbacks = [d for row in bot.MAIN_KB["inline_keyboard"]
