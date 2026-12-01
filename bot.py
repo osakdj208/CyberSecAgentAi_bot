@@ -50,7 +50,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.14"
+BOT_VERSION = "v12.15"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -238,7 +238,16 @@ CATALOG_NOTE = (
     "بـ48 مساراً) وترويسات وCORS/CSP (البند 23)، وعلى "
     "الرئيسي أيضاً: تسرّبات GitHub (22) والأرشيف (26) وقياس "
     "TLS العميق (17) وبصمة التقنيات (18) وتدقيق البريد "
-    "(16) — تقرير واحد موحّد بدرجة انكشاف /100 بقواعد خصم "
+    "(16) — وأقسام مدمجة (v12.15): حكم ملكية وسمعة للعنوان "
+    "الأول لكل مضيف، وكشف استيلاء النطاقات الفرعية ببصمات "
+    "المزوّدات وتوقيعات «غير مُدّعى» (كشف فقط — لا حجز "
+    "أبداً)، وفحص أسرار في سجلّات TXT (رموز تحقق الملكية "
+    "ليست أسراراً وتُصنَّف كما هي) مع تنبيهات انتهاء "
+    "الشهادات، وسمعة النطاق الرئيسي في قوائم الحظر "
+    "Spamhaus DBL وSURBL وURIBL باستعلامات DNS حقيقية "
+    "(رفض القائمة عبر المحلّل العام يُعلَن «تعذّر "
+    "الاستعلام» ولا يُقرأ نظافةً) — تقرير واحد موحّد "
+    "بدرجة انكشاف /100 بقواعد خصم "
     "وسقوف فئات معلنة في متن التقرير نفسه، والنتائج مرتبة "
     "بالخطورة عبر كل المضيفات، وكل مكوّن يتعذّر يُستبعد من "
     "الدرجة ويُذكَر باسمه صراحة ولا يُملأ مكانه بصفر. "
@@ -6964,6 +6973,522 @@ def headers_card_lookup(text):
     return "\n".join(lines)
 
 
+# ---- Exposure-report additions (bot v12.15): four new real
+# ---- sections composed into the v12.14 report — (1) a light
+# ---- ownership/reputation verdict for every host's primary
+# ---- IP, reusing the deep IP card's own data functions;
+# ---- (2) subdomain-takeover detection from CNAME chains and
+# ---- provider unclaimed signatures (detection only — nothing
+# ---- is ever claimed or registered); (3) DNS TXT records of
+# ---- every host scanned with the v12.8 secret families
+# ---- (site-verification tokens are classified as such, never
+# ---- as secrets) plus certificate-expiry warnings; (4) the
+# ---- main domain's standing in the public URI blocklists
+# ---- (Spamhaus DBL, SURBL, URIBL) via real DNS-over-HTTPS
+# ---- queries. Every verdict comes from an actual response;
+# ---- a source that refuses or cannot answer is named as
+# ---- «تعذّر الاستعلام» and excluded — a refusal code is
+# ---- NEVER read as 'not listed' and never as 'listed'.
+
+def ip_light_collect(ip, get_json=None):
+    """Light ownership/reputation verdict for ONE IP — the
+    data behind the exposure report's per-host line. Reuses
+    the deep IP card's sources in reduced form: ipwho.is
+    (org/ASN), RDAP (registered network name), ipinfo.io as
+    the independent cross-check, ip-api classification flags
+    feeding the card's own _ip_ownership_verdict classifier,
+    and threat_list_hits for the public abuse lists. ok is
+    True when at least the owner or the address class could
+    be determined; total source failure is reported, never
+    dressed up."""
+    get_json = get_json or _bot_get_json
+    out = {"ip": ip, "ok": False, "owner": None, "asn": None,
+           "kind": None, "hits": [], "checked": [],
+           "agree": None, "error": None}
+    basics = None
+    try:
+        got = get_json(f"https://ipwho.is/{ip}")
+        if isinstance(got, dict) and got.get("success"):
+            basics = got
+    except Exception:
+        basics = None
+    org = None
+    blob_parts = []
+    if basics:
+        conn = basics.get("connection") or {}
+        org = conn.get("isp") or conn.get("org")
+        if conn.get("asn"):
+            out["asn"] = f"AS{conn['asn']}"
+        if basics.get("type"):
+            blob_parts.append(str(basics["type"]))
+    if org:
+        blob_parts.append(org)
+    rdap = None
+    try:
+        rdap = _rdap_info(ip)
+    except Exception:
+        rdap = None
+    if rdap and rdap.get("name"):
+        blob_parts.append(str(rdap["name"]))
+    out["owner"] = org or (rdap or {}).get("name")
+    geo2_name = None
+    try:
+        geo2 = _ipinfo_lookup(ip)
+    except Exception:
+        geo2 = None
+    if geo2 and geo2.get("org"):
+        blob_parts.append(str(geo2["org"]))
+        match = re.match(r"AS\d+\s+(.*)", str(geo2["org"]))
+        geo2_name = match.group(1) if match else str(geo2["org"])
+    if org and geo2_name:
+        def _toks(text):
+            return {tok for tok in
+                    re.split(r"[^a-z0-9]+", text.lower())
+                    if len(tok) >= 3}
+        out["agree"] = bool(_toks(org) & _toks(geo2_name))
+    flags = None
+    try:
+        flags = get_json(
+            f"http://ip-api.com/json/{ip}"
+            "?fields=status,proxy,hosting,mobile")
+    except Exception:
+        flags = None
+    answered = bool(basics or rdap or geo2_name or
+                    (flags and flags.get("status") == "success"))
+    if answered:
+        # The classifier's fallback branch guesses a class
+        # from zero evidence; it is only meaningful when at
+        # least one source actually answered.
+        verdict = _ip_ownership_verdict(
+            out["owner"], " ".join(blob_parts), flags, [])
+        for line in verdict:
+            stripped = line.strip()
+            if stripped.startswith("نوع العنوان:"):
+                out["kind"] = stripped.split(":", 1)[1].strip()
+    try:
+        hits, checked = threat_list_hits(ip)
+        out["hits"], out["checked"] = hits, checked
+    except Exception:
+        out["hits"], out["checked"] = [], []
+    out["ok"] = bool(out["owner"] or out["kind"])
+    if not out["ok"]:
+        out["error"] = "تعذّبت مصادر ملكية العنوان وسمعته"
+    return out
+
+
+def host_ip_collect(host, doh_query=None, ip_light=None,
+                    cache=None):
+    """Resolve one host (DoH A/AAAA) and verdict its primary
+    IP. The cache is keyed by IP across the whole report, so
+    hosts sharing an address are queried once. Resolution
+    failure (both record types failed) is distinguished from
+    'resolves to nothing' — the first is a named failure,
+    the second a plain fact."""
+    doh_query = doh_query or _doh_query
+    ip_light = ip_light or ip_light_collect
+    cache = cache if cache is not None else {}
+    a = doh_query(host, "A")
+    aaaa = doh_query(host, "AAAA")
+    if a is None and aaaa is None:
+        return {"ok": False, "ip": None,
+                "error": "تعذّب حلّ اسم المضيف عبر DNS"}
+    ips = list(a or []) + list(aaaa or [])
+    if not ips:
+        return {"ok": True, "ip": None, "no_address": True,
+                "light": None}
+    ip = ips[0]
+    if ip in cache:
+        light = cache[ip]
+    else:
+        try:
+            light = ip_light(ip)
+        except Exception:
+            light = None
+        cache[ip] = light
+    if not light or not light.get("ok"):
+        return {"ok": False, "ip": ip,
+                "error": (light or {}).get("error") or
+                         "تعذّبت مصادر ملكية العنوان"}
+    return {"ok": True, "ip": ip, "light": light}
+
+
+# Site-verification TXT values prove domain control to a
+# service; they are public BY DESIGN and are not secrets.
+# Mail records (SPF/DMARC/DKIM) belong to the email audit
+# and are skipped here entirely.
+_TXT_MAIL_PREFIXES = ("v=spf1", "v=dmarc1", "v=dkim1")
+_TXT_VERIFICATION_MARKERS = [
+    (re.compile(r"^google-site-verification=", re.I), "Google"),
+    (re.compile(r"^facebook-domain-verification=", re.I),
+     "Meta"),
+    (re.compile(r"^apple-domain-verification=", re.I), "Apple"),
+    (re.compile(r"^atlassian-domain-verification=", re.I),
+     "Atlassian"),
+    (re.compile(r"^adobe-idp-site-verification=", re.I),
+     "Adobe"),
+    (re.compile(r"^yandex-verification[:=]", re.I), "Yandex"),
+    (re.compile(r"^zoho-verification=", re.I), "Zoho"),
+    (re.compile(r"^mailru-verification[:=]", re.I), "Mail.ru"),
+    (re.compile(r"^have-i-been-pwned-verification=", re.I),
+     "Have I Been Pwned"),
+    (re.compile(r"^_globalsign-domain-verification=", re.I),
+     "GlobalSign"),
+    (re.compile(r"^docusign=", re.I), "DocuSign"),
+    (re.compile(r"^ms=ms[0-9]+", re.I), "Microsoft"),
+]
+
+
+def _txt_classify(value):
+    """Classify one TXT value -> ("mail", None) |
+    ("verification", vendor) | ("scan", None)."""
+    text = (value or "").strip()
+    low = text.lower()
+    for prefix in _TXT_MAIL_PREFIXES:
+        if low.startswith(prefix):
+            return "mail", None
+    for pattern, vendor in _TXT_VERIFICATION_MARKERS:
+        if pattern.search(text):
+            return "verification", vendor
+    return "scan", None
+
+
+def cert_expiry_finding(days_left, include_expired=True):
+    """Certificate-expiry warning tiers -> (severity, title,
+    fix) or None: expired 🔴, <=14 days 🟠, <=30 days 🟡,
+    beyond that no finding. For the main host the TLS
+    derivation already reports an expired certificate, so
+    its caller passes include_expired=False — the same fact
+    is never deducted twice."""
+    if days_left is None:
+        return None
+    fix = ("جدّد الشهادة قبل انتهائها وفعّل التجديد "
+           "التلقائي (مثل Let's Encrypt) — انتهاء الشهادة "
+           "يقطع الموقع ويُعلّمه غير آمن في المتصفحات.")
+    if days_left < 0:
+        if not include_expired:
+            return None
+        return (_SEV_HIGH, "شهادة TLS منتهية الصلاحية", fix)
+    if days_left <= 14:
+        return (_SEV_MED,
+                f"شهادة TLS تنتهي خلال {days_left} يوماً", fix)
+    if days_left <= 30:
+        return (_SEV_LOW,
+                f"شهادة TLS تنتهي خلال {days_left} يوماً", fix)
+    return None
+
+
+def _cert_light(host, handshake=None):
+    """ONE light TLS handshake -> parsed certificate dict
+    (with days_left), or None when the handshake or the
+    parse failed. Used for subdomain expiry checks, where
+    the full tls_probe (up to 8 connections) per host would
+    be too heavy for a multi-host report."""
+    handshake = handshake or _tls_handshake
+    try:
+        result = handshake(host, 443)
+    except Exception:
+        return None
+    cert = parse_cert_der((result or {}).get("der") or b"")
+    if not cert:
+        return None
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert["days_left"] = (
+        (cert["not_after"] - now).days
+        if cert.get("not_after") else None)
+    return cert
+
+
+# Subdomain-takeover fingerprints, from the public
+# can-i-take-over-xyz body of knowledge: a CNAME target
+# under one of these providers means the subdomain's fate
+# is decided by whether the provider-side resource is still
+# claimed. «signatures» are the providers' own unclaimed /
+# not-found texts; a provider with an empty signature list
+# is fingerprint-only and can never reach the confirmed
+# tier. Detection only — the bot NEVER claims, registers,
+# or provisions anything on any provider.
+_TAKEOVER_PROVIDERS = [
+    {"name": "GitHub Pages", "suffixes": ("github.io",),
+     "signatures": ("There isn't a GitHub Pages site here",)},
+    {"name": "Heroku", "suffixes": ("herokuapp.com",
+     "herokudns.com"),
+     "signatures": ("No such app", "no-such-app.html")},
+    {"name": "Shopify", "suffixes": ("myshopify.com",),
+     "signatures": (
+         "Sorry, this shop is currently unavailable",)},
+    {"name": "Tumblr", "suffixes": ("tumblr.com",),
+     "signatures": ("Whatever you were looking for doesn't "
+                    "currently exist at this address",)},
+    {"name": "WordPress.com", "suffixes": ("wordpress.com",),
+     "signatures": ("Do you want to register",)},
+    {"name": "Ghost", "suffixes": ("ghost.io",),
+     "signatures": ("The thing you were looking for is no "
+                    "longer here, or never was",)},
+    {"name": "Surge", "suffixes": ("surge.sh",),
+     "signatures": ("project not found",)},
+    {"name": "Bitbucket", "suffixes": ("bitbucket.io",),
+     "signatures": ("Repository not found",)},
+    {"name": "Pantheon", "suffixes": ("pantheonsite.io",),
+     "signatures": ("404 error unknown site",)},
+    {"name": "Zendesk", "suffixes": ("zendesk.com",),
+     "signatures": ("Help Center Closed",)},
+    {"name": "Help Scout", "suffixes": ("helpscoutdocs.com",),
+     "signatures": ("No settings were found for this "
+                    "company",)},
+    {"name": "AWS S3", "suffixes": ("s3.amazonaws.com",),
+     "contains": ("s3-website",),
+     "signatures": ("NoSuchBucket",)},
+    {"name": "Azure Web Apps",
+     "suffixes": ("azurewebsites.net", "cloudapp.net",
+                  "trafficmanager.net"),
+     "signatures": ()},
+    {"name": "Fastly", "suffixes": ("fastly.net",),
+     "signatures": ("Fastly error: unknown domain",)},
+    {"name": "Netlify",
+     "suffixes": ("netlify.app", "netlify.com"),
+     "signatures": ()},
+    {"name": "Vercel",
+     "suffixes": ("vercel.app", "vercel-dns.com"),
+     "signatures": ("The deployment could not be found",
+                    "DEPLOYMENT_NOT_FOUND")},
+    {"name": "Freshdesk", "suffixes": ("freshdesk.com",),
+     "signatures": ("There is no helpdesk here",)},
+    {"name": "ReadMe", "suffixes": ("readme.io",),
+     "signatures": ()},
+    {"name": "Webflow",
+     "suffixes": ("webflow.io", "proxy-ssl.webflow.com"),
+     "signatures": ()},
+    {"name": "GitBook", "suffixes": ("gitbook.io",),
+     "signatures": ()},
+]
+
+
+def _takeover_provider_for(target):
+    """The takeover-fingerprint provider for a CNAME target
+    host, or None."""
+    name = (target or "").strip().lower().rstrip(".")
+    if not name:
+        return None
+    for prov in _TAKEOVER_PROVIDERS:
+        for suffix in prov["suffixes"]:
+            if name == suffix or name.endswith("." + suffix):
+                return prov
+        for frag in prov.get("contains", ()):
+            if frag in name:
+                return prov
+    return None
+
+
+def _cname_chain(host, doh_query, max_hops=3):
+    """CNAME targets hop by hop -> (chain, ok). ok=False
+    when a lookup FAILED — distinguished from 'no CNAME',
+    which is ([], True)."""
+    chain, current = [], host
+    for _ in range(max_hops):
+        answers = doh_query(current, "CNAME")
+        if answers is None:
+            return chain, False
+        if not answers:
+            return chain, True
+        target = str(answers[0]).strip().lower().rstrip(".")
+        if not target or target in chain:
+            return chain, True
+        chain.append(target)
+        current = target
+    return chain, True
+
+
+def _takeover_http_probe(host):
+    """One polite GET of the subdomain itself (HTTPS, then
+    HTTP) -> {status, body} or None. Used ONLY to read the
+    provider's own unclaimed signature off the response."""
+    for scheme in ("https", "http"):
+        try:
+            got = _secrets_fetch(f"{scheme}://{host}/")
+            return {"status": got.get("status"),
+                    "body": got.get("body") or ""}
+        except Exception:
+            continue
+    return None
+
+
+def takeover_collect(host, doh_query=None, fetch=None):
+    """Subdomain-takeover verdict for one host ->
+    {ok, error, chain, provider, target, verdict,
+    signature, probe_failed}. Verdict tiers are honest:
+    'confirmed' requires BOTH a provider fingerprint AND
+    the provider's unclaimed signature in the host's real
+    HTTP response; 'dangling' is a provider CNAME (or a
+    chain ending in a name that resolves nowhere) WITHOUT
+    that confirmation; anything else is 'none'."""
+    doh_query = doh_query or _doh_query
+    fetch = fetch or _takeover_http_probe
+    out = {"ok": True, "error": None, "chain": [],
+           "provider": None, "target": None,
+           "verdict": "none", "signature": None,
+           "probe_failed": False}
+    chain, ok = _cname_chain(host, doh_query)
+    if not ok:
+        out.update(ok=False,
+                   error="تعذّب استعلام CNAME عبر DNS")
+        return out
+    out["chain"] = chain
+    if not chain:
+        return out
+    out["target"] = chain[-1]
+    provider = None
+    for hop in chain:
+        provider = _takeover_provider_for(hop)
+        if provider:
+            out["target"] = hop
+            break
+    if provider:
+        out["provider"] = provider["name"]
+        signatures = provider.get("signatures") or ()
+        if signatures:
+            try:
+                probe = fetch(host)
+            except Exception:
+                probe = None
+            if probe and probe.get("body"):
+                body = probe["body"].lower()
+                for sig in signatures:
+                    if sig.lower() in body:
+                        out["verdict"] = "confirmed"
+                        out["signature"] = sig
+                        return out
+            elif probe is None:
+                out["probe_failed"] = True
+        out["verdict"] = "dangling"
+        return out
+    a = doh_query(chain[-1], "A")
+    aaaa = doh_query(chain[-1], "AAAA")
+    if a is not None or aaaa is not None:
+        if not (a or aaaa):
+            out["verdict"] = "dangling"
+    return out
+
+
+# Domain URI blocklists, queried as <domain>.<zone> A
+# lookups over the bot's DoH path. Return-code semantics
+# are each list's published ones; 127.255.255.x is every
+# list's refusal/error range (e.g. Spamhaus refuses public
+# resolvers) and URIBL additionally answers 127.0.0.1 to
+# unregistered resolvers — both are «تعذّر الاستعلام»,
+# NEVER a listing and NEVER a clean bill. Verified live at
+# build time: SURBL answers fully (its permanent test
+# point returns 127.0.0.254, clean names NXDOMAIN); DBL
+# answers clean names with NXDOMAIN while listed names
+# would surface either as 127.0.1.x listings or as the
+# 127.255.255.x refusal; URIBL answered 127.0.0.1 for
+# every probe through the public resolver.
+_DOMAIN_BLOCKLISTS = (
+    {"id": "dbl", "label": "Spamhaus DBL",
+     "zone": "dbl.spamhaus.org"},
+    {"id": "surbl", "label": "SURBL multi",
+     "zone": "multi.surbl.org"},
+    {"id": "uribl", "label": "URIBL multi",
+     "zone": "multi.uribl.com"},
+)
+
+_DBL_MEANINGS = {
+    "127.0.1.2": "نطاق سبام موثّق",
+    "127.0.1.4": "نطاق تصيّد موثّق",
+    "127.0.1.5": "نطاق برمجيات خبيثة موثّق",
+    "127.0.1.6": "نطاق تحكّم بوتنت (C&C) موثّق",
+    "127.0.1.102": "نطاق شرعي مُساء استخدامه في السبام",
+    "127.0.1.103": "نطاق شرعي مُساء استخدامه كمحوّل سبام",
+    "127.0.1.104": "نطاق شرعي مُساء استخدامه في برمجيات "
+                   "خبيثة",
+    "127.0.1.105": "نطاق شرعي مُساء استخدامه في التصيّد",
+    "127.0.1.106": "نطاق شرعي مُساء استخدامه كتحكّم بوتنت",
+}
+
+_SURBL_BITS = ((2, "WS — مواقع ظهرت في رسائل سبام"),
+               (4, "PH — تصيّد واحتيال"),
+               (8, "OB — مرسلون مقنّعون"),
+               (16, "AB — abuse.ch"),
+               (32, "MW — برمجيات خبيثة"),
+               (64, "JP"), (128, "CR"))
+
+_URIBL_MEANINGS = {"127.0.0.2": "القائمة السوداء",
+                   "127.0.0.4": "القائمة الرمادية",
+                   "127.0.0.8": "القائمة الحمراء"}
+
+
+def _blocklist_decode(list_id, answers):
+    """One list's A answers -> (state, detail) with state
+    listed | clean | refused. Empty answers are the lists'
+    NXDOMAIN: genuinely not listed."""
+    codes = [str(a).strip() for a in (answers or [])
+             if a and str(a).strip().startswith("127.")]
+    if not codes:
+        return "clean", ""
+    if any(c.startswith("127.255.255.") for c in codes):
+        return ("refused",
+                "القائمة تردّ برمز رفض/خطأ تجاه محلّل "
+                "الاستعلام (سياستها تجاه المحلّلات العامة)")
+    if list_id == "dbl":
+        listed = [c for c in codes
+                  if c.startswith("127.0.1.")]
+        if listed:
+            return ("listed", "؛ ".join(
+                _DBL_MEANINGS.get(c, f"مدرج (الرمز {c})")
+                for c in listed))
+    elif list_id == "surbl":
+        names = []
+        for code in codes:
+            if not code.startswith("127.0.0."):
+                continue
+            try:
+                last = int(code.rsplit(".", 1)[1])
+            except ValueError:
+                continue
+            if last:
+                named = [name for bit, name in _SURBL_BITS
+                         if last & bit]
+                names.append(" + ".join(named)
+                             if named else f"الرمز {code}")
+        if names:
+            return "listed", "؛ ".join(names)
+    elif list_id == "uribl":
+        listed = [c for c in codes if c in _URIBL_MEANINGS]
+        if listed:
+            return ("listed", "؛ ".join(
+                _URIBL_MEANINGS[c] for c in listed))
+        if "127.0.0.1" in codes:
+            return ("refused",
+                    "URIBL يردّ 127.0.0.1 للمحلّلات غير "
+                    "المسجّلة — لا يُقرأ إدراجاً ولا نظافةً")
+    return ("refused",
+            f"ردّ غير متوقّع من القائمة ({codes[0]})")
+
+
+def domain_blocklists_collect(domain, doh_query=None):
+    """All three URI blocklists for one domain ->
+    {ok, results: [{id, label, zone, state, detail}]}.
+    ok is True when at least one list genuinely answered
+    (listed or clean); refusals and lookup failures are
+    per-list states, never silently dropped."""
+    doh_query = doh_query or _doh_query
+    results = []
+    answered = False
+    for entry in _DOMAIN_BLOCKLISTS:
+        answers = doh_query(f"{domain}.{entry['zone']}", "A")
+        if answers is None:
+            results.append({**entry, "state": "failed",
+                            "detail": "تعذّر الاستعلام نفسه "
+                                      "(فشل مصدر DNS)"})
+            continue
+        state, detail = _blocklist_decode(entry["id"],
+                                          answers)
+        if state in ("listed", "clean"):
+            answered = True
+        results.append({**entry, "state": state,
+                        "detail": detail})
+    return {"ok": answered, "results": results}
+
+
 # ---- Unified exposure report (bot v12.14): ONE domain -> the
 # ---- whole leak/exposure family composed into a single scored
 # ---- report. Hosts: the domain itself plus up to 8 subdomains
@@ -6985,13 +7510,18 @@ _EXPOSURE_DEDUCT = {_SEV_HIGH: 10, _SEV_MED: 5, _SEV_LOW: 2,
                     _SEV_INFO: 0}
 _EXPOSURE_CATEGORY_CAPS = {"secrets": 40, "exposed": 40,
                            "headers": 30, "ghleaks": 20,
-                           "archive": 20, "tls": 20, "email": 20}
+                           "archive": 20, "tls": 20, "email": 20,
+                           "takeover": 30, "reputation": 20}
 _EXPOSURE_CATEGORY_LABELS = {
     "secrets": "كشف المفاتيح", "exposed": "الملفات المكشوفة",
     "headers": "الترويسات وCORS/CSP", "ghleaks": "تسرّبات GitHub",
     "archive": "تسرّب الأرشيف", "tls": "قياس TLS",
     "email": "تدقيق البريد", "tech": "بصمة التقنيات",
-    "discovery": "اكتشاف النطاقات الفرعية"}
+    "discovery": "اكتشاف النطاقات الفرعية",
+    "hostip": "ملكية المضيف وسمعة عنوانه",
+    "takeover": "الاستيلاء على النطاقات الفرعية",
+    "dnssec": "أسرار DNS وانتهاء الشهادات",
+    "reputation": "سمعة النطاق في قوائم الحظر"}
 _EXPOSURE_HOST_PRIORITY = (
     "www", "api", "app", "portal", "admin", "mail", "auth",
     "sso", "login", "dashboard", "dev", "staging", "stage",
@@ -7059,10 +7589,11 @@ def exposure_score(findings):
     """Published scoring rules: start at 100; each finding
     deducts by severity (🔴 10, 🟠 5, 🟡 2, 🔵 0) with
     per-category caps across the whole report (secrets 40,
-    exposed 40, headers 30, ghleaks 20, archive 20, tls 20,
-    email 20); the floor is 0. Failed components contribute
-    nothing — they are excluded by construction and named in
-    the report. Returns (score, {category: raw_deduction})."""
+    exposed 40, headers 30, takeover 30, ghleaks 20,
+    archive 20, tls 20, email 20, reputation 20); the floor
+    is 0. Failed components contribute nothing — they are
+    excluded by construction and named in the report.
+    Returns (score, {category: raw_deduction})."""
     per_cat = {}
     for item in findings:
         per_cat[item["category"]] = (
@@ -7228,7 +7759,8 @@ def exposure_build(domain, deps=None):
     crtsh_entries, secrets_fetch, exposed_fetch, headers_fetch,
     gh_sg_fetch, gh_grep_fetch, archive_cdx_fetch,
     archive_avail_fetch, archive_cap_fetch, tls_probe,
-    tech_fetch, email_data, clock, budget."""
+    tech_fetch, email_data, doh_query, doh_txt, ip_light,
+    takeover_fetch, cert_light, clock, budget."""
     deps = deps or {}
     clock = deps.get("clock", time.time)
     budget = deps.get("budget", _EXPOSURE_TIME_BUDGET)
@@ -7236,6 +7768,10 @@ def exposure_build(domain, deps=None):
     components = []
     findings = []
     infos = []
+    host_ips = {}
+    ip_cache = {}
+    reputation_results = []
+    main_tls_probe = None
 
     def note_component(category, host, ok, error=None,
                        notes=()):
@@ -7361,6 +7897,91 @@ def exposure_build(domain, deps=None):
                             "ردّ الصفحة الحقيقي ومجسّات CORS",
                             "", check["fix"])
 
+        # host IP ownership / reputation (v12.15)
+        if over_budget():
+            note_component("hostip", host, False, budget_error)
+        else:
+            try:
+                hi = host_ip_collect(
+                    host, doh_query=deps.get("doh_query"),
+                    ip_light=deps.get("ip_light"),
+                    cache=ip_cache)
+            except Exception as exc:
+                hi = {"ok": False,
+                      "error": type(exc).__name__}
+            host_ips[host] = hi
+            if not hi.get("ok"):
+                note_component(
+                    "hostip", host, False,
+                    hi.get("error") or "تعذّبت ملكية العنوان")
+            else:
+                notes = []
+                if hi.get("no_address"):
+                    notes.append("لا يوجّه إلى أي عنوان حالياً")
+                note_component("hostip", host, True,
+                               notes=notes)
+        # subdomain takeover (v12.15) — subdomains only
+        if host != domain:
+            if over_budget():
+                note_component("takeover", host, False,
+                               budget_error)
+            else:
+                try:
+                    tk = takeover_collect(
+                        host,
+                        doh_query=deps.get("doh_query"),
+                        fetch=deps.get("takeover_fetch"))
+                except Exception as exc:
+                    tk = {"ok": False,
+                          "error": type(exc).__name__}
+                if not tk.get("ok"):
+                    note_component(
+                        "takeover", host, False,
+                        tk.get("error") or
+                        "تعذّب فحص CNAME")
+                else:
+                    notes = []
+                    if tk.get("probe_failed"):
+                        notes.append(
+                            "تعذّر مجسّ HTTP لتأكيد توقيع "
+                            "«غير مُدّعى» — الحكم «معلّق» لهذا "
+                            "السبب")
+                    note_component("takeover", host, True,
+                                   notes=notes)
+                    if tk["verdict"] == "confirmed":
+                        add_finding(
+                            "takeover", host, _SEV_HIGH,
+                            "نطاق فرعي قابل للاستيلاء — مؤكد "
+                            f"({tk['provider']})",
+                            f"CNAME → {tk['target']}",
+                            "توقيع المزوّد «غير مُدّعى»: "
+                            f"{tk['signature']}",
+                            "احذف سجلّ CNAME المعلّق فوراً أو "
+                            "أعد ربط الخدمة بحساب تملكه — أي "
+                            "شخص يستطيع حجز الخدمة بنفس الاسم "
+                            "ووراثة هذا النطاق الفرعي وثقة "
+                            "زوّاره.")
+                    elif tk["verdict"] == "dangling":
+                        if tk.get("provider"):
+                            title = ("سجلّ CNAME معلّق نحو "
+                                     f"{tk['provider']} بلا "
+                                     "تأكيد استيلاء")
+                            fix = ("راجع هذا السجلّ: إن كانت "
+                                   "الخدمة محذوفة فاحذف "
+                                   "السجلّ فهو مرشّح استيلاء "
+                                   "مستقبلي، وإن كانت قائمة "
+                                   "فتحقّق أن الاسم ما زال "
+                                   "مرتبطاً بحسابك.")
+                        else:
+                            title = ("سلسلة CNAME تنتهي باسم "
+                                     "لا يُحلّ (سجلّ معلّق)")
+                            fix = ("احذف سجلّ CNAME المعلّق "
+                                   "أو صحّح هدفه — السجلّات "
+                                   "المعلّقة تُنسى ثم تُستغَلّ.")
+                        add_finding(
+                            "takeover", host, _SEV_LOW, title,
+                            f"CNAME → {tk['target']}", "", fix)
+
     # ---------- main-host-only components ----------
     host = domain
     # GitHub public leaks (v12.9)
@@ -7438,6 +8059,7 @@ def exposure_build(domain, deps=None):
         tls_fn = deps.get("tls_probe", tls_probe)
         try:
             probe = tls_fn(host)
+            main_tls_probe = probe
             tls_found = tls_exposure_findings(probe)
         except Exception:
             tls_found = None
@@ -7491,6 +8113,128 @@ def exposure_build(domain, deps=None):
                             item["text"], "سجلات DNS العامة",
                             "", item["fix"])
 
+    # DNS TXT secrets + certificate expiry (v12.15)
+    if over_budget():
+        note_component("dnssec", host, False, budget_error)
+    else:
+        doh_txt_fn = deps.get("doh_txt", _doh_txt)
+        cert_light_fn = deps.get("cert_light", _cert_light)
+        dns_notes = []
+        txt_answered = False
+        expiry_answered = False
+        seen_vendors = set()
+        txt_hosts_done = 0
+        for h in hosts:
+            if over_budget():
+                dns_notes.append(
+                    "تجاوز حدّ الوقت — لم تُفحص سجلّات TXT "
+                    "لبقية المضيفات")
+                break
+            try:
+                txts = doh_txt_fn(h)
+            except Exception:
+                txts = None
+            if txts is None:
+                dns_notes.append(
+                    f"تعذّرت سجلّات TXT لـ{h} (فشل مصدر DNS)")
+                continue
+            txt_answered = True
+            txt_hosts_done += 1
+            for value in txts:
+                kind, vendor = _txt_classify(value)
+                if kind == "mail":
+                    continue
+                if kind == "verification":
+                    if (h, vendor) not in seen_vendors:
+                        seen_vendors.add((h, vendor))
+                        infos.append(
+                            f"🔤 {h}: رمز تحقق ملكية ({vendor}) "
+                            "في سجلّ TXT — ليس سرّاً")
+                    continue
+                for found in secrets_scan_text(
+                        value, f"TXT {h}"):
+                    add_finding(
+                        "secrets", h, found["severity"],
+                        found["type"], f"سجلّ TXT في {h}",
+                        found["masked"], found["fix"])
+        main_cert = (main_tls_probe or {}).get("cert")
+        if main_cert and main_cert.get("days_left") is not None:
+            expiry_answered = True
+            ef = cert_expiry_finding(
+                main_cert["days_left"], include_expired=False)
+            if ef:
+                add_finding("tls", host, ef[0], ef[1],
+                            "شهادة TLS المقاسة في هذا التقرير",
+                            "", ef[2])
+        elif not (main_tls_probe and
+                  main_tls_probe.get("default", {}).get("ok")):
+            dns_notes.append(
+                "انتهاء شهادة المضيف الرئيسي: لم تُقرأ (قياس "
+                "TLS نفسه متعذّر أو بلا شهادة مقروءة)")
+        for h in hosts[1:]:
+            if over_budget():
+                dns_notes.append(
+                    "تجاوز حدّ الوقت — لم تُفحص شهادات بقية "
+                    "المضيفات")
+                break
+            try:
+                cert = cert_light_fn(h)
+            except Exception:
+                cert = None
+            if not cert or cert.get("days_left") is None:
+                dns_notes.append(
+                    f"انتهاء شهادة {h}: تعذّرت قراءتها")
+                continue
+            expiry_answered = True
+            ef = cert_expiry_finding(
+                cert["days_left"], include_expired=True)
+            if ef:
+                add_finding("tls", h, ef[0], ef[1],
+                            "شهادة TLS (مصافحة خفيفة واحدة)",
+                            "", ef[2])
+        if not txt_answered and not expiry_answered:
+            note_component(
+                "dnssec", host, False,
+                "تعذّرت سجلّات TXT وقراءة الشهادات معاً")
+        else:
+            if not txt_answered:
+                dns_notes.append(
+                    "سجلّات TXT: تعذّرت لكل المضيفات — هذا "
+                    "الجزء مستبعد")
+            note_component("dnssec", host, True,
+                           notes=dns_notes)
+    # domain blocklist reputation (v12.15)
+    if over_budget():
+        note_component("reputation", host, False,
+                       budget_error)
+    else:
+        try:
+            rep = domain_blocklists_collect(
+                domain, doh_query=deps.get("doh_query"))
+        except Exception:
+            rep = {"ok": False, "results": []}
+        reputation_results = rep.get("results") or []
+        if not rep.get("ok"):
+            note_component(
+                "reputation", host, False,
+                "كل قوائم الحظر رفضت أو تعذّرت عبر المحلّل "
+                "العام — لا حكم سمعة")
+        else:
+            note_component("reputation", host, True)
+            for item in reputation_results:
+                if item["state"] == "listed":
+                    add_finding(
+                        "reputation", host, _SEV_HIGH,
+                        "النطاق مدرج في قائمة حظر: "
+                        f"{item['label']}",
+                        f"استعلام {item['label']} عبر "
+                        "DNS-over-HTTPS",
+                        item["detail"],
+                        "عالج سبب الإدراج أولاً (سبام أو "
+                        "تصيّد أو اختراق) ثم اطلب الإزالة من "
+                        "موقع القائمة — الإدراج يدمّر وصول "
+                        "البريد وسمعة النطاق.")
+
     # ---------- aggregation ----------
     seen = set()
     unique = []
@@ -7509,6 +8253,14 @@ def exposure_build(domain, deps=None):
     failed_components = [c for c in components if not c["ok"]]
     partial = bool(failed_components)
     score, per_cat = exposure_score(findings)
+    by_ip = {}
+    for h, hi in host_ips.items():
+        if hi.get("ip"):
+            by_ip.setdefault(hi["ip"], []).append(h)
+    for h, hi in host_ips.items():
+        if hi.get("ip"):
+            hi["shared_with"] = [x for x in by_ip[hi["ip"]]
+                                 if x != h]
     clean_hosts = []
     for host in hosts:
         host_comps = [c for c in components
@@ -7517,7 +8269,8 @@ def exposure_build(domain, deps=None):
         if len(host_comps) == 3 and all(
                 c["ok"] for c in host_comps) and not any(
                 f["host"] == host and f["category"] in
-                ("secrets", "exposed", "headers") and
+                ("secrets", "exposed", "headers", "takeover",
+                 "tls") and
                 f["severity"] in (_SEV_HIGH, _SEV_MED, _SEV_LOW)
                 for f in findings):
             clean_hosts.append(host)
@@ -7527,6 +8280,8 @@ def exposure_build(domain, deps=None):
             "components": components,
             "failed_components": failed_components,
             "findings": findings, "infos": infos,
+            "host_ips": host_ips,
+            "reputation": reputation_results,
             "clean_hosts": clean_hosts, "score": score,
             "per_category": per_cat, "partial": partial,
             "elapsed": int(clock() - started)}
@@ -7593,6 +8348,62 @@ def exposure_report(text, deps=None):
                 f"{item['source']}: {item['evidence']}")
         for info in data["infos"]:
             lines.append(f"  • {info}")
+    if data.get("host_ips"):
+        lines.append("\n🧭 ملكية المضيفات وسمعة عناوينها "
+                     "(العنوان الأول لكل مضيف):")
+        for h in data["hosts"]:
+            hi = data["host_ips"].get(h)
+            if hi is None:
+                continue
+            if not hi.get("ok"):
+                lines.append(
+                    f"  • {h}: تعذّر — "
+                    f"{hi.get('error') or 'فشل الاستعلام'}")
+                continue
+            if hi.get("no_address"):
+                lines.append(
+                    f"  • {h}: لا يوجّه إلى أي عنوان حالياً")
+                continue
+            light = hi.get("light") or {}
+            parts = [f"العنوان {hi['ip']}"]
+            if light.get("owner"):
+                parts.append(f"المالك: {light['owner']}")
+            if light.get("asn"):
+                parts.append(light["asn"])
+            if light.get("kind"):
+                parts.append(f"النوع: {light['kind']}")
+            if light.get("hits"):
+                parts.append(
+                    "🔴 مدرج في قوائم تهديد: " +
+                    "؛ ".join(light["hits"]))
+            elif light.get("checked"):
+                parts.append(
+                    "غير مدرج في قوائم التهديد المفحوصة "
+                    f"({len(light['checked'])})")
+            if light.get("agree") is True:
+                parts.append("تطابق مصدرا المالك/الموقع")
+            elif light.get("agree") is False:
+                parts.append("⚠️ تباين بين مصدري المالك")
+            line = f"  • {h}: " + " · ".join(parts)
+            if hi.get("shared_with"):
+                line += (" · العنوان مشترك مع: " +
+                         "، ".join(hi["shared_with"]))
+            lines.append(line)
+    if data.get("reputation"):
+        lines.append("\n🚦 سمعة النطاق في قوائم الحظر "
+                     "(استعلامات DNS حقيقية عبر DoH):")
+        for item in data["reputation"]:
+            if item["state"] == "listed":
+                lines.append(
+                    f"  🔴 {item['label']}: مُدرج — "
+                    f"{item['detail']}")
+            elif item["state"] == "clean":
+                lines.append(
+                    f"  ✅ {item['label']}: غير مدرج")
+            else:
+                lines.append(
+                    f"  ⚠️ {item['label']}: تعذّر الاستعلام "
+                    f"— {item['detail']}")
     if data["clean_hosts"]:
         lines.append("\n✅ مضيفات نظيفة (مكوّناتها الثلاثة "
                      "اكتملت بلا نتائج):")
@@ -7616,8 +8427,10 @@ def exposure_report(text, deps=None):
         "وكل نتيجة 🔴 تخصم 10 و🟠 تخصم 5 و🟡 تخصم 2 "
         "(المعلوماتية 🔵 لا تخصم)، بسقوف لكل فئة على مستوى "
         "التقرير كله (المفاتيح 40، الملفات المكشوفة 40، "
-        "الترويسات 30، تسرّبات GitHub 20، الأرشيف 20، "
-        "TLS 20، البريد 20)، والمكوّنات المتعذّرة مستبعدة "
+        "الترويسات 30، الاستيلاء على النطاقات الفرعية 30، "
+        "تسرّبات GitHub 20، الأرشيف 20، "
+        "TLS 20، البريد 20، سمعة النطاق 20)، والمكوّنات "
+        "المتعذّرة مستبعدة "
         "من الدرجة ومذكورة باسمها — الدرجة حينها «من "
         "المكوّنات المكتملة فقط». الحدود: حتى 9 مضيفات "
         "(الرئيسي + 8 فرعية من سجلّات الشهادات crt.sh)، "
@@ -7625,9 +8438,23 @@ def exposure_report(text, deps=None):
         "CORS، وحتى 25 ملفاً مؤرشفاً للنطاق الرئيسي (فهرس "
         "CDX بطيء بطبيعته وقد يضيف دقيقة أو أكثر)، وحدّ "
         "زمني إجمالي ~9 دقائق تُستبعد بعده المكوّنات "
-        "المتبقية باسمها. كل رقم في هذا التقرير من تشغيل "
-        "فعلي لمكوّنات البوت لحظة الطلب، والقيم السرّية "
-        "مقنّعة (أول 4 + آخر 4) ولا تُخزَّن ولا تُجرَّب.")
+        "المتبقية باسمها. أقسام v12.15: حكم ملكية خفيف "
+        "للعنوان الأول لكل مضيف (يُستعلم مرة واحدة لكل "
+        "عنوان فريد)، وفحص CNAME لكل نطاق فرعي ضد بصمات "
+        "مزوّدات الاستيلاء (لا «مؤكد» إلا بتوقيع «غير "
+        "مُدّعى» في الردّ الحقيقي، والبوت لا يحجز ولا "
+        "يسجّل أي خدمة أبداً)، وسجلّات TXT لكل مضيف "
+        "تُفحص بأنماط الأسرار (رموز تحقق الملكية تُصنَّف "
+        "كما هي — ليست أسراراً)، وانتهاء شهادات المضيفات "
+        "(الرئيسي من قياس TLS والفرعية من مصافحة خفيفة "
+        "واحدة)، وسمعة النطاق الرئيسي في قوائم الحظر "
+        "الثلاث (Spamhaus DBL وSURBL وURIBL) باستعلامات "
+        "DNS-over-HTTPS حقيقية — ورفض أي قائمة عبر "
+        "المحلّل العام يُعلَن «تعذّر الاستعلام» ولا "
+        "يُقرأ نظافةً ولا إدراجاً. كل رقم في هذا التقرير "
+        "من تشغيل فعلي لمكوّنات البوت لحظة الطلب، والقيم "
+        "السرّية مقنّعة (أول 4 + آخر 4) ولا تُخزَّن ولا "
+        "تُجرَّب.")
     return "\n".join(lines)
 
 
