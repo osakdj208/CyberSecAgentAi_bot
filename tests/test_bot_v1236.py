@@ -234,7 +234,7 @@ class CollectIntegrationTest(unittest.TestCase):
 
 class WiringTest(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.44")
+        self.assertEqual(bot.BOT_VERSION, "v12.45")
 
     def test_bak_registered(self):
         self.assertIn("bak", bot._EXPOSED_LABELS)
