@@ -50,7 +50,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.22"
+BOT_VERSION = "v12.23"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -312,6 +312,18 @@ CATALOG_NOTE = (
     "تفعل» ثابتة، وتذييل صدق: علامات لغوية وسلوكية "
     "فقط — النظيف ليس ضماناً والموسوم ليس إدانة "
     "نهائية. "
+    "(32) كشف اختراق كلمات المرور: فحص كلمة يرسلها "
+    "المستخدم في تدفّق مخصص عبر قاعدة Have I Been "
+    "Pwned بتقنية k-anonymity: بصمة SHA-1 تُحسب محلياً "
+    "ولا يغادر جهاز البوت إلا أول 5 أحرف منها، ومطابقة "
+    "الباقي محلية — وقواعد صارمة مختبَرة آلياً: الكلمة "
+    "لا تُسجَّل ولا تُخزَّن ولا تظهر في أي ردّ أبداً، "
+    "وإدخالات الحشو (عدّاد 0) ليست نتائج، والتوجيه "
+    "والحكم كلاهما يأمران المستخدم بحذف رسالته، "
+    "وتعذّر الوصول إلى القاعدة يُعلَن «لا حكم» ولا "
+    "يُخمَّن. الحكم عند الظهور: ظهرت N مرة + تغيير "
+    "فوري في كل مكان؛ وعند الغياب تنبيه أن الغياب من "
+    "القاعدة لا يعني القوة. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -1471,6 +1483,7 @@ MAIN_KB = kb([
     [("🛡️ تقرير الانكشاف الشامل", "exposure_report")],
     [("🔗 كاشف الروابط", "link_check")],
     [("💬 محلّل الرسائل", "scam_check")],
+    [("🔑 كشف اختراق كلمات المرور", "pwned_check")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -10940,6 +10953,123 @@ def scam_card_lookup(text):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.23
+# Breached-password checker (bot v12.23): Have I Been Pwned
+# range API with k-anonymity. The user sends ONE password in
+# the dedicated flow; the bot SHA-1-hashes it locally and
+# sends ONLY the first 5 hex chars of the hash to
+# api.pwnedpasswords.com — the password itself and the rest
+# of the hash never leave the bot host, and the suffix match
+# happens locally against the returned range. HARD RULES
+# (test-enforced): the password is never logged, never
+# stored, and never echoed in any reply; the prompt AND the
+# verdict both instruct the user to delete their message;
+# HIBP padding entries (count 0) are not findings; and when
+# HIBP is unreachable the card says so and gives NO verdict.
+
+_PWNED_MAX_PASSWORD = 200
+_PWNED_RANGE_URL = "https://api.pwnedpasswords.com/range/"
+
+
+def _pwned_fetch(prefix):
+    """GET the HIBP range for exactly one 5-hex-char prefix.
+    By construction this function can only ever transmit the
+    prefix — it never receives the password or the full
+    hash. Raises on any transport/HTTP failure."""
+    if not re.fullmatch(r"[0-9A-F]{5}", prefix or ""):
+        raise ValueError("prefix must be 5 hex chars")
+    req = urllib.request.Request(
+        _PWNED_RANGE_URL + prefix,
+        headers={"User-Agent": "HarisAI-Telegram-Bot",
+                 "Add-Padding": "true"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return resp.read(2_000_000).decode("utf-8", "replace")
+
+
+def _pwned_parse(body):
+    """HIBP range body -> {suffix: count}. Malformed lines
+    are ignored; suffixes are upper-cased."""
+    out = {}
+    for line in (body or "").splitlines():
+        suffix, sep, count = line.partition(":")
+        if not sep:
+            continue
+        suffix = suffix.strip().upper()
+        try:
+            out[suffix] = int(count.strip())
+        except ValueError:
+            continue
+    return out
+
+
+def pwned_check(password, fetch=None):
+    """k-anonymity breach lookup -> {found, count}. Only
+    the first 5 chars of the SHA-1 ever reach the fetch
+    function. Padding entries (count 0) are NOT findings.
+    Raises whatever the fetch raises."""
+    fetch = fetch or _pwned_fetch
+    digest = hashlib.sha1(
+        (password or "").encode("utf-8")).hexdigest().upper()
+    prefix, suffix = digest[:5], digest[5:]
+    counts = _pwned_parse(fetch(prefix))
+    count = counts.get(suffix)
+    found = bool(count and count > 0)
+    return {"found": found, "count": count if found else 0}
+
+
+def pwned_card(password, fetch=None):
+    """The /pwned verdict text. The password is used only
+    as the hash input inside pwned_check and NEVER appears
+    in any returned string, on any path."""
+    pw = password or ""
+    if not pw.strip():
+        return "❌ أرسل كلمة مرور واحدة للفحص."
+    if len(pw) > _PWNED_MAX_PASSWORD:
+        return ("❌ الرسالة أطول من كلمة مرور معقولة "
+                "(الحد ٢٠٠ حرف) — أرسل كلمة المرور وحدها.")
+    try:
+        res = pwned_check(pw, fetch=fetch)
+    except Exception:
+        return ("❌ تعذّر الوصول إلى قاعدة Have I Been "
+                "Pwned الآن — لا حكم على هذه الكلمة. حاول "
+                "لاحقاً.\n🗑️ احذف رسالتك التي فيها كلمة "
+                "المرور من المحادثة الآن.")
+    lines = ["🔑 كشف اختراق كلمات المرور",
+             "كيف فُحصت بأمان: حُسبت بصمة SHA-1 لكلمتك "
+             "محلياً، وأُرسلت أول 5 أحرف منها فقط إلى قاعدة "
+             "Have I Been Pwned (تقنية k-anonymity)، وقورن "
+             "باقي البصمة محلياً — كلمتك نفسها لم تغادر "
+             "جهاز البوت، ولم تُخزَّن ولم تُسجَّل."]
+    if res["found"]:
+        lines.append(
+            f"\n⚠️ الحكم: هذه الكلمة مخترقة — ظهرت "
+            f"{res['count']:,} مرة في تسريبات موثّقة "
+            "تجمعها القاعدة.")
+        lines.append("افعل الآن:")
+        lines.append("  1. غيّرها فوراً في كل حساب "
+                     "تُستخدم فيه — كلمة ظهرت في تسريب "
+                     "ستُجرَّب آلياً ضد حساباتك (حشو "
+                     "بيانات الاعتماد).")
+        lines.append("  2. لا تستخدمها ولا أي تعديل "
+                     "بسيط عليها في أي مكان آخر أبداً.")
+        lines.append("  3. كلمة فريدة لكل حساب + تحقق "
+                     "بخطوتين، ومدير كلمات مرور يحفظها "
+                     "عنك.")
+    else:
+        lines.append("\n✅ الحكم: لم تظهر هذه الكلمة في "
+                     "قاعدة التسريبات المعروفة حتى الآن.")
+        lines.append("تنبيه صدق: غيابها من هذه القاعدة "
+                     "لا يعني أنها قوية — كلمة قصيرة أو "
+                     "متوقَّعة قد تكون نظيفة هنا وسهلة "
+                     "التخمين معاً. القوة الحقيقية: طول "
+                     "(١٤+ حرفاً) وعشوائية وفرادة لكل "
+                     "حساب.")
+    lines.append("\n🗑️ احذف رسالتك التي فيها كلمة "
+                 "المرور من المحادثة الآن — تبقى في "
+                 "سجلّ محادثتك ما لم تحذفها بنفسك.")
+    return "\n".join(lines)
+
+
 TLS_PROMPT = ("🏅 بطاقة TLS عميقة: أرسل اسم المضيف (مثال: "
               "example.com) وسأقيس إعداداته العامة: البروتوكولات "
               "المفعّلة 1.0–1.3، التشفير المتفاوَض، تفاصيل الشهادة "
@@ -11059,6 +11189,19 @@ SCAM_PROMPT = ("💬 محلّل رسائل الاحتيال: أرسل نصّ أ�
                "يُخزَّن ولا تُفتح روابطه أبداً — تحليل "
                "علامات فقط، والتحقق من قناة رسمية هو الحكم "
                "الأخير.")
+PWNED_PROMPT = ("🔑 كشف اختراق كلمات المرور: أرسل كلمة "
+                "مرور واحدة وسأتحقق إن كانت قد ظهرت في "
+                "تسريبات معروفة عبر قاعدة Have I Been "
+                "Pwned.\nكيف تُفحص بأمان: تُحسب بصمتها "
+                "(SHA-1) محلياً هنا، ولا يغادر جهازَ البوت "
+                "إلا أول 5 أحرف من البصمة (تقنية "
+                "k-anonymity المعروفة) — كلمتك نفسها لا "
+                "تُرسل ولا تُخزَّن ولا تُسجَّل، ويظهر في "
+                "الرد الحكم فقط.\n🗑️ وبعد إرسالها احذف "
+                "رسالتك من المحادثة مباشرة — سأذكّرك في "
+                "الحكم أيضاً.\nنصيحة: افحص كلمات مرور "
+                "تشتبه بها أو قديمة تعيد استخدامها — "
+                "والنتيجة «نظيفة» لا تعني «قوية».")
 JWT_PROMPT = ("🎫 محلّل JWT: الصق رمز JWT وسأفكّ ترميزه وأدقّقه "
               "محلياً بالكامل: الخوارزمية والانتهاء وحقول حساسة "
               "الأسماء.\n⚠️ الصق فقط رموز اختبار تخصّك أنت — لا "
@@ -11153,6 +11296,10 @@ def handle_message(msg):
     if text.startswith("/scam"):
         STATE[chat_id] = {"step": "scam_await_text"}
         send(chat_id, SCAM_PROMPT)
+        return
+    if text.startswith("/pwned"):
+        STATE[chat_id] = {"step": "pwned_await_password"}
+        send(chat_id, PWNED_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -11538,6 +11685,20 @@ def handle_message(msg):
             card = scam_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال التحليل: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "pwned_await_password":
+        STATE.pop(chat_id, None)
+        # The password is passed ONLY to pwned_card, which
+        # hashes it locally; no ack, log line or error path
+        # in this flow ever includes the user's text or an
+        # exception message.
+        try:
+            card = pwned_card(text)
+        except Exception:
+            card = ("❌ تعذّر إكمال الفحص.\n🗑️ احذف "
+                    "رسالتك التي فيها كلمة المرور من "
+                    "المحادثة الآن.")
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "archive_await_domain":
@@ -12002,6 +12163,9 @@ def handle_callback(cb):
     elif data == "scam_check":
         STATE[chat_id] = {"step": "scam_await_text"}
         send(chat_id, SCAM_PROMPT)
+    elif data == "pwned_check":
+        STATE[chat_id] = {"step": "pwned_await_password"}
+        send(chat_id, PWNED_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
