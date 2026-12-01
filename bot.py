@@ -56,7 +56,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.35"
+BOT_VERSION = "v12.36"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -244,7 +244,15 @@ CATALOG_NOTE = (
     "مجلدات لا تُؤكَّد إلا بتوقيع فهرسة تلقائية (Index of) "
     "مع عدّ العناصر الظاهرة و5 أسماء كحدّ أقصى — وهاتان "
     "المجموعتان توقيع أو لا شيء: الردّ 200 العادي عندهما "
-    "ليس حتى «يُشتبه». "
+    "ليس حتى «يُشتبه». ومنذ v12.36 تُشتقّ أيضاً نسخ "
+    "احتياطية من اسم المضيف نفسه (حتى 16 مرشّحاً: "
+    "‏<label>.zip/.tar.gz/.sql/.bak و<domain>.zip "
+    "وwww.zip وbackup-<label>.zip… مكرّرات الجداول "
+    "الثابتة محذوفة) بنفس توقيعات المحتوى — وملف "
+    "‎.DS_Store‎ لم يعد بصمة فقط: محلّل بنيوي مصغّر "
+    "لصيغة buddy allocator يقرأ أسماء الملفات "
+    "والمجلدات التي يكشفها (حتى 30 اسماً)، وتعذّر "
+    "القراءة يُعلَن صراحة لا يُخفى. "
     "(26) كشف تسرّب الأرشيف: بحث في فهرس ‎CDX‎ لأرشيف "
     "الإنترنت (‎web.archive.org‎) عن ملفات النطاق المؤرشفة "
     "من أنواع ‎JS/JSON/.env‎ (استعلام عام مُجمَّع لكل "
@@ -6619,6 +6627,7 @@ _EXPOSED_LABELS = {
     "config_file": "ملف إعدادات منشور",
     "dockerfile": "ملف Dockerfile منشور",
     "tar": "نسخة احتياطية (tar) مكشوفة",
+    "bak": "ملف ‎.bak‎ منشور (نسخة محرّرة من ملف حيّ)",
     "admin_panel": "صفحة دخول/لوحة إدارة منشورة علناً",
     "dir_listing": "قائمة مجلد مفتوحة (فهرسة تلقائية)",
 }
@@ -6704,6 +6713,11 @@ _EXPOSED_FIXES = {
                    "Apache أو autoindex off في nginx) — "
                    "قائمة الملفات الجاهزة خريطة مجانية "
                    "لكل زائر.",
+    "bak": "احذف ملفات ‎.bak‎ من جذر الويب فوراً ولا "
+           "تحرّر الملفات الحيّة على الخادم نفسه — ملف "
+           "‎.bak‎ نسخة طبق الأصل من الأصلي (كود مصدري "
+           "أو إعدادات) وقد يحمل أسراراً، ويكشفه أي زائر "
+           "يعرف اسم الملف الأصلي.",
 }
 
 _EXPOSED_ENV_LINE_RE = re.compile(
@@ -6792,7 +6806,42 @@ def _exposed_signature(kind, raw, text):
         return None
     if kind == "dsstore":
         if raw[4:8] == b"Bud1":
-            return _SEV_LOW, "بصمة ملف .DS_Store (Bud1)"
+            names = dsstore_names(raw)
+            if names:
+                shown = "، ".join(names[:10])
+                if len(names) > 10:
+                    shown += (f" — و{len(names) - 10} "
+                              "اسماً آخر")
+                return _SEV_LOW, (
+                    f"ملف ‎.DS_Store‎ حقيقي (Bud1) يكشف "
+                    f"{len(names)} اسماً من بنية المجلد: "
+                    f"{shown}")
+            if names is not None:
+                return _SEV_LOW, (
+                    "ملف ‎.DS_Store‎ حقيقي (Bud1) — "
+                    "سجلّاته لم تحمل أسماء مقروءة")
+            return _SEV_LOW, (
+                "ملف ‎.DS_Store‎ موجود (بصمة Bud1) لكن "
+                "تعذّرت قراءة أسمائه")
+        return None
+    if kind == "bak":
+        if secret_ev:
+            return _SEV_HIGH, ("سرّ مكشوف داخل ملف "
+                                f"‎.bak‎: {secret_ev}")
+        if raw[:4] == b"PK\x03\x04" or raw[:2] == b"\x1f\x8b" \
+                or raw[257:262] == b"ustar":
+            return _SEV_HIGH, ("ملف ‎.bak‎ أرشيف فعلياً "
+                                "(بصمة zip/gzip/tar في "
+                                "البايتات)")
+        stripped = text.lstrip()
+        if stripped.startswith("<?php") or \
+                "define(" in text[:2000]:
+            return _SEV_HIGH, ("محتوى كود/إعداد PHP داخل "
+                                "ملف ‎.bak‎")
+        if len(_EXPOSED_ENV_LINE_RE.findall(text)) >= 3:
+            return _SEV_HIGH, ("بنية ملف إعدادات (أسطر "
+                                "KEY=VALUE متعددة) داخل "
+                                "ملف ‎.bak‎")
         return None
     if kind == "phpinfo":
         if "PHP Version" in text and ("phpinfo()" in text or
@@ -7048,6 +7097,202 @@ def _exposed_panel_evidence(text):
             "(login/username)")
 
 
+# ---------------------------------------------------------------- v12.36
+# Smart backups + real .DS_Store names (bot v12.36):
+# two /exposed expansions. (1) Name-derived backups:
+# the fixed tables guess generic names; real leaks
+# are usually named after the host itself
+# (example.zip, www.zip, backup-example.zip...). A
+# bounded candidate set (<=16, deduped against the
+# fixed tables) is derived from the host's own
+# labels and probed under the same discipline —
+# «مؤكد» only by content signature in the first
+# bytes (archive magics, SQL headers, or for the new
+# «bak» kind: a planted secret / archive magic /
+# PHP code / env-file structure). Nothing is ever
+# downloaded beyond the shared 64KB read cap and
+# nothing is ever extracted. (2) .DS_Store parsing:
+# up to v12.35 a Bud1 signature proved the file
+# exists but not what it reveals. Below is a minimal
+# read-only parser for the documented buddy-
+# allocator layout (header -> root block -> block
+# address table -> TOC -> DSDB superblock -> B-tree
+# nodes -> records), implemented from the format as
+# published by the ds_store reference implementation
+# (Wim Lewis's allocator format): it extracts the
+# record FILENAMES (<=30) — the names are the
+# finding, since the server itself serves the file
+# publicly. Every read is bounds-checked; any
+# structural surprise returns None (present but
+# unreadable), never an exception.
+
+_DERIVED_BACKUP_KINDS = ("zip", "gzip", "tar", "sql",
+                         "bak")
+_DSSTORE_MAX_NAMES = 30
+
+
+def _derived_backup_paths(host):
+    """Backup candidates derived from the host's own
+    labels -> [(path, kind)], <=16, deduped against
+    the fixed tables. label = first label of the
+    domain (host minus a leading www.); domain =
+    host minus www."""
+    h = (host or "").strip().lower()
+    domain = h[4:] if h.startswith("www.") else h
+    label = domain.split(".")[0] if domain else ""
+    if not label or not domain:
+        return []
+    raw = [(f"/{label}.zip", "zip"),
+           (f"/{label}.tar.gz", "gzip"),
+           (f"/{label}.tar", "tar"),
+           (f"/{label}.sql", "sql"),
+           (f"/{label}.sql.gz", "gzip"),
+           (f"/{label}.bak", "bak"),
+           (f"/{domain}.zip", "zip"),
+           (f"/{domain}.tar.gz", "gzip"),
+           ("/www.zip", "zip"),
+           ("/site.zip", "zip"),
+           ("/backup.zip", "zip"),
+           ("/db.sql", "sql"),
+           ("/dump.sql", "sql"),
+           (f"/backup-{label}.zip", "zip"),
+           (f"/{label}-backup.zip", "zip")]
+    fixed = {p for p, _ in _EXPOSED_PATHS}
+    out, seen = [], set()
+    for path, kind in raw:
+        if path in fixed or path in seen:
+            continue
+        seen.add(path)
+        out.append((path, kind))
+    return out[:16]
+
+
+def _ds_u32(buf, pos):
+    if pos < 0 or pos + 4 > len(buf):
+        raise ValueError("u32 out of range")
+    return struct.unpack_from(">I", buf, pos)[0]
+
+
+def dsstore_names(raw):
+    """Minimal honest .DS_Store filename parser ->
+    [names] (possibly empty) on structural success,
+    None when the bytes are not a parseable DS_Store.
+    Bounds-checked everywhere; cycle-safe; at most
+    _DSSTORE_MAX_NAMES names."""
+    try:
+        if len(raw) < 36 or raw[0:4] != b"\x00\x00\x00\x01" \
+                or raw[4:8] != b"Bud1":
+            return None
+        root_off = _ds_u32(raw, 8)
+        root_size = _ds_u32(raw, 12)
+        if _ds_u32(raw, 16) != root_off:
+            return None
+        # allocator offsets are relative to byte 4
+        root = raw[root_off + 4: root_off + 4 + root_size]
+        if len(root) < 8:
+            return None
+        count = _ds_u32(root, 0)
+        if count > 8192:
+            return None
+        pos = 8
+        table_bytes = ((count + 255) & ~255) * 4
+        if pos + table_bytes > len(root):
+            return None
+        addrs = [_ds_u32(root, pos + 4 * i)
+                 for i in range(count)]
+        pos += table_bytes
+        toc_count = _ds_u32(root, pos)
+        pos += 4
+        if toc_count > 256:
+            return None
+        toc = {}
+        for _ in range(toc_count):
+            if pos + 1 > len(root):
+                return None
+            nlen = root[pos]
+            pos += 1
+            if pos + nlen + 4 > len(root):
+                return None
+            name = bytes(root[pos:pos + nlen])
+            pos += nlen
+            toc[name] = _ds_u32(root, pos)
+            pos += 4
+        dsdb_id = toc.get(b"DSDB")
+        if dsdb_id is None:
+            return None
+
+        def block_bytes(block_id):
+            if block_id >= len(addrs):
+                return None
+            addr = addrs[block_id]
+            off = addr & ~0x1F
+            size = 1 << (addr & 0x1F)
+            if size > len(raw):
+                return None
+            chunk = raw[off + 4: off + 4 + size]
+            return chunk if len(chunk) == size else None
+
+        sup = block_bytes(dsdb_id)
+        if sup is None or len(sup) < 20:
+            return None
+        root_node = _ds_u32(sup, 0)
+        names, seen_blocks, stack = [], set(), [root_node]
+        guard = 0
+        while stack and len(names) < _DSSTORE_MAX_NAMES:
+            guard += 1
+            if guard > 512:
+                return None
+            block_id = stack.pop()
+            if block_id in seen_blocks:
+                continue
+            seen_blocks.add(block_id)
+            blk = block_bytes(block_id)
+            if blk is None or len(blk) < 8:
+                return None
+            nxt = _ds_u32(blk, 0)
+            cnt = _ds_u32(blk, 4)
+            if cnt > 4096:
+                return None
+            p = 8
+            children = []
+            for _ in range(cnt):
+                if nxt:
+                    children.append(_ds_u32(blk, p))
+                    p += 4
+                nlen = _ds_u32(blk, p)
+                p += 4
+                if nlen > 1024 or p + 2 * nlen + 8 > len(blk):
+                    return None
+                name = blk[p:p + 2 * nlen].decode(
+                    "utf-16-be", "replace")
+                p += 2 * nlen
+                typ = blk[p + 4:p + 8]
+                p += 8
+                names.append(name)
+                if typ == b"bool":
+                    p += 1
+                elif typ in (b"long", b"shor", b"type"):
+                    p += 4
+                elif typ == b"blob":
+                    p += 4 + _ds_u32(blk, p)
+                elif typ == b"ustr":
+                    p += 4 + 2 * _ds_u32(blk, p)
+                elif typ in (b"comp", b"dutc"):
+                    p += 8
+                else:
+                    return None
+                if p > len(blk):
+                    return None
+                if len(names) >= _DSSTORE_MAX_NAMES:
+                    break
+            if nxt:
+                children.append(nxt)
+            stack.extend(reversed(children))
+        return names[:_DSSTORE_MAX_NAMES]
+    except Exception:
+        return None
+
+
 def _exposed_fetch(url):
     """One polite GET for the exposed-files probe (browser UA,
     10s, <=5 redirects, 64 KB read cap). HTTP error responses are
@@ -7151,8 +7396,9 @@ def exposed_collect(text, fetch=None):
                  "body": baseline.get("body") or b"",
                  "netlocs": netlocs}
     findings, failed = [], 0
+    derived = _derived_backup_paths(host_part)
     all_paths = (_EXPOSED_PATHS + _EXPOSED_PANEL_PATHS
-                 + _EXPOSED_LISTING_PATHS)
+                 + _EXPOSED_LISTING_PATHS + derived)
     for path, kind in all_paths:
         try:
             resp = fetch(used_base + path)
@@ -7165,7 +7411,8 @@ def exposed_collect(text, fetch=None):
     return {"ok": True, "host": host_part, "base": used_base,
             "baseline_status": base_info["status"],
             "findings": findings, "failed": failed,
-            "paths_checked": len(all_paths)}
+            "paths_checked": len(all_paths),
+            "derived_checked": len(derived)}
 
 
 def exposed_card_lookup(text, fetch=None):
@@ -14791,8 +15038,9 @@ GHLEAKS_PROMPT = ("🔎 تسرّبات GitHub العامة: أرسل اسم ال
                   "تُعرض أبداً.")
 EXPOSED_PROMPT = ("🧾 كشف الملفات الحساسة المكشوفة: أرسل اسم "
                   "النطاق أو رابط الصفحة (مثال: example.com) "
-                  "وسأجسّ 70 مسار انكشاف معروفاً على المضيف: "
-                  "ملفات .env و.git ونسخاً احتياطية (zip وSQL) "
+                  "وسأجسّ أكثر من 70 مسار انكشاف على المضيف: "
+                  "70 معروفاً + مرشّحات مشتقّة من اسم "
+                  "المضيف نفسه — ملفات .env و.git ونسخاً "
                   "ونسخ إعدادات PHP وphpinfo وملفات سجلّات "
                   "وبيانات اعتماد، ومسارات لوحات دخول "
                   "ومجلدات بفهرسة تلقائية — أقيس أولاً خطّ "
