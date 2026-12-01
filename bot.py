@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.47"
+BOT_VERSION = "v12.48"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -485,6 +485,23 @@ CATALOG_NOTE = (
     "الذاكرة الدائمة D1 حين تعمل)؛ ولوحة صدارة بين "
     "المستخدمين لا توجد بعد — تأتي مع مزايا "
     "المجتمع، ولا تُختلق أرقامها هنا. "
+    "(44) صيّاد الانتحال: إحصاء أسماء مشابهة "
+    "لعلامتك من سجلّات عامة فقط — مرشّحون مولّدون "
+    "من وسم نطاقك بقواعد تحوير معلنة (حذف حرف "
+    "وتكراره وقلب متجاورين وبدائل بصرية o/0 وl/1 "
+    "وi/1 وa/4 وe/3 وs/5 وrn/m، وإدخال شرطات) "
+    "ونفس الاسم بامتدادات موثّقة (com وnet وorg "
+    "وio وco وapp وxyz وtop وclick) ولواحق "
+    "دعم/أمان على .com، بسقف 120 مرشّحاً وما "
+    "تجاوزه يُحصى ويُعلن «لم يُعايَن». الوجود "
+    "فقط ما يُقاس: شهادة في crt.sh (استعلام واحد "
+    "بالوسم يشمل أيضاً أسماء أخرى تحمله، تُعرض "
+    "حتى 30) أو حلّ DNS باستعلام A واحد — لا "
+    "زيارة ولا لمس لأي اسم، وفشل أي مصدر يُعلن "
+    "ولا يُحكم به. والتأطير ثابت في البطاقة: "
+    "الوجود ليس إثبات انتحال، بل قائمة مراقبة "
+    "وتحقق، وطرق الاعتراض المعتادة (بلاغ المسجّل "
+    "وUDRP) مذكورة كمعلومة. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -1868,6 +1885,7 @@ MAIN_KB = kb([
     [("🏺 شجرة عائلة النطاق", "tree_card")],
     [("🔮 مواعيد قادمة", "forecast_card")],
     [("⚔️ مبارزة النطاقات", "duel_card")],
+    [("🎭 صيّاد الانتحال", "impersonate_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -18933,6 +18951,326 @@ def quiz_answer(chat_id, user_id, pos, opt):
             _quiz_question_kb(sess))
 
 
+# ---------------------------------------------------------------- v12.48
+# «صيّاد الانتحال» (bot v12.48): a one-shot lookalike
+# census for the owner's own brand/domain, from
+# PUBLIC records only. Candidate names are generated
+# from the registrable label by published mutation
+# rules (single-char deletion, duplication, adjacent
+# transposition, common visual substitutions o/0,
+# l/1, i/1, a/4, e/3, s/5 and rn<->m, hyphen
+# insertion), plus the same label under a documented
+# TLD set, plus support-flavoured suffixes under
+# .com — capped at 120 candidates, the overflow
+# counted and declared «لم يُعايَن». EXISTENCE only
+# is checked: a candidate exists when crt.sh holds
+# any certificate for it (via one substring query
+# for the label) or when a single A query resolves
+# it (CNAMEs surface inside A answers). No candidate
+# is ever fetched, visited, or interacted with.
+# A second list shows other names in crt.sh that
+# merely CONTAIN the label (bounded display). The
+# card's framing is fixed: existence is not proven
+# impersonation — these are names to watch and
+# verify, with the standard remedies named as
+# information (registrar abuse report, UDRP).
+
+_IMPERSONATE_TLDS = ("com", "net", "org", "io", "co",
+                     "app", "xyz", "top", "click")
+_IMPERSONATE_SUFFIXES = ("-support", "-help",
+                         "-secure", "-login", "-verify")
+_IMPERSONATE_MAX_CANDIDATES = 120
+_IMPERSONATE_MAX_SUBSTRING = 30
+_IMPERSONATE_SUBS = {"o": "0", "0": "o", "l": "1",
+                     "1": "l", "i": "1", "a": "4",
+                     "e": "3", "s": "5"}
+_IMPERSONATE_KIND_LABELS = {
+    "tld": "نفس الاسم بامتداد آخر",
+    "suffix": "لاحقة دعم/أمان على .com",
+    "mutation": "تحوير حرفي من الاسم",
+    "substring": "اسم يحمل الوسم في سجلّات الشهادات"}
+
+IMPERSONATE_PROMPT = (
+    "🎭 صيّاد الانتحال: أرسل نطاقك أو اسم علامتك "
+    "(مثال: example.com) وسأبني قائمة أسماء مشابهة "
+    "بقواعد تحوير معلنة (حذف/تكرار/قلب حرف، بدائل "
+    "بصرية مثل o/0 وl/1، شرطات، امتدادات أخرى، "
+    "ولواحق دعم/أمان) حتى 120 مرشّحاً، وأتحقق من "
+    "وجودها فقط — شهادة في سجلّات الشفافية أو حلّ "
+    "في DNS — دون زيارة أيٍّ منها أو لمسه.\nالوجود "
+    "ليس إثبات انتحال: النتائج أسماء للمراقبة "
+    "والتحقق، وخطوات الاعتراض المعتادة مذكورة في "
+    "البطاقة كمعلومة.")
+
+
+def impersonate_parse(text):
+    """Brand/domain input -> (domain, label, tld).
+    A bare label (no dot) is measured against .com
+    as its home TLD. Raises ValueError (Arabic)."""
+    raw = (text or "").strip().lower()
+    if raw.startswith(("http://", "https://")):
+        raw = urllib.parse.urlparse(raw).hostname or ""
+    raw = raw.rstrip(".")
+    if "/" in raw:
+        raw = raw.split("/", 1)[0]
+    if "." in raw:
+        domain = validate_host(raw)
+        parts = domain.split(".")
+        return domain, parts[-2], parts[-1]
+    label = raw
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,30}", label) \
+            or label.endswith("-"):
+        raise ValueError(
+            "اسم العلامة يجب أن يكون حروفاً لاتينية "
+            "وأرقاماً وشرطات (2–31 حرفاً)، أو أرسل "
+            "النطاق الكامل مثل example.com")
+    return f"{label}.com", label, "com"
+
+
+def impersonate_mutations(label):
+    """All documented single-step mutations of the
+    label, in rule order, deduplicated, the label
+    itself excluded."""
+    out = []
+    seen = {label}
+
+    def add(m):
+        if m and m != label and m not in seen \
+                and len(m) >= 2:
+            seen.add(m)
+            out.append(m)
+
+    n = len(label)
+    for i in range(n):                      # deletion
+        add(label[:i] + label[i + 1:])
+    for i in range(n):                      # duplication
+        add(label[:i] + label[i] + label[i:])
+    for i in range(n - 1):                  # transposition
+        add(label[:i] + label[i + 1] + label[i]
+            + label[i + 2:])
+    for i, ch in enumerate(label):          # substitutions
+        if ch in _IMPERSONATE_SUBS:
+            add(label[:i] + _IMPERSONATE_SUBS[ch]
+                + label[i + 1:])
+    idx = 0                                 # rn -> m
+    while True:
+        j = label.find("rn", idx)
+        if j < 0:
+            break
+        add(label[:j] + "m" + label[j + 2:])
+        idx = j + 1
+    idx = 0                                 # m -> rn
+    while True:
+        j = label.find("m", idx)
+        if j < 0:
+            break
+        add(label[:j] + "rn" + label[j + 1:])
+        idx = j + 1
+    for i in range(1, n):                   # hyphen insertion
+        add(label[:i] + "-" + label[i:])
+    return out
+
+
+def impersonate_candidates(label, tld):
+    """(capped candidate list [(domain, kind)],
+    total generated). Priority: other TLDs, then
+    .com suffixes, then mutations under the home
+    TLD. The original domain is never a candidate."""
+    out = []
+    seen = set()
+    original = f"{label}.{tld}"
+
+    def add(domain, kind):
+        if domain != original and domain not in seen:
+            seen.add(domain)
+            out.append((domain, kind))
+
+    for t in _IMPERSONATE_TLDS:
+        if t != tld:
+            add(f"{label}.{t}", "tld")
+    for suf in _IMPERSONATE_SUFFIXES:
+        add(f"{label}{suf}.com", "suffix")
+    for m in impersonate_mutations(label):
+        add(f"{m}.{tld}", "mutation")
+    return out[:_IMPERSONATE_MAX_CANDIDATES], len(out)
+
+
+def _crtsh_substring(label):
+    """crt.sh entries whose names contain the label
+    (one wildcard identity query) -> list, or None
+    when the query failed."""
+    try:
+        data = _bot_get_json(
+            f"https://crt.sh/?q=%25{label}%25&output=json",
+            timeout=25)
+    except Exception:
+        return None
+    return data if isinstance(data, list) else None
+
+
+def _impersonate_substring_names(entries, domain):
+    """{name: earliest not_before day} over crt.sh
+    entries, EXCLUDING the owner's own domain and
+    everything under it (his own subdomains are not
+    lookalikes)."""
+    out = {}
+    for entry in entries or []:
+        raw = []
+        name_value = entry.get("name_value") or ""
+        raw.extend(str(name_value).splitlines())
+        if entry.get("common_name"):
+            raw.append(str(entry["common_name"]))
+        nb = entry.get("not_before")
+        day = str(nb)[:10] if nb else None
+        for name in raw:
+            name = name.strip().lower().rstrip(".")
+            if name.startswith("*."):
+                name = name[2:]
+            if not name or name == domain \
+                    or name.endswith("." + domain):
+                continue
+            if name not in out or (
+                    day and (out[name] is None
+                             or day < out[name])):
+                out[name] = day
+    return out
+
+
+def _impersonate_resolves(name, doh):
+    """Existence by DNS: True when an A query answers
+    with records (a CNAME surfaces inside A answers),
+    False when it answers empty (NOERROR/NXDOMAIN),
+    None when the lookup itself failed or returned
+    an unusable status — never judged."""
+    res = doh(name, "A")
+    if res is None:
+        return None
+    if res.get("answers"):
+        return True
+    if res.get("status") in (0, 3, None):
+        return False
+    return None
+
+
+def impersonate_collect(text, crtsh_substring=None,
+                        doh=None):
+    """Structured lookalike census -> {ok, domain,
+    label, tld, total, checked, skipped, found,
+    extras, extras_total, crtsh_failed, unknown} or
+    {ok: False, text} on bad input."""
+    if crtsh_substring is None:
+        crtsh_substring = _crtsh_substring
+    if doh is None:
+        doh = _doh_raw
+    try:
+        domain, label, tld = impersonate_parse(text)
+    except ValueError as exc:
+        return {"ok": False, "text": f"❌ {exc}"}
+    cands, total = impersonate_candidates(label, tld)
+    entries = crtsh_substring(label)
+    crtsh_failed = entries is None
+    sub_names = {} if crtsh_failed else \
+        _impersonate_substring_names(entries, domain)
+    found = []
+    unknown = 0
+    for cand, kind in cands:
+        if cand in sub_names:
+            found.append({"domain": cand, "kind": kind,
+                          "evidence": "cert",
+                          "first_seen": sub_names[cand]})
+            continue
+        state = _impersonate_resolves(cand, doh)
+        if state is True:
+            found.append({"domain": cand, "kind": kind,
+                          "evidence": "dns",
+                          "first_seen": None})
+        elif state is None:
+            unknown += 1
+    cand_set = {d for d, _ in cands}
+    extras = [{"domain": name, "kind": "substring",
+               "evidence": "cert", "first_seen": day}
+              for name, day in sub_names.items()
+              if name not in cand_set]
+    extras.sort(key=lambda e: (e["first_seen"] or "9999",
+                               e["domain"]))
+    return {"ok": True, "domain": domain, "label": label,
+            "tld": tld, "total": total,
+            "checked": len(cands),
+            "skipped": total - len(cands),
+            "found": found,
+            "extras": extras[:_IMPERSONATE_MAX_SUBSTRING],
+            "extras_total": len(extras),
+            "crtsh_failed": crtsh_failed,
+            "unknown": unknown}
+
+
+def impersonate_card_lookup(text, crtsh_substring=None,
+                            doh=None):
+    """Lookalike census card: existence evidence
+    only, honest bounds, and the fixed framing —
+    existence is not proven impersonation."""
+    res = impersonate_collect(
+        text, crtsh_substring=crtsh_substring, doh=doh)
+    if not res.get("ok"):
+        return res["text"]
+    lines = [f"🎭 صيّاد الانتحال — {res['domain']}",
+             f"الوسم: {res['label']} · الامتداد الأصلي: "
+             f".{res['tld']}",
+             f"وُلّد {res['total']} مرشّحاً بقواعد "
+             f"التحوير المعلنة، وفُحص {res['checked']} "
+             "منهم (الحدّ 120)."]
+    if res["skipped"]:
+        lines.append(f"⚠️ لم يُعايَن {res['skipped']} "
+                     "مرشّحاً — تجاوزوا حدّ الفحص.")
+    if res["crtsh_failed"]:
+        lines.append("⚠️ تعذّر الاستعلام من crt.sh — "
+                     "أدلة الشهادات غائبة، والنتائج "
+                     "أدناه بحلّ DNS فقط.")
+    if res["unknown"]:
+        lines.append(f"⚠️ تعذّر التحقق من "
+                     f"{res['unknown']} مرشّحاً (فشل "
+                     "استعلام DNS) — لا يُحكم عليهم "
+                     "وجوداً ولا عدماً.")
+    found = res["found"]
+    lines.append(f"\n🎯 أسماء مشابهة موجودة فعلاً: "
+                 f"{len(found)}")
+    if not found:
+        lines.append("  ✅ لا اسم مشابهاً من المرشّحين "
+                     "المفحوصين موجود — لا شهادة ولا "
+                     "حلّ DNS.")
+    for item in found:
+        kind = _IMPERSONATE_KIND_LABELS[item["kind"]]
+        if item["evidence"] == "cert":
+            ev = "شهادة في سجلّات الشفافية"
+            if item["first_seen"]:
+                ev += f" (أول ظهور {item['first_seen']})"
+        else:
+            ev = "يحلّ في DNS"
+        lines.append(f"  • {item['domain']} — {kind} · "
+                     f"الدليل: {ev}")
+    if res["extras_total"]:
+        lines.append(f"\n🔎 أسماء أخرى تحمل وسمك في "
+                     f"سجلّات الشهادات: "
+                     f"{res['extras_total']} (يُعرض أول "
+                     f"{len(res['extras'])}):")
+        for item in res["extras"]:
+            ev = "شهادة"
+            if item["first_seen"]:
+                ev += f" أول ظهور {item['first_seen']}"
+            lines.append(f"  • {item['domain']} — {ev}")
+    lines.append(
+        "\nملاحظة الصدق: الوجود ليس إثبات انتحال — "
+        "قد تكون بعض هذه الأسماء مشاريع بريئة أو "
+        "أسماء مسجّلة دفاعياً أو مصادفات. هذه قائمة "
+        "مراقبة وتحقق لا إدانة. وعند ثبوت انتحال "
+        "فعلي لعلامتك، الطرق المعتادة: بلاغ إساءة "
+        "لدى مسجّل النطاق، وطلب نقل/إلغاء عبر سياسة "
+        "UDRP إن كانت العلامة مسجّلة لك. الفحص قاس "
+        "الوجود من سجلّات عامة فقط ولم يزر أي اسم "
+        "منها ولم يلمسه.")
+    return "\n".join(lines)
+
+
 UNDEAD_PROMPT = ("🗑️ أرشيف لم يمت: أرسل اسم النطاق "
                  "(مثال: example.com) وسأبحث في أرشيف "
                  "الإنترنت عن روابطه المؤرشفة من "
@@ -19256,6 +19594,10 @@ def handle_message(msg):
     if text.startswith("/pdfreport"):
         STATE[chat_id] = {"step": "pdfreport_await_domain"}
         send(chat_id, PDFREPORT_PROMPT)
+        return
+    if text.startswith("/impersonate"):
+        STATE[chat_id] = {"step": "impersonate_await_domain"}
+        send(chat_id, IMPERSONATE_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -19773,6 +20115,17 @@ def handle_message(msg):
             card = duel_card_lookup(first, text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال المبارزة: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "impersonate_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ توليد الأسماء المشابهة "
+                      "والتحقق من وجودها في سجلّات "
+                      "الشهادات وDNS…")
+        try:
+            card = impersonate_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الصيد: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "forecast_await_domain":
@@ -20390,6 +20743,9 @@ def handle_callback(cb):
     elif data == "pdfreport_card":
         STATE[chat_id] = {"step": "pdfreport_await_domain"}
         send(chat_id, PDFREPORT_PROMPT)
+    elif data == "impersonate_card":
+        STATE[chat_id] = {"step": "impersonate_await_domain"}
+        send(chat_id, IMPERSONATE_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
