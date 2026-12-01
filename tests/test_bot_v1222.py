@@ -170,7 +170,7 @@ class CardTest(unittest.TestCase):
                    for b in row}
         self.assertIn(("💬 محلّل الرسائل", "scam_check"),
                       buttons)
-        self.assertEqual(bot.BOT_VERSION, "v12.47")
+        self.assertEqual(bot.BOT_VERSION, "v12.48")
         self.assertIn("محلّل رسائل الاحتيال",
                       bot.CATALOG_NOTE)
 
