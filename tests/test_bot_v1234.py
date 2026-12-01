@@ -200,7 +200,9 @@ class CollectCardTest(unittest.TestCase):
             fetch=self.make_fetch(routes, baseline))
         self.assertIn("مؤكّد 2", card)
         self.assertIn("يُشتبه 0", card)
-        self.assertIn("المسارات المفحوصة: 70", card)
+        expected = 70 + len(
+            bot._derived_backup_paths("site.example"))
+        self.assertIn(f"المسارات المفحوصة: {expected}", card)
         self.assertIn("صفحة دخول/لوحة إدارة", card)
         self.assertIn("قائمة مجلد مفتوحة", card)
 
@@ -211,7 +213,12 @@ class CollectCardTest(unittest.TestCase):
             "site.example",
             fetch=self.make_fetch({}, baseline))
         self.assertTrue(res["ok"])
-        self.assertEqual(res["paths_checked"], 70)
+        # v12.36 adds host-derived backup candidates on
+        # top of the 70 fixed probes.
+        self.assertEqual(
+            res["paths_checked"],
+            70 + len(bot._derived_backup_paths(
+                "site.example")))
         self.assertEqual(res["findings"], [])
 
 
@@ -280,10 +287,10 @@ class ExposureInheritanceTest(unittest.TestCase):
 
 class WiringTest(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.35")
+        self.assertEqual(bot.BOT_VERSION, "v12.36")
 
     def test_prompt_count_updated(self):
-        self.assertIn("70 مسار", bot.EXPOSED_PROMPT)
+        self.assertIn("أكثر من 70 مسار", bot.EXPOSED_PROMPT)
 
 
 if __name__ == "__main__":
