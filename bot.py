@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.56"
+BOT_VERSION = "v12.58"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -659,6 +659,19 @@ CATALOG_NOTE = (
 # (main() forces it at boot via storage_init()). A failed Postgres
 # selection falls back to sqlite for the rest of the process with a
 # loud log line — the bot never crashes over storage.
+#
+# ONE deliberate exception (v12.58): the Telegram update QUEUE
+# (tg_updates) is not adapter storage. The engine's webhook endpoint
+# (main.py telegram_hook) writes every incoming update into the
+# shared sqlite file at DB_PATH with raw sqlite3 — it has no
+# Postgres path — so the queue transport (enqueue_update /
+# fetch_unprocessed / mark_processed) always uses that file, in
+# BOTH backends, via _queue_db(). v12.28 routed the queue through
+# db() too; with Postgres active the consumer then polled an empty
+# Postgres tg_updates table while the engine filled the file —
+# zero replies, zero errors, total silence (the D1-activation
+# outage). The tg_updates table in _PG_DDL below is vestigial:
+# created for the v12.28 mirror, never read or written at runtime.
 _STORAGE_STATE = {"backend": None, "fallback_reason": None}
 
 _PG_SCHEMA_VERSION = "1"
@@ -709,9 +722,15 @@ def _pg_connect():
     name-based access at every call site."""
     import psycopg
     import psycopg.rows
-    return psycopg.connect(DATABASE_URL,
+    conn = psycopg.connect(DATABASE_URL,
                            row_factory=psycopg.rows.dict_row,
                            connect_timeout=10)
+    # v12.58: a stuck statement must surface as a loud error,
+    # never as silence — cap every statement on this session
+    # (the session pooler keeps SET state for the connection's
+    # short life; connect_timeout above covers the connect side).
+    conn.execute("SET statement_timeout = '30s'")
+    return conn
 
 
 def _pg_init_schema(conn):
@@ -935,28 +954,63 @@ def _migrate_training_progress(conn):
     conn.execute("DROP TABLE training_progress_v123")
 
 
+def _queue_db():
+    """Connection to the Telegram update QUEUE file (DB_PATH).
+
+    This is the one store the storage adapter does NOT own (see
+    the v12.58 note at the storage section header): the engine's
+    /telegram/hook endpoint writes incoming updates into this
+    exact sqlite file (BOT_DB_PATH, shared via start.sh) with raw
+    sqlite3, so the consumer must read them from here — never
+    from db(). When the sqlite backend is selected this is the
+    same file db() uses, so behaviour there is unchanged."""
+    conn = sqlite3.connect(DB_PATH, timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS tg_updates(
+               update_id INTEGER PRIMARY KEY, payload TEXT,
+               processed INTEGER DEFAULT 0, received_at REAL)"""
+    )
+    return conn
+
+
 def enqueue_update(update):
-    """Store a Telegram update delivered by the engine's webhook endpoint."""
-    with db() as c:
-        c.execute(
-            "INSERT OR IGNORE INTO tg_updates VALUES (?,?,0,?)",
-            (update["update_id"], json.dumps(update), time.time()),
-        )
+    """Store a Telegram update in the queue file (see _queue_db).
+    Kept for parity with the engine-side insert; the production
+    writer is main.py's telegram_hook, writing the same file."""
+    conn = _queue_db()
+    try:
+        with conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO tg_updates VALUES (?,?,0,?)",
+                (update["update_id"], json.dumps(update), time.time()),
+            )
+    finally:
+        conn.close()
 
 
 def fetch_unprocessed(limit=20):
-    with db() as c:
-        rows = c.execute(
+    conn = _queue_db()
+    try:
+        rows = conn.execute(
             "SELECT update_id, payload FROM tg_updates WHERE processed=0"
             " ORDER BY update_id ASC LIMIT ?",
             (limit,),
         ).fetchall()
+    finally:
+        conn.close()
     return [(r["update_id"], r["payload"]) for r in rows]
 
 
 def mark_processed(update_id):
-    with db() as c:
-        c.execute("UPDATE tg_updates SET processed=1 WHERE update_id=?", (update_id,))
+    conn = _queue_db()
+    try:
+        with conn:
+            conn.execute(
+                "UPDATE tg_updates SET processed=1 WHERE update_id=?",
+                (update_id,))
+    finally:
+        conn.close()
 
 
 def webhook_secret() -> str:
@@ -23468,20 +23522,33 @@ def register_webhook_loop():
 
 def run_webhook_consumer():
     print("Bot is running (webhook queue consumer)…")
+    # v12.58 observability: every pickup and every processed update
+    # is logged, a heartbeat line lands at least once a minute
+    # while the queue is empty, and every failure prints its type —
+    # a stalled consumer must never again be invisible (the
+    # D1-activation outage produced zero log lines for hours).
+    last_alive = time.time()
     while True:
         try:
             rows = fetch_unprocessed(20)
             if not rows:
+                now = time.time()
+                if now - last_alive >= 60:
+                    print("consumer alive: queue empty, still polling")
+                    last_alive = now
                 time.sleep(1)
                 continue
+            print(f"queue: picked up {len(rows)} update(s)")
             for update_id, payload in rows:
+                print(f"queue: processing update {update_id}")
                 try:
                     process_update(json.loads(payload))
+                    print(f"queue: update {update_id} processed")
                 except Exception as exc:  # one bad update must not stall the queue
-                    print("update error:", exc)
+                    print(f"update error ({type(exc).__name__}):", exc)
                 mark_processed(update_id)
         except Exception as exc:
-            print("queue error:", exc)
+            print(f"queue error ({type(exc).__name__}):", exc)
             time.sleep(3)
 
 
