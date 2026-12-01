@@ -55,7 +55,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.28"
+BOT_VERSION = "v12.29"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1687,6 +1687,7 @@ MAIN_KB = kb([
     [("🐳 أسرار Docker", "docker_card")],
     [("📋 صيد مواقع اللصق", "pastes_card")],
     [("📦 حزم العلامة", "packages_card")],
+    [("🗺️ خريطة واجهات API", "apimap_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -8434,7 +8435,8 @@ _EXPOSURE_CATEGORY_CAPS = {"secrets": 40, "exposed": 40,
                            "headers": 30, "ghleaks": 20,
                            "archive": 20, "tls": 20, "email": 20,
                            "takeover": 30, "reputation": 20,
-                           "errors": 20, "buckets": 20}
+                           "errors": 20, "buckets": 20,
+                           "apimap": 20}
 _EXPOSURE_CATEGORY_LABELS = {
     "secrets": "كشف المفاتيح", "exposed": "الملفات المكشوفة",
     "headers": "الترويسات وCORS/CSP", "ghleaks": "تسرّبات GitHub",
@@ -8446,6 +8448,7 @@ _EXPOSURE_CATEGORY_LABELS = {
     "hostip": "ملكية المضيف وسمعة عنوانه",
     "takeover": "الاستيلاء على النطاقات الفرعية",
     "buckets": "الدلاء السحابية المكشوفة",
+    "apimap": "خريطة واجهات API",
     "dnssec": "أسرار DNS وانتهاء الشهادات",
     "reputation": "سمعة النطاق في قوائم الحظر"}
 _EXPOSURE_HOST_PRIORITY = (
@@ -8808,7 +8811,7 @@ def exposure_build(domain, deps=None):
     archive_avail_fetch, archive_cap_fetch, tls_probe,
     tech_fetch, email_data, doh_query, doh_txt, ip_light,
     takeover_fetch, cert_light, errors_fetch, buckets_fetch,
-    clock, budget."""
+    apimap_fetch, clock, budget."""
     deps = deps or {}
     clock = deps.get("clock", time.time)
     budget = deps.get("budget", _EXPOSURE_TIME_BUDGET)
@@ -9250,6 +9253,50 @@ def exposure_build(domain, deps=None):
                         f"🪣 {item['platform']}: "
                         f"«{item['name']}» موجود ومغلق — "
                         "معلومة فقط")
+
+    # API map (v12.29, main host only): endpoints mined
+    # from the code the site itself serves — discovery
+    # only, no endpoint is ever requested. Tagged
+    # endpoints ride as INFO findings («يستحق المراجعة»,
+    # deduct 0): a review hint, never a vulnerability.
+    if over_budget():
+        note_component("apimap", host, False, budget_error)
+    else:
+        try:
+            ares = apimap_collect(
+                domain,
+                fetch=deps.get("apimap_fetch")
+                or deps.get("secrets_fetch"))
+        except Exception as exc:
+            ares = {"ok": False,
+                    "error": type(exc).__name__}
+        if not ares.get("ok"):
+            note_component("apimap", host, False,
+                           "تعذّبت زيارة الصفحة")
+        else:
+            anotes = [
+                f"اكتُشفت {len(ares['endpoints'])} نقطة "
+                f"نهاية فريدة في الكود المنشور "
+                f"({ares['tagged']} موسومة «يستحق "
+                "المراجعة») — اكتشاف فقط، لم تُطلب أي "
+                "نقطة ولم يُختبر سلوكها"]
+            if ares["failed"]:
+                anotes.append(
+                    f"تعذّر جلب {ares['failed']} ملف JS — "
+                    "نتيجة هذا المكوّن جزئية")
+            note_component("apimap", host, True,
+                           notes=anotes)
+            for item in ares["endpoints"]:
+                if item["tags"]:
+                    add_finding(
+                        "apimap", host, _SEV_INFO,
+                        "نقطة API موسومة: " + item["path"],
+                        "الكود المنشور (خريطة API)",
+                        "وسوم: " + "، ".join(item["tags"]),
+                        "راجع أن هذه النقطة محمية بمصادقة "
+                        "وتفويض مناسبين قبل الاعتماد عليها "
+                        "— الوسم تنبيه مراجعة بالاسم فقط، "
+                        "لا حكم ثغرة.")
 
     # DNS TXT secrets + certificate expiry (v12.15)
     if over_budget():
@@ -12486,6 +12533,356 @@ def packages_card_lookup(text):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.29
+# API map (bot v12.29): mines the homepage HTML and the
+# same-host JS files the site itself serves — the exact
+# fetch discipline of the secrets scan (polite GETs, <=15
+# JS files, ~750 KB per file) — for API endpoint strings:
+# fetch()/axios/XHR call arguments, baseURL constants and
+# string literals shaped like API paths (/api/…, /v1/…,
+# /rest/…, /graphql, absolute URLs). Endpoints are
+# normalized before dedup: numeric, UUID, hex and
+# ObjectId path segments collapse to {id}/{uuid}, and
+# template or named parameters (${userId}, :userId,
+# {userId}) keep their name in braces — so /users/123
+# and /users/456 are ONE map entry. Entries are grouped
+# by API version prefix and tagged when a path segment
+# token matches a documented sensitive marker (admin,
+# internal, debug, test, dev, backup, config, upload,
+# export, auth, token): the tag means «يستحق المراجعة» —
+# a review hint, NEVER a vulnerability claim. A path
+# qualifies when it is API-shaped (an /api, /rest,
+# /graphql or /v<n> segment) or when it appears as the
+# argument of a fetch/axios/XHR/baseURL call. Discovery
+# only: no discovered endpoint is ever requested in
+# this version, and the card says so.
+
+_APIMAP_MAX_ENDPOINTS = 400     # collect cap, all files
+_APIMAP_CARD_MAX = 60           # endpoints listed on card
+_APIMAP_MARKERS = ("admin", "internal", "debug", "test",
+                   "dev", "backup", "config", "upload",
+                   "export", "auth", "token")
+_APIMAP_STATIC_EXT = (".js", ".css", ".png", ".jpg",
+                      ".jpeg", ".gif", ".svg", ".ico",
+                      ".woff", ".woff2", ".ttf", ".map",
+                      ".html", ".htm", ".xml", ".txt",
+                      ".webp", ".avif", ".mp4", ".mp3")
+_APIMAP_METHOD_RE = re.compile(
+    r"\.(get|post|put|delete|patch|head)\s*\(\s*"
+    r"[\"'`]([^\"'`\s]{1,300})[\"'`]", re.I)
+_APIMAP_FETCH_RE = re.compile(
+    r"\bfetch\s*\(\s*[\"'`]([^\"'`\s]{1,300})[\"'`]")
+_APIMAP_OPEN_RE = re.compile(
+    r"\.open\s*\(\s*[\"'`](GET|POST|PUT|DELETE|PATCH|"
+    r"HEAD|OPTIONS)[\"'`]\s*,\s*"
+    r"[\"'`]([^\"'`\s]{1,300})[\"'`]", re.I)
+_APIMAP_BASEURL_RE = re.compile(
+    r"baseURL\s*[:=]\s*[\"'`]([^\"'`\s]{1,300})[\"'`]")
+_APIMAP_URLKEY_RE = re.compile(
+    r"\burl\s*:\s*[\"'`]([^\"'`\s]{1,300})[\"'`]")
+_APIMAP_STRING_RE = re.compile(
+    r"[\"'`]([^\"'`\s]{2,300})[\"'`]")
+_APIMAP_UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+def _apimap_normalize(raw, in_call=False):
+    """One candidate string -> (normalized_path, host) or
+    None. host is set for absolute URLs. Normalization:
+    query/fragment dropped; ${name} and :name become
+    {name}; all-digit, UUID, >=16-hex and 24-hex segments
+    become {id}/{uuid}. A candidate qualifies when
+    API-shaped or seen in a call context (in_call)."""
+    text = (raw or "").strip()
+    if not text or len(text) > 300:
+        return None
+    if "${" in text:
+        def _tmpl(match):
+            name = match.group(1).strip()
+            if re.fullmatch(r"[A-Za-z_][\w.]*", name):
+                return "{" + name.split(".")[-1] + "}"
+            return "{param}"
+        text = re.sub(r"\$\{([^}]*)\}", _tmpl, text)
+    host = None
+    if text.startswith(("http://", "https://", "//")):
+        parsed = urllib.parse.urlparse(
+            text if not text.startswith("//")
+            else "https:" + text)
+        host = parsed.hostname
+        text = parsed.path or "/"
+    text = text.split("?")[0].split("#")[0]
+    if not text.startswith("/"):
+        return None
+    if " " in text or "\\" in text or "%" in text:
+        return None
+    segments = []
+    for seg in text.split("/"):
+        if not seg:
+            continue
+        if seg.startswith(":") and len(seg) > 1:
+            seg = "{" + seg[1:] + "}"
+        elif seg.startswith("{") and seg.endswith("}"):
+            pass
+        elif seg.isdigit():
+            seg = "{id}"
+        elif _APIMAP_UUID_RE.match(seg):
+            seg = "{uuid}"
+        elif re.fullmatch(r"[0-9a-fA-F]{16,}", seg):
+            seg = "{id}"
+        segments.append(seg)
+    if not segments:
+        return None
+    if segments[-1].lower().endswith(_APIMAP_STATIC_EXT):
+        return None
+    path = "/" + "/".join(segments)
+    if not in_call:
+        seg_low = [s.lower() for s in segments]
+        qualified = (
+            seg_low[0] in ("api", "rest", "graphql")
+            or "api" in seg_low or "graphql" in seg_low
+            or any(re.fullmatch(r"v\d+", s) for s in seg_low))
+        if not qualified:
+            return None
+    return path, host
+
+
+def _apimap_group(path):
+    """Group key for one normalized path: its v<n> API
+    version when present, else GraphQL / API / REST /
+    other."""
+    segs = [s for s in path.split("/") if s]
+    for seg in segs:
+        match = re.fullmatch(r"v(\d+)", seg.lower())
+        if match:
+            return "v" + match.group(1)
+    if any(s.lower() == "graphql" for s in segs):
+        return "GraphQL"
+    if segs and segs[0].lower() == "api":
+        return "API بلا إصدار"
+    if segs and segs[0].lower() == "rest":
+        return "REST"
+    return "أخرى"
+
+
+def _apimap_tags(path):
+    """Sensitive-marker tags for one path. Matching is by
+    segment token (segments split on - _ .), so «devices»
+    never trips «dev» and «latest» never trips «test»."""
+    tokens = set()
+    for seg in path.split("/"):
+        if not seg or seg.startswith("{"):
+            continue
+        for tok in re.split(r"[-_.]", seg.lower()):
+            tokens.add(tok)
+    return sorted(m for m in _APIMAP_MARKERS if m in tokens)
+
+
+def _apimap_extract(text):
+    """Mine one file's text -> (candidates, hosts):
+    candidates = [(raw, in_call, method_or_None)];
+    hosts = every absolute-URL host seen in any string
+    (the base-host report)."""
+    candidates = []
+    hosts = set()
+    call_spans = []
+    for match in _APIMAP_METHOD_RE.finditer(text):
+        candidates.append(
+            (match.group(2), True, match.group(1).upper()))
+        call_spans.append(match.span())
+    for match in _APIMAP_FETCH_RE.finditer(text):
+        candidates.append((match.group(1), True, None))
+        call_spans.append(match.span())
+    for match in _APIMAP_OPEN_RE.finditer(text):
+        candidates.append(
+            (match.group(2), True, match.group(1).upper()))
+        call_spans.append(match.span())
+    for regex in (_APIMAP_BASEURL_RE, _APIMAP_URLKEY_RE):
+        for match in regex.finditer(text):
+            candidates.append((match.group(1), True, None))
+            call_spans.append(match.span())
+    for match in _APIMAP_STRING_RE.finditer(text):
+        start, end = match.span()
+        if any(start >= cs and end <= ce
+               for cs, ce in call_spans):
+            continue    # already captured in a call context
+        raw = match.group(1)
+        if raw.startswith(("http://", "https://", "//")):
+            host = urllib.parse.urlparse(
+                raw if not raw.startswith("//")
+                else "https:" + raw).hostname
+            if host:
+                hosts.add(host)
+            candidates.append((raw, False, None))
+        elif raw.startswith("/"):
+            candidates.append((raw, False, None))
+    return candidates, hosts
+
+
+def apimap_collect(text, fetch=None):
+    """Structured API map — the data behind
+    apimap_card_lookup: {ok, host, final_url,
+    files_scanned, failed, endpoints, base_hosts,
+    tagged} on success; {ok: False, text} carrying the
+    card's exact early-exit message otherwise. Fetches
+    the homepage and its same-host JS only (the secrets
+    scan's discipline); discovered endpoints are NEVER
+    requested."""
+    fetch = fetch or _secrets_fetch
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        url = raw[:600]
+        host_part = urllib.parse.urlparse(url).hostname or ""
+        if not host_part:
+            return {"ok": False,
+                    "text": "❌ أرسل رابطاً صحيحاً أو اسم نطاق "
+                            "(مثال: example.com)."}
+    else:
+        try:
+            host_part = validate_host(raw)
+        except ValueError as exc:
+            return {"ok": False, "text": f"❌ {exc}"}
+        url = "https://" + host_part
+    try:
+        home = fetch(url)
+    except Exception as exc:
+        return {"ok": False,
+                "text": ("❌ تعذّبت زيارة الصفحة الآن "
+                         f"({type(exc).__name__}) — لا خريطة "
+                         "ولا تخمين؛ أعد المحاولة لاحقاً.")}
+    final_url = home["final_url"]
+    base_netloc = urllib.parse.urlparse(final_url).netloc
+    sources = [home["body"]]
+    srcs = re.findall(r"<script[^>]+src\s*=\s*[\"']([^\"']+)[\"']",
+                      home["body"], re.I)
+    js_urls = []
+    for src in srcs:
+        full = urllib.parse.urljoin(final_url, src.strip())
+        parsed = urllib.parse.urlparse(full)
+        if parsed.scheme not in ("http", "https"):
+            continue
+        if parsed.netloc == base_netloc and full not in js_urls:
+            js_urls.append(full)
+    js_urls = js_urls[:_SECRETS_MAX_FILES]
+    failed = 0
+    files_scanned = 1
+    for js_url in js_urls:
+        try:
+            fetched = fetch(js_url)
+        except Exception:
+            failed += 1
+            continue
+        files_scanned += 1
+        sources.append(fetched["body"])
+    endpoints = {}
+    base_hosts = set()
+    for body in sources:
+        candidates, hosts = _apimap_extract(body)
+        base_hosts |= hosts
+        for raw_cand, in_call, method in candidates:
+            norm = _apimap_normalize(raw_cand, in_call)
+            if not norm:
+                continue
+            path, cand_host = norm
+            if cand_host:
+                base_hosts.add(cand_host)
+            entry = endpoints.get(path)
+            if entry is None:
+                if len(endpoints) >= _APIMAP_MAX_ENDPOINTS:
+                    continue
+                entry = {"path": path,
+                         "group": _apimap_group(path),
+                         "tags": _apimap_tags(path),
+                         "methods": set(), "hits": 0}
+                endpoints[path] = entry
+            entry["hits"] += 1
+            if method:
+                entry["methods"].add(method)
+    result = sorted(
+        endpoints.values(),
+        key=lambda e: (_apimap_group_order(e["group"]),
+                       e["path"]))
+    for entry in result:
+        entry["methods"] = sorted(entry["methods"])
+    return {"ok": True, "host": host_part,
+            "final_url": final_url,
+            "files_scanned": files_scanned, "failed": failed,
+            "endpoints": result,
+            "base_hosts": sorted(base_hosts),
+            "tagged": sum(1 for e in result if e["tags"])}
+
+
+def _apimap_group_order(group):
+    match = re.fullmatch(r"v(\d+)", group or "")
+    if match:
+        return (0, int(match.group(1)), "")
+    order = {"GraphQL": (1, 0, ""), "API بلا إصدار": (2, 0, ""),
+             "REST": (3, 0, ""), "أخرى": (4, 0, "")}
+    return order.get(group, (5, 0, group or ""))
+
+
+def apimap_card_lookup(text):
+    """API map card: endpoints mined from the published
+    code only — grouped by version, sensitive markers
+    tagged «يستحق المراجعة», nothing probed."""
+    res = apimap_collect(text)
+    if not res["ok"]:
+        return res["text"]
+    lines = [f"🗺️ خريطة واجهات API — {res['host']}"]
+    lines.append(f"  الصفحة: {res['final_url']}"[:200])
+    lines.append(f"  الملفات المنقّبة: {res['files_scanned']} "
+                 "(الصفحة + JS من نفس المضيف)")
+    if res["failed"]:
+        lines.append(f"  تعذّر جلب {res['failed']} ملف JS — "
+                     "الخريطة جزئية.")
+    endpoints = res["endpoints"]
+    if not endpoints:
+        lines.append("\n✅ لا واجهات مكتشفة في الكود المنشور "
+                     "المفحوص (لا مسارات API في الصفحة وملفات "
+                     "JS العامة ضمن حدود البحث).")
+    else:
+        lines.append(f"  نقاط النهاية المكتشفة: "
+                     f"{len(endpoints)} فريدة بعد التطبيع "
+                     f"(معرّفات رقمية وUUID تندمج في "
+                     f"{{id}}/{{uuid}})")
+        lines.append(f"  منها موسومة «يستحق المراجعة»: "
+                     f"{res['tagged']}")
+        shown = endpoints[:_APIMAP_CARD_MAX]
+        current = None
+        for entry in shown:
+            if entry["group"] != current:
+                current = entry["group"]
+                lines.append(f"\n[{current}]")
+            line = f"  • {entry['path']}"
+            if entry["methods"]:
+                line += " (" + "، ".join(entry["methods"]) + ")"
+            if entry["tags"]:
+                line += (" ⚠️ يستحق المراجعة: "
+                         + "، ".join(entry["tags"]))
+            lines.append(line)
+        if len(endpoints) > len(shown):
+            lines.append(f"\n  …و{len(endpoints) - len(shown)} "
+                         "نقطة أخرى لم تُعرض (حدّ البطاقة) — "
+                         "المجموع الكلي أعلاه.")
+    if res["base_hosts"]:
+        hosts = res["base_hosts"][:10]
+        lines.append("\n🌐 مضيفات مذكورة في الكود كقواعد "
+                     "أو روابط مطلقة: " + "، ".join(hosts))
+        if len(res["base_hosts"]) > 10:
+            lines.append(f"  …و{len(res['base_hosts']) - 10} "
+                         "مضيفاً آخر.")
+    lines.append(
+        "\nملاحظة: هذه خريطة اكتشاف من الكود الذي يخدّمه "
+        "الموقع نفسه علناً (صفحته وملفات JS العامة) — لم "
+        "يُطلب أيٌّ من نقاط النهاية المكتشفة ولم يُختبَر "
+        "سلوكها، فوجود نقطة هنا لا يعني أنها مفتوحة أو "
+        "ضعيفة؛ ووسم «يستحق المراجعة» تنبيه مراجعة لمالك "
+        "الموقع (مسارات إدارية/داخلية/حساسة بالاسم) لا "
+        "حكم ثغرة. غياب نقطة من الخريطة لا يعني غيابها "
+        "من الخادم — الكود المنشور وحده هو المصدر.")
+    return "\n".join(lines)
+
+
 TLS_PROMPT = ("🏅 بطاقة TLS عميقة: أرسل اسم المضيف (مثال: "
               "example.com) وسأقيس إعداداته العامة: البروتوكولات "
               "المفعّلة 1.0–1.3، التشفير المتفاوَض، تفاصيل الشهادة "
@@ -12627,6 +13024,19 @@ PACKAGES_PROMPT = ("📦 حزم باسم العلامة: أرسل اسم علا�
                    "مراجعتك — الوجود وحده لا يثبت "
                    "الانتحال.\nالقيم السرّية تظهر مقنّعة "
                    "ولا تُخزَّن ولا تُجرَّب.")
+APIMAP_PROMPT = ("🗺️ خريطة واجهات API: أرسل اسم النطاق "
+                 "أو رابط الصفحة (مثال: example.com) وسأنقّب "
+                 "الكود الذي يخدّمه الموقع نفسه علناً — "
+                 "الصفحة وملفات JS العامة — عن مسارات "
+                 "واجهات API المذكورة فيه (fetch وaxios "
+                 "وbaseURL وسلاسل المسارات)، وأعرضها خريطة "
+                 "مجمّعة بالإصدار بعد تطبيع المعرّفات "
+                 "({id} و{uuid})، مع وسم المسارات ذات "
+                 "الأسماء الحساسة (admin وinternal "
+                 "وdebug…) بـ«يستحق المراجعة».\nاكتشاف "
+                 "فقط: لا يُطلب أيٌّ من نقاط النهاية "
+                 "المكتشفة ولا يُختبَر سلوكها، والوسم "
+                 "تنبيه مراجعة لا حكم ثغرة.")
 PASTES_PROMPT = ("📋 صيد مواقع اللصق: أرسل نطاقاً أو "
                  "كلمة بحث (مثال: example.com) وسأبحث في "
                  "مصادر اللصق العامة عن ذِكر له وأسرار "
@@ -12769,6 +13179,10 @@ def handle_message(msg):
     if text.startswith("/packages"):
         STATE[chat_id] = {"step": "packages_await_query"}
         send(chat_id, PACKAGES_PROMPT)
+        return
+    if text.startswith("/apimap"):
+        STATE[chat_id] = {"step": "apimap_await_domain"}
+        send(chat_id, APIMAP_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -13208,6 +13622,16 @@ def handle_message(msg):
             card = packages_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال البحث: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "apimap_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ تنقيب الكود المنشور عن "
+                      "مسارات واجهات API…")
+        try:
+            card = apimap_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "archive_await_domain":
@@ -13687,6 +14111,9 @@ def handle_callback(cb):
     elif data == "packages_card":
         STATE[chat_id] = {"step": "packages_await_query"}
         send(chat_id, PACKAGES_PROMPT)
+    elif data == "apimap_card":
+        STATE[chat_id] = {"step": "apimap_await_domain"}
+        send(chat_id, APIMAP_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
