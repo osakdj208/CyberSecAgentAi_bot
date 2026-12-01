@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.53"
+BOT_VERSION = "v12.54"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -599,6 +599,19 @@ CATALOG_NOTE = (
     "علامة أو خلط أبجديات أو حيلة @). القائمة "
     "العامة روابط فقط — هوية المُبلّغ لا تظهر إلا "
     "للأدمن في بطاقة قراره. "
+    "(50) لوحة الشرف: تجميع صافٍ فوق سجلّات "
+    "training_progress الحقيقية عبر المحوّل نفسه "
+    "— لا جدول جديد ولا تسجيل جديد: لكل طالب "
+    "دروس منهجه المكتملة وأفضل نتيجة «اختبرني» "
+    "ومستويات Bandit المنجزة، مرتّبين بقاعدة نقاط "
+    "منشورة في البطاقة نفسها (الدرس 10، والاختبار "
+    "بقيمته، ومستوى Bandit بـ5)، ولا يظهر إلا من "
+    "له إنجاز مسجل فعلي (النقاط الصفرية مستبعدة)، "
+    "والتعادل يُكسر بأقدم نشاط مسجل. الأسماء غير "
+    "محفوظة في سجلّ التقدم أصلاً، فيظهر الطالب "
+    "بوسم «طالب #» وبصمة قصيرة من معرّفه — لا "
+    "اسم مختلق ولا معرّف كامل — وصفّ المشاهد "
+    "نفسه موسوم «(أنت)». "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2027,6 +2040,7 @@ MAIN_KB = kb([
     [("🕶️ خدمات الظل", "shadowservices_card")],
     [("📡 رادار المراقبة", "watch_card")],
     [("🤝 درع المجتمع", "shield_card")],
+    [("🏆 لوحة الشرف", "leaderboard_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -2193,6 +2207,7 @@ def training_kb():
          ("🔐 Krypton — التشفير", "tg_home:krypton")],
         [("🎓 منهج الفهم والحماية", "academy")],
         [("🎓 اختبرني", "quiz_start")],
+        [("🏆 لوحة الشرف", "leaderboard_card")],
         [("📊 بطاقة تقدّمي", "my_progress")],
         [("🏠 القائمة الرئيسية", "main_menu")],
     ])
@@ -21110,6 +21125,100 @@ def shield_decision_callback(admin_chat_id, data,
         pass
     return f"🚫 رُفض البلاغ: {rep['url_key']}"
 
+# ---------------------------------------------------------------- v12.54
+# «لوحة الشرف» (bot v12.54): the student honour
+# board — a pure aggregation over the REAL rows of
+# training_progress through the same adapter (no
+# new table, no new recording). Per user: academy
+# lessons completed (game='academy' level), quiz
+# best score (game='quiz' level), Bandit levels
+# completed (game='bandit' level). The points rule
+# is published in the card itself: a lesson = 10,
+# the quiz best = its value, a Bandit level = 5.
+# Only users with at least one recorded achievement
+# (any of the three > 0) appear; ties break by
+# earliest recorded activity, then user id, so the
+# order is stable and explainable. Display names
+# are NOT stored in training_progress, so students
+# appear as «طالب #<short hash of the id>» — never
+# an invented name, never the raw id in full; the
+# viewer's own row is marked «(أنت)».
+
+_LEADERBOARD_CAP = 20
+_LEADERBOARD_RULES = (
+    "قاعدة النقاط: درس منهج مكتمل = 10 نقاط، "
+    "أفضل نتيجة في «اختبرني» = قيمتها، مستوى "
+    "Bandit منجز = 5 نقاط.")
+
+
+def _leaderboard_tag(user_id):
+    digest = hashlib.sha256(
+        str(user_id).encode()).hexdigest()[:6]
+    return f"طالب #{digest}"
+
+
+def leaderboard_rows():
+    """Aggregated, points-ranked board rows from
+    training_progress. Only real achievements."""
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, game, level, updated_at"
+            " FROM training_progress").fetchall()
+    per = {}
+    for r in rows:
+        u = per.setdefault(
+            r["user_id"],
+            {"user_id": r["user_id"], "academy": 0,
+             "quiz": 0, "bandit": 0,
+             "first_ts": r["updated_at"]})
+        if r["game"] in ("academy", "quiz", "bandit"):
+            u[r["game"]] = max(u[r["game"]],
+                               int(r["level"]))
+        u["first_ts"] = min(u["first_ts"],
+                            r["updated_at"])
+    board = []
+    for u in per.values():
+        u["points"] = u["academy"] * 10 + u["quiz"] \
+            + u["bandit"] * 5
+        if u["points"] > 0:
+            board.append(u)
+    board.sort(key=lambda u: (-u["points"],
+                              u["first_ts"],
+                              u["user_id"]))
+    return board
+
+
+def leaderboard_card(viewer_id=None):
+    board = leaderboard_rows()
+    lines = ["🏆 لوحة الشرف — طلاب الأمن",
+             _LEADERBOARD_RULES]
+    if not board:
+        lines.append(
+            "\nلا نشاط مسجلاً بعد — اللوحة تُبنى من "
+            "تقدّم حقيقي محفوظ: دروس المنهج في ركن "
+            "التدريب، ونتائج «اختبرني»، ومستويات "
+            "Bandit المُصرّح بها.")
+        return "\n".join(lines)
+    medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+    for i, u in enumerate(
+            board[:_LEADERBOARD_CAP], 1):
+        mark = medals.get(i, f"{i}.")
+        me = " (أنت)" if viewer_id is not None \
+            and u["user_id"] == viewer_id else ""
+        lines.append(
+            f"{mark} {_leaderboard_tag(u['user_id'])}"
+            f"{me} — {u['points']} نقطة "
+            f"(منهج {u['academy']}/8، اختبار "
+            f"{u['quiz']}/10، Bandit {u['bandit']})")
+    extra = len(board) - _LEADERBOARD_CAP
+    if extra > 0:
+        lines.append(f"…و{extra} طالباً آخر.")
+    lines.append(
+        "\nالأسماء غير محفوظة في سجلّ التقدّم، "
+        "فيظهر كل طالب بوسم مشتق من معرّفه — لا "
+        "أسماء مختلقة ولا معرّفات كاملة.")
+    return "\n".join(lines)
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user = msg.get("from", {})
@@ -21148,6 +21257,10 @@ def handle_message(msg):
     if text.startswith("/quiz"):
         q_text, q_kb = quiz_start(chat_id, user.get("id"))
         send(chat_id, q_text, q_kb)
+        return
+    if text.startswith("/leaderboard"):
+        send(chat_id, leaderboard_card(user.get("id")),
+             MAIN_KB)
         return
     if text.startswith("/tls"):
         STATE[chat_id] = {"step": "tls_await_host"}
@@ -22602,6 +22715,9 @@ def handle_callback(cb):
         send(chat_id, WATCH_PROMPT)
     elif data == "shield_card":
         send(chat_id, shield_list_card(user.get("id")),
+             MAIN_KB)
+    elif data == "leaderboard_card":
+        send(chat_id, leaderboard_card(user.get("id")),
              MAIN_KB)
     elif data.startswith(("shield_ok:", "shield_no:")):
         send(chat_id, shield_decision_callback(
