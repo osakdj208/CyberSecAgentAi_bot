@@ -50,7 +50,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.26"
+BOT_VERSION = "v12.27"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1487,6 +1487,7 @@ MAIN_KB = kb([
     [("🪣 الدلاء السحابية", "buckets_card")],
     [("🐳 أسرار Docker", "docker_card")],
     [("📋 صيد مواقع اللصق", "pastes_card")],
+    [("📦 حزم العلامة", "packages_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -12025,6 +12026,254 @@ def pastes_card_lookup(text):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.27
+# Brand-name packages (bot v12.27): the user names a
+# brand or domain; the bot checks the two big public
+# package registries for packages carrying that name —
+# npm by its real search API, PyPI by exact-name JSON
+# lookups over a bounded derived-candidate set (PyPI has
+# no public keyword search). Two finding kinds are kept
+# strictly DISTINCT in the card: (a) SECRET findings —
+# registry text (names, descriptions, readme excerpts,
+# PyPI summary/description) matching one of the 25
+# families, masked as everywhere in this family; (b)
+# NAME-MATCH listings — packages that merely carry the
+# brand name, framed honestly as an impersonation
+# SURFACE to review, never as proof of impersonation:
+# the brand owner may have published them, a namesake
+# may be innocent, and only the user can tell which.
+# Measured live from the build egress (2026-12-01):
+# the npm search API and the PyPI JSON API both answer
+# anonymously (PyPI 404 = no such project, a clean
+# honest signal). A registry that fails is named in the
+# card; if both fail the card judges nothing.
+
+_PACKAGES_MAX_NPM = 10
+_PACKAGES_MAX_TEXT = 204800     # 200 KB scan cap per text
+_PACKAGES_TIMEOUT = 20
+_PACKAGES_NPM_URL = "https://registry.npmjs.org/-/v1/search"
+_PACKAGES_PYPI_URL = "https://pypi.org/pypi/"
+_PACKAGES_PYPI_SUFFIXES = ("", "-io", "io", "-api", "api",
+                           "-py", "py", "-sdk", "sdk",
+                           "-cli", "-lab", "lab")
+
+
+def packages_pypi_candidates(label):
+    """The bounded PyPI candidate set derived from one
+    brand label: the label itself (bare and hyphen/space
+    normalized forms) plus the documented suffix set in
+    hyphenated and concatenated spellings — deduped,
+    order-stable. PyPI names normalize [-_.] to '-', so
+    candidates are generated in normalized space."""
+    base = re.sub(r"[-_. ]+", "-", (label or "").lower())
+    base = base.strip("-")
+    out, seen = [], set()
+
+    def add(name):
+        if name and name not in seen:
+            seen.add(name)
+            out.append(name)
+
+    add(base)
+    flat = base.replace("-", "")
+    add(flat)
+    for suffix in _PACKAGES_PYPI_SUFFIXES:
+        if not suffix:
+            continue
+        if suffix.startswith("-"):
+            add(base + suffix)
+            add(flat + suffix)
+        else:
+            add(flat + suffix)
+            add(base + "-" + suffix)
+    return out
+
+
+def _packages_get_json(url):
+    """One JSON GET for the registries (browser UA, 20s).
+    Raises on any transport/HTTP failure."""
+    req = urllib.request.Request(
+        url, headers={"User-Agent": _BROWSER_UA,
+                      "Accept": "application/json"})
+    with urllib.request.urlopen(
+            req, timeout=_PACKAGES_TIMEOUT) as resp:
+        return json.loads(
+            resp.read(4000000).decode("utf-8", "replace"))
+
+
+def _packages_get_json_or_none(url):
+    """PyPI exact-name lookup: 404 is a CLEAN 'no such
+    project' signal (None), not a failure; every other
+    failure raises."""
+    try:
+        return _packages_get_json(url)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise
+
+
+def _packages_scan_into(text, source, out, seen):
+    """Scan one registry text with the 25 families,
+    appending new findings (deduped per source/type/
+    masked across the whole collect)."""
+    if not text:
+        return
+    for found in secrets_scan_text(
+            text[:_PACKAGES_MAX_TEXT], source):
+        key = (source, found["type"], found["masked"])
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"source": source, "type": found["type"],
+                    "severity": found["severity"],
+                    "masked": found["masked"],
+                    "fix": found["fix"]})
+
+
+def packages_collect(query, npm_fetch=None, pypi_fetch=None):
+    """Registries -> (secrets, matches, sources).
+    secrets: masked family findings in registry text.
+    matches: name-carrying packages (name, registry,
+    detail) — the impersonation surface, kept distinct.
+    sources maps each registry to True/False."""
+    npm_fetch = npm_fetch or _packages_get_json
+    pypi_fetch = pypi_fetch or _packages_get_json_or_none
+    raw = (query or "").strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urllib.parse.urlparse(raw).hostname or raw
+    if "." in raw:
+        parts = raw.split(".")
+        label = parts[-2] if len(parts) >= 2 else parts[0]
+    else:
+        label = raw
+    label = label.strip().lower()
+    sources = {"npm": False, "PyPI": False}
+    secrets, matches = [], []
+    seen = set()
+
+    # ---- npm: real keyword search
+    try:
+        url = _PACKAGES_NPM_URL + "?" + urllib.parse.urlencode(
+            {"text": label, "size": _PACKAGES_MAX_NPM})
+        data = npm_fetch(url)
+        sources["npm"] = True
+    except Exception:
+        data = None
+    if data is not None:
+        for obj in (data.get("objects") or []):
+            pkg = obj.get("package") or {}
+            name = pkg.get("name") or ""
+            if not name:
+                continue
+            author = ((pkg.get("author") or {}).get("name")
+                      or (pkg.get("publisher") or {})
+                      .get("username") or "")
+            downloads = ((obj.get("downloads") or {})
+                         .get("monthly"))
+            detail = ""
+            if downloads is not None:
+                detail = f"تنزيلات شهرية: {downloads:,}"
+            if author:
+                detail = (detail + " · " if detail else "") \
+                    + f"الناشر: {author}"
+            matches.append({"name": name,
+                            "registry": "npm",
+                            "detail": detail})
+            source = f"npm — حزمة {name}"
+            _packages_scan_into(pkg.get("description"),
+                                source, secrets, seen)
+            _packages_scan_into(name, source, secrets, seen)
+
+    # ---- PyPI: exact-name lookups over the candidate set
+    pypi_answered = False
+    pypi_failed = False
+    for candidate in packages_pypi_candidates(label):
+        try:
+            data = pypi_fetch(
+                f"{_PACKAGES_PYPI_URL}{candidate}/json")
+        except Exception:
+            pypi_failed = True
+            break
+        pypi_answered = True
+        if data is None:
+            continue        # 404: no such project — clean
+        info = data.get("info") or {}
+        name = info.get("name") or candidate
+        author = info.get("author") or ""
+        detail = f"الإصدار: {info.get('version') or '؟'}"
+        if author:
+            detail += f" · المؤلف: {author}"
+        matches.append({"name": name, "registry": "PyPI",
+                        "detail": detail})
+        source = f"PyPI — حزمة {name}"
+        _packages_scan_into(info.get("summary"), source,
+                            secrets, seen)
+        _packages_scan_into(info.get("description"),
+                            source, secrets, seen)
+    sources["PyPI"] = pypi_answered and not pypi_failed
+    secrets.sort(key=lambda f: _SEV_RANK[f["severity"]])
+    return secrets, matches, sources
+
+
+def packages_card_lookup(text):
+    """Brand-packages card: secret-pattern findings in
+    registry text (masked) kept strictly separate from
+    the name-match impersonation surface."""
+    raw = (text or "").strip()
+    if len(raw) < 2 or len(raw) > 100:
+        return ("❌ أرسل اسم علامة أو نطاقاً (من حرفين "
+                "إلى 100 حرف).")
+    secrets, matches, sources = packages_collect(raw)
+    if not any(sources.values()):
+        return ("❌ تعذّر الوصول إلى سجلّات الحزم العامة "
+                "الآن (npm وPyPI) — لا فحص ولا تخمين؛ "
+                "أعد المحاولة لاحقاً.")
+    lines = [f"📦 حزم باسم العلامة — «{raw}»"]
+    status = []
+    for name in ("npm", "PyPI"):
+        status.append(f"{name}: "
+                      + ("أجاب ✓" if sources[name]
+                         else "تعذّر ✖"))
+    lines.append("  المصادر: " + " · ".join(status))
+    if secrets:
+        lines.append(f"\n🔑 أسرار بأنماط معروفة في نصوص "
+                     f"السجلّات: {len(secrets)}")
+        for found in secrets:
+            lines.append("")
+            lines.append(f"{found['severity']} — "
+                         f"{found['type']}")
+            lines.append(f"  الموضع: {found['source']}")
+            lines.append(f"  القيمة (مقنّعة): "
+                         f"{found['masked']}")
+            lines.append(f"  الإصلاح: {found['fix']}")
+    else:
+        lines.append("\n✅ لا أسرار بأنماط معروفة في "
+                     "نصوص السجلّات المفحوصة (أسماء الحزم "
+                     "وأوصافها وملخّصاتها).")
+    if matches:
+        lines.append(f"\n🏷️ حزم تحمل الاسم (سطح انتحال "
+                     f"يستحقّ المراجعة — ليست إثبات "
+                     f"انتحال): {len(matches)}")
+        for item in matches:
+            detail = f" — {item['detail']}" \
+                if item["detail"] else ""
+            lines.append(f"  • [{item['registry']}] "
+                         f"{item['name']}{detail}")
+    else:
+        lines.append("\n✅ لا حزم تحمل هذا الاسم في "
+                     "السجلّات المفحوصة.")
+    lines.append(
+        "\nملاحظة: وجود حزمة باسم علامتك لا يثبت "
+        "الانتحال — قد تكون لك، أو لسميٍّ بريء، أو "
+        "لمخادع فعلاً؛ المراجعة والحكم لك وحدك، ورفع "
+        "شكوى انتحال عند السجلّ قرارك بأدلّتك. فحص "
+        "الأسرار يغطي نصوص السجلّ الظاهرة (الاسم "
+        "والوصف والملخّص) لا ملفات الحزم نفسها. القيم "
+        "مقنّعة ولا تُخزَّن ولا تُجرَّب.")
+    return "\n".join(lines)
+
+
 TLS_PROMPT = ("🏅 بطاقة TLS عميقة: أرسل اسم المضيف (مثال: "
               "example.com) وسأقيس إعداداته العامة: البروتوكولات "
               "المفعّلة 1.0–1.3، التشفير المتفاوَض، تفاصيل الشهادة "
@@ -12157,6 +12406,15 @@ PWNED_PROMPT = ("🔑 كشف اختراق كلمات المرور: أرسل كل
                 "الحكم أيضاً.\nنصيحة: افحص كلمات مرور "
                 "تشتبه بها أو قديمة تعيد استخدامها — "
                 "والنتيجة «نظيفة» لا تعني «قوية».")
+PACKAGES_PROMPT = ("📦 حزم باسم العلامة: أرسل اسم علامة "
+                   "أو نطاقاً (مثال: example.com) وسأبحث "
+                   "في سجلّي npm وPyPI عن حزم تحمل الاسم: "
+                   "أسرار بأنماط معروفة في نصوص السجلّات "
+                   "من جهة، وقائمة الحزم الحاملة للاسم "
+                   "من جهة أخرى كسطح انتحال يستحقّ "
+                   "مراجعتك — الوجود وحده لا يثبت "
+                   "الانتحال.\nالقيم السرّية تظهر مقنّعة "
+                   "ولا تُخزَّن ولا تُجرَّب.")
 PASTES_PROMPT = ("📋 صيد مواقع اللصق: أرسل نطاقاً أو "
                  "كلمة بحث (مثال: example.com) وسأبحث في "
                  "مصادر اللصق العامة عن ذِكر له وأسرار "
@@ -12295,6 +12553,10 @@ def handle_message(msg):
     if text.startswith("/pastes"):
         STATE[chat_id] = {"step": "pastes_await_query"}
         send(chat_id, PASTES_PROMPT)
+        return
+    if text.startswith("/packages"):
+        STATE[chat_id] = {"step": "packages_await_query"}
+        send(chat_id, PACKAGES_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -12722,6 +12984,16 @@ def handle_message(msg):
                       "العامة…")
         try:
             card = pastes_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال البحث: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "packages_await_query":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ البحث في سجلّات الحزم "
+                      "العامة…")
+        try:
+            card = packages_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال البحث: {exc}"
         send_long(chat_id, card, MAIN_KB)
@@ -13200,6 +13472,9 @@ def handle_callback(cb):
     elif data == "pastes_card":
         STATE[chat_id] = {"step": "pastes_await_query"}
         send(chat_id, PASTES_PROMPT)
+    elif data == "packages_card":
+        STATE[chat_id] = {"step": "packages_await_query"}
+        send(chat_id, PACKAGES_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
