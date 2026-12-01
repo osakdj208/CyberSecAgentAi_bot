@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.54"
+BOT_VERSION = "v12.55"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -612,6 +612,19 @@ CATALOG_NOTE = (
     "بوسم «طالب #» وبصمة قصيرة من معرّفه — لا "
     "اسم مختلق ولا معرّف كامل — وصفّ المشاهد "
     "نفسه موسوم «(أنت)». "
+    "(51) سباق الإصلاح: مقارنة أول لقطة بأحدث لقطة "
+    "في سلسلة لقطات رادار المراقبة لنطاق واحد: ما "
+    "أُصلح (كان في الأولى وغاب عن الأخيرة)، وما "
+    "ظهر (أول ظهور له في الأخيرة نفسها)، وما زال "
+    "مفتوحاً مع تاريخ أول ظهور لكل نتيجة عبر "
+    "السلسلة كلها — فسطر «ما زال مفتوحاً منذ» "
+    "لأقدم نتيجة عالية مستمرة عمرٌ مقاس لا تخمين. "
+    "يحتاج لقطتين على الأقل، وبأقلّ منهما تقول "
+    "البطاقة كم لقطة توجد وكيف تُنشأ المزيد "
+    "(‎/watchcheck‎). قاعدة وصول موثّقة: اللقطات "
+    "قياس مشترك للنطاق، لكن السباق يُعرض لمالكي "
+    "مراقبته وللأدمن فقط — غيرهم يسمع «ليس في "
+    "رادارك» بلا أي عدّ أو محتوى. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2041,6 +2054,7 @@ MAIN_KB = kb([
     [("📡 رادار المراقبة", "watch_card")],
     [("🤝 درع المجتمع", "shield_card")],
     [("🏆 لوحة الشرف", "leaderboard_card")],
+    [("🏁 سباق الإصلاح", "fixrace_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -21219,6 +21233,155 @@ def leaderboard_card(viewer_id=None):
         "أسماء مختلقة ولا معرّفات كاملة.")
     return "\n".join(lines)
 
+# ---------------------------------------------------------------- v12.55
+# «سباق الإصلاح» (bot v12.55): the fix race — a
+# first-vs-latest comparison over the domain's
+# watch_snapshots series (v12.52). Fixed = present
+# in the FIRST snapshot, absent in the latest;
+# new = first seen in the latest snapshot itself;
+# persistent = in the latest and first seen
+# earlier, each carrying its first-seen date
+# across the whole series, so «ما زال مفتوحاً
+# منذ <date>» for the oldest persistent HIGH is
+# a measured age, not a guess. Needs >= 2
+# snapshots; with fewer, the card says exactly
+# how many exist and that /watchcheck creates
+# more. ACCESS RULE (decided and documented):
+# snapshots are a shared per-domain measurement,
+# but the race is shown only to the domain's
+# watch owner(s) and the admin — anyone else is
+# told the domain is not in their radar, and no
+# counts or contents leak.
+
+FIXRACE_PROMPT = (
+    "🏁 سباق الإصلاح: أرسل اسم نطاق مسجّل في "
+    "رادارك وله لقطتان على الأقل (مثال: "
+    "example.com) وسأقارن أول لقطة محفوظة بأحدثها: "
+    "ما أُصلح، وما ظهر، وما زال مفتوحاً منذ متى.")
+
+
+def fixrace_series(domain):
+    """All snapshots of the domain, oldest first."""
+    with db() as c:
+        rows = c.execute(
+            "SELECT ts, findings_json, score FROM"
+            " watch_snapshots WHERE domain=?"
+            " ORDER BY ts ASC", (domain,)).fetchall()
+    return [{"domain": domain, "ts": r["ts"],
+             "score": r["score"],
+             "findings": json.loads(
+                 r["findings_json"])} for r in rows]
+
+
+def fixrace_compare(domain):
+    """First-vs-latest over the snapshot series.
+    Returns None when fewer than 2 snapshots."""
+    series = fixrace_series(domain)
+    if len(series) < 2:
+        return None
+    first, latest = series[0], series[-1]
+    first_keys = {_watch_finding_key(f)
+                  for f in first["findings"]}
+    latest_by_key = {_watch_finding_key(f): f
+                     for f in latest["findings"]}
+    first_seen = {}
+    for snap in series:
+        for f in snap["findings"]:
+            k = _watch_finding_key(f)
+            if k not in first_seen:
+                first_seen[k] = snap["ts"]
+    rank = {_SEV_HIGH: 0, _SEV_MED: 1, _SEV_LOW: 2,
+            _SEV_INFO: 3}
+
+    def by_rank(items):
+        return sorted(
+            items,
+            key=lambda f: (rank.get(f["severity"], 4),
+                           f["title"]))
+
+    fixed = by_rank(
+        [f for f in first["findings"]
+         if _watch_finding_key(f) not in latest_by_key])
+    new = by_rank(
+        [f for k, f in latest_by_key.items()
+         if first_seen[k] >= latest["ts"]])
+    persistent = []
+    for k, f in latest_by_key.items():
+        if first_seen[k] < latest["ts"]:
+            item = dict(f)
+            item["since"] = first_seen[k]
+            persistent.append(item)
+    persistent = by_rank(persistent)
+    oldest_high = None
+    for item in persistent:
+        if item["severity"] == _SEV_HIGH and (
+                oldest_high is None
+                or item["since"]
+                < oldest_high["since"]):
+            oldest_high = item
+    return {"domain": domain, "count": len(series),
+            "first": first, "latest": latest,
+            "score_delta": latest["score"]
+            - first["score"],
+            "fixed": fixed, "new": new,
+            "persistent": persistent,
+            "oldest_high": oldest_high}
+
+
+def fixrace_card(user_id, text):
+    try:
+        domain = _watch_domain_or_error(text)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    owners = watch_owners(domain)
+    if user_id != ADMIN_ID and user_id not in owners:
+        return (f"❌ «{domain}» ليس في رادارك — سباق "
+                "الإصلاح يظهر لمالك المراقبة والأدمن "
+                "فقط. سجّله بـ /watch أولاً.")
+    series = fixrace_series(domain)
+    if len(series) < 2:
+        return (f"🏁 «{domain}»: توجد {len(series)} "
+                "لقطة محفوظة — السباق يحتاج لقطتين "
+                "على الأقل. خذ لقطة جديدة الآن بـ "
+                "/watchcheck ثم أرسل النطاق.")
+    cmp_ = fixrace_compare(domain)
+    lines = [
+        f"🏁 سباق الإصلاح — {domain}",
+        f"من {_watch_fmt_ts(cmp_['first']['ts'])} "
+        f"إلى {_watch_fmt_ts(cmp_['latest']['ts'])}"
+        f" — {cmp_['count']} لقطات",
+        f"الدرجة: {cmp_['first']['score']} ← "
+        f"{cmp_['latest']['score']}/100 "
+        f"({cmp_['score_delta']:+d})"]
+
+    def block(title, items, icon, since=False):
+        lines.append(f"\n{icon} {title} "
+                     f"({len(items)}):")
+        if not items:
+            lines.append("  لا شيء.")
+            return
+        for f in items[:_WATCH_DIFF_CAP]:
+            line = _watch_finding_line(f)
+            if since:
+                line += (f" — مفتوح منذ "
+                         f"{_watch_fmt_ts(f['since'])}")
+            lines.append(line)
+        extra = len(items) - _WATCH_DIFF_CAP
+        if extra > 0:
+            lines.append(f"  …و{extra} أخرى.")
+
+    block("أُصلح منذ أول لقطة", cmp_["fixed"], "✅")
+    block("ظهر منذ أول لقطة", cmp_["new"], "🆕")
+    block("ما زال مفتوحاً", cmp_["persistent"], "📌",
+          since=True)
+    oh = cmp_["oldest_high"]
+    if oh:
+        lines.append(
+            f"\n⏳ أقدم نتيجة عالية مستمرة: "
+            f"{oh['title']} — ما زالت مفتوحة منذ "
+            f"{_watch_fmt_ts(oh['since'])}.")
+    return "\n".join(lines)
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user = msg.get("from", {})
@@ -21261,6 +21424,16 @@ def handle_message(msg):
     if text.startswith("/leaderboard"):
         send(chat_id, leaderboard_card(user.get("id")),
              MAIN_KB)
+        return
+    if text.startswith("/fixrace"):
+        arg = text[len("/fixrace"):].strip()
+        if arg:
+            send(chat_id, fixrace_card(
+                user.get("id"), arg), MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "fixrace_await_domain"}
+            send(chat_id, FIXRACE_PROMPT)
         return
     if text.startswith("/tls"):
         STATE[chat_id] = {"step": "tls_await_host"}
@@ -22037,6 +22210,11 @@ def handle_message(msg):
             card = f"❌ تعذّر إكمال الإحصاء: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
+    if state and state["step"] == "fixrace_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, fixrace_card(
+            user.get("id"), text), MAIN_KB)
+        return
     if state and state["step"] == "report_await_url":
         STATE.pop(chat_id, None)
         send(chat_id, shield_report_card(
@@ -22719,6 +22897,9 @@ def handle_callback(cb):
     elif data == "leaderboard_card":
         send(chat_id, leaderboard_card(user.get("id")),
              MAIN_KB)
+    elif data == "fixrace_card":
+        STATE[chat_id] = {"step": "fixrace_await_domain"}
+        send(chat_id, FIXRACE_PROMPT)
     elif data.startswith(("shield_ok:", "shield_no:")):
         send(chat_id, shield_decision_callback(
             chat_id, data, user.get("id")))
