@@ -56,7 +56,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.39"
+BOT_VERSION = "v12.40"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -382,6 +382,16 @@ CATALOG_NOTE = (
     "و404/410 «ميت فعلاً»، وفشل الاتصال «تعذّر "
     "قياسه» لا يُحكم به. قسم أيضاً في تقرير "
     "الانكشاف الشامل للمضيف الرئيسي. "
+    "(36) ظلال DNS: ثلاثة فحوص على أسماء النطاق "
+    "في شهاداته العامة (حتى 25 اسماً): مضيفات شبح "
+    "لا تحلّ في DNS اليوم، وسجلات CNAME معلّقة "
+    "هدفها غير موجود أصلاً (NXDOMAIN أو بلا عنوان "
+    "— مكمّلة لفحص الاستيلاء الذي يسأل عن الادّعاء "
+    "لا الوجود)، وأسماء تحلّ إلى عناوين خاصة/داخلية "
+    "في DNS عام (تسريب بنية). حكم الموت يشترط "
+    "دليل حالة DNS، وفشل الاستعلام «تعذّر تحقق» "
+    "لا يُحكم به. بطاقة مستقلة وأقسام في تقرير "
+    "الانكشاف الشامل. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -1760,6 +1770,7 @@ MAIN_KB = kb([
     [("🛡️ تدقيق CSRF والجلسات", "csrf_card")],
     [("🪦 شهادات الشبح", "ghostcerts_card")],
     [("🧟 واجهات الزومبي", "zombie_card")],
+    [("🌑 ظلال DNS", "shadows_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -8892,7 +8903,7 @@ _EXPOSURE_CATEGORY_CAPS = {"secrets": 40, "exposed": 40,
                            "errors": 20, "buckets": 20,
                            "apimap": 20, "twins": 20,
                            "cve": 20, "certnames": 20,
-                           "zombie": 20}
+                           "zombie": 20, "shadows": 20}
 _EXPOSURE_CATEGORY_LABELS = {
     "secrets": "كشف المفاتيح", "exposed": "الملفات المكشوفة",
     "headers": "الترويسات وCORS/CSP", "ghleaks": "تسرّبات GitHub",
@@ -8911,6 +8922,7 @@ _EXPOSURE_CATEGORY_LABELS = {
     "dnsmx": "سجلات MX المعلّقة",
     "certnames": "أسماء داخلية في الشهادات",
     "zombie": "واجهات الزومبي",
+    "shadows": "ظلال DNS",
     "reputation": "سمعة النطاق في قوائم الحظر"}
 _EXPOSURE_HOST_PRIORITY = (
     "www", "api", "app", "portal", "admin", "mail", "auth",
@@ -10161,6 +10173,92 @@ def exposure_build(domain, deps=None):
                 "شخص — أبقِ الشهادات الداخلية على جهة "
                 "إصدار داخلية، واعتبر أي نظام بهذه "
                 "الأسماء معروفاً للمهاجمين.")
+
+    # DNS shadows (v12.40): ghost hosts, dangling
+    # CNAME targets and private addresses in public
+    # DNS — over ALL certificated names (<=25), not
+    # just the <=9 probed hosts. Entries already
+    # fetched; no second crt.sh query. Distinct from
+    # takeover (v12.15): existence, not claimedness.
+    if over_budget():
+        note_component("shadows", domain, False,
+                       budget_error)
+    elif discovery_failed:
+        note_component("shadows", domain, False,
+                       "تعذّر الاستعلام من crt.sh")
+    else:
+        doh_raw_fn = deps.get("doh_raw")
+        if doh_raw_fn is None and deps.get("doh_query"):
+            doh_raw_fn = _doh_raw_from_plain(
+                deps["doh_query"])
+        try:
+            sres = shadows_collect(domain, doh=doh_raw_fn,
+                                   entries=entries)
+        except Exception as exc:
+            sres = {"ok": False,
+                    "error": type(exc).__name__}
+        if not sres.get("ok"):
+            note_component("shadows", domain, False,
+                           "تعذّرت استعلامات DNS للظلال")
+        else:
+            snotes = [
+                f"فُحص {len(sres['checked'])} اسماً من "
+                f"الشهادات (من {sres['names_total']})"]
+            if sres["unknown"]:
+                snotes.append(
+                    f"تعذّر التحقق من {sres['unknown']} "
+                    "قياساً — لم يُحكم به")
+            if sres["unchecked"]:
+                snotes.append(
+                    f"{sres['unchecked']} اسماً فوق حدّ "
+                    "فحص الظلال — لم يُفحص")
+            note_component("shadows", domain, True,
+                           notes=snotes)
+            if sres["ghosts"]:
+                shown = "، ".join(
+                    sres["ghosts"][:15])
+                if len(sres["ghosts"]) > 15:
+                    shown += (f" — و{len(sres['ghosts']) - 15}"
+                              " أخرى")
+                add_finding(
+                    "shadows", domain, _SEV_LOW,
+                    "مضيفات شبح: أسماء في الشهادات لا "
+                    "تحلّ في DNS",
+                    "سجلّات الشهادات + DNS-over-HTTPS",
+                    f"الأسماء: {shown}",
+                    "نظّف دورة حياة الأسماء: أسماء ميتة "
+                    "ما زالت في شهاداتك وسجلّاتك ترسم "
+                    "خريطة بنية هجرتها لأي قارئ — احذف "
+                    "سجلّاتها ووثّق ما أبقيته عمداً.")
+            for item in sres["dangling"][:10]:
+                reason = ("NXDOMAIN — الاسم غير موجود "
+                          "أصلاً"
+                          if item["reason"] == "nxdomain"
+                          else "الهدف لا يحلّ إلى أي "
+                               "عنوان")
+                add_finding(
+                    "shadows", domain, _SEV_MED,
+                    f"سجل CNAME معلّق: {item['name']} "
+                    f"← {item['target']}",
+                    "سجلات DNS العامة عبر "
+                    "DNS-over-HTTPS",
+                    f"الهدف {item['target']}: {reason}",
+                    "احذف السجلّ المعلّق أو صحّح هدفه "
+                    "إلى خدمة تملكها وتعمل — الاسم يخدم "
+                    "لا شيء اليوم، وهدفاً غير موجود قد "
+                    "يحجزه غيرك غداً فيرث ثقة الاسم.")
+            for item in sres["private"][:10]:
+                add_finding(
+                    "shadows", domain, _SEV_LOW,
+                    f"DNS عام يجيب بعنوان خاص: "
+                    f"{item['name']}",
+                    "سجلات DNS العامة عبر "
+                    "DNS-over-HTTPS",
+                    "العناوين: " + "، ".join(item["ips"]),
+                    "انقل هذه الأسماء إلى DNS داخلي "
+                    "(split-horizon) أو احذفها من العام "
+                    "— العناوين الداخلية المنشورة ترسم "
+                    "خريطة شبكتك الداخلية لأي قارئ.")
 
     # domain blocklist reputation (v12.15)
     if over_budget():
@@ -15858,6 +15956,257 @@ def zombie_card_lookup(text, fetch=None):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.40
+# DNS shadows (bot v12.40): three census-and-compare
+# checks over the domain's certificated names and
+# public DNS answers. (1) GHOST HOSTS: names in the
+# domain's certificates (<=25 checked — beyond the
+# exposure report's <=9 probed hosts) that resolve
+# nowhere today. (2) DANGLING RECORDS: names whose
+# CNAME target does not exist at all (NXDOMAIN) or
+# resolves to nothing — the complement of the v12.15
+# takeover check: takeover asks «is the target an
+# unclaimed provider service?», this asks «does the
+# target exist at all?». (3) PRIVATE ANSWERS: public
+# DNS answering A/AAAA with internal addresses —
+# RFC1918, loopback, link-local, CGNAT shared
+# space, IPv6 ULA, unspecified — internal
+# addressing published to the world. The set is an
+# explicit network list: documentation ranges
+# (TEST-NET-1/2/3, 2001:db8::) are deliberately NOT
+# in it — a name pointing at one is broken, but it
+# leaks no internal structure, and the codebase's
+# fixtures use TEST-NET as the public stand-in. One resolution
+# pass per name feeds all three checks; any lookup
+# failure makes that name «تعذّر التحقق» for the
+# affected check — never judged. A death verdict
+# additionally needs DNS STATUS evidence (NXDOMAIN
+# or NOERROR): a status-less adapter (the report's
+# plain doh_query path) degrades names to
+# unverifiable instead of dead — answers alone still
+# prove «alive». MX dead hosts are v12.35's and are
+# NOT duplicated here.
+
+_SHADOWS_MAX_CHECKED = 25
+_SHADOWS_MAX_SHOWN = 15
+
+
+def _shadows_names(domain, entries):
+    """In-domain certificated names, sorted — the
+    shadow check's working set (before the cap)."""
+    _census, coverage = ghostcerts_census(entries)
+    names = set()
+    for name in coverage:
+        if name != domain and \
+                not name.endswith("." + domain):
+            continue
+        try:
+            validate_host(name)
+        except ValueError:
+            continue
+        names.add(name)
+    return sorted(names)
+
+
+def _shadows_state(a, aaaa, cname):
+    """Ghost state from three already-fetched raw DoH
+    answers — the ghostcerts_resolve semantics: alive
+    on any answer; dead only when all three answered
+    (NOERROR/NXDOMAIN) empty; anything else unknown."""
+    answered = True
+    for res in (a, aaaa, cname):
+        if res is None:
+            return "unknown"
+        if res.get("answers"):
+            return "alive"
+        if res.get("status") not in (0, 3):
+            answered = False
+    return "dead" if answered else "unknown"
+
+
+_SHADOWS_PRIVATE_NETS = tuple(
+    ipaddress.ip_network(n) for n in (
+        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+        "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10",
+        "0.0.0.0/8", "::1/128", "fe80::/10",
+        "fc00::/7", "::/128"))
+
+
+def _shadows_private_ips(*answer_lists):
+    """Internal-address IP literals among A/AAAA
+    answer data strings (CNAME hops inside an answer
+    are hostnames, not IPs — skipped by the parser).
+    Membership in the documented internal network
+    list decides — documentation ranges are not in
+    it, by the decision in this section's header."""
+    out = []
+    for answers in answer_lists:
+        for data in answers or []:
+            try:
+                ip = ipaddress.ip_address(
+                    str(data).strip())
+            except ValueError:
+                continue
+            if any(ip in net
+                   for net in _SHADOWS_PRIVATE_NETS) \
+                    and str(ip) not in out:
+                out.append(str(ip))
+    return out
+
+
+def _shadows_target_state(target, doh):
+    """A CNAME target's existence -> 'ok' | 'dangling'
+    | 'unknown', with the dangling reason. Dangling
+    requires answered evidence: A and AAAA both
+    answered, no address and no further CNAME
+    anywhere — NXDOMAIN on both is 'nxdomain',
+    answered-but-empty is 'no-address'."""
+    a = doh(target, "A")
+    aaaa = doh(target, "AAAA")
+    cname = doh(target, "CNAME")
+    if a is None or aaaa is None or cname is None:
+        return "unknown", None
+    if a.get("answers") or aaaa.get("answers") \
+            or cname.get("answers"):
+        return "ok", None
+    statuses = (a.get("status"), aaaa.get("status"))
+    if all(s in (0, 3) for s in statuses):
+        if statuses == (3, 3):
+            return "dangling", "nxdomain"
+        return "dangling", "no-address"
+    return "unknown", None
+
+
+def shadows_collect(text, crtsh_entries=None, doh=None,
+                    entries=None):
+    """Structured DNS-shadows scan — the data behind
+    shadows_card_lookup and the /exposure sections:
+    {ok, domain, names_total, checked, unchecked,
+    ghosts, dangling, private, unknown} on success;
+    {ok: False, text} when crt.sh failed (entries not
+    supplied). One A/AAAA/CNAME pass per checked name
+    feeds all three checks."""
+    if doh is None:
+        doh = _doh_raw
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urllib.parse.urlparse(raw).hostname or ""
+    try:
+        domain = validate_host(raw)
+    except ValueError as exc:
+        return {"ok": False, "text": f"❌ {exc}"}
+    if entries is None:
+        if crtsh_entries is None:
+            crtsh_entries = _crtsh_entries
+        entries = crtsh_entries(domain)
+        if entries is None:
+            return {"ok": False,
+                    "text": "❌ تعذّر الاستعلام من crt.sh "
+                            "الآن — لا حكم على الظلال؛ "
+                            "غياب الردّ ليس غياب أسماء. "
+                            "أعد المحاولة لاحقاً."}
+    names = _shadows_names(domain, entries)
+    checked = names[:_SHADOWS_MAX_CHECKED]
+    ghosts, dangling, private = [], [], []
+    unknown = 0
+    for name in checked:
+        a = doh(name, "A")
+        aaaa = doh(name, "AAAA")
+        cname = doh(name, "CNAME")
+        state = _shadows_state(a, aaaa, cname)
+        if state == "dead":
+            ghosts.append(name)
+        elif state == "unknown":
+            unknown += 1
+        ips = _shadows_private_ips(
+            (a or {}).get("answers"),
+            (aaaa or {}).get("answers"))
+        if ips:
+            private.append({"name": name, "ips": ips})
+        for target_raw in (cname or {}).get("answers") or []:
+            target = str(target_raw).strip() \
+                .rstrip(".").lower()
+            if not target or target == name:
+                continue
+            tstate, reason = _shadows_target_state(
+                target, doh)
+            if tstate == "dangling":
+                dangling.append({"name": name,
+                                 "target": target,
+                                 "reason": reason})
+            elif tstate == "unknown" and state != "unknown":
+                unknown += 1
+            break
+    return {"ok": True, "domain": domain,
+            "names_total": len(names), "checked": checked,
+            "unchecked": len(names) - len(checked),
+            "ghosts": ghosts, "dangling": dangling,
+            "private": private, "unknown": unknown}
+
+
+def shadows_card_lookup(text, crtsh_entries=None,
+                        doh=None):
+    """DNS shadows card: ghost hosts, dangling CNAME
+    records and private addresses in public DNS — three
+    measured checks over the domain's certificated
+    names, each with its own honest zero."""
+    res = shadows_collect(text, crtsh_entries=crtsh_entries,
+                          doh=doh)
+    if not res["ok"]:
+        return res["text"]
+    lines = [f"🌑 ظلال DNS — {res['domain']}"]
+    lines.append(f"  الأسماء في الشهادات: "
+                 f"{res['names_total']} — فُحص "
+                 f"{len(res['checked'])}")
+    if res["unchecked"]:
+        lines.append(f"  …و{res['unchecked']} اسماً فوق "
+                     f"حدّ الفحص ({_SHADOWS_MAX_CHECKED}) "
+                     "— لم يُفحص.")
+    if res["unknown"]:
+        lines.append(f"  تعذّر التحقق من "
+                     f"{res['unknown']} قياساً (فشلت "
+                     "استعلامات DNS) — لم يُحكم به.")
+    lines.append("\n👻 مضيفات شبح (في الشهادات، لا تحلّ "
+                 "في DNS اليوم):")
+    if not res["ghosts"]:
+        lines.append("  ✅ لا مضيفات شبح بين الأسماء "
+                     "المفحوصة.")
+    for name in res["ghosts"][:_SHADOWS_MAX_SHOWN]:
+        lines.append(f"  👻 {name}")
+    if len(res["ghosts"]) > _SHADOWS_MAX_SHOWN:
+        lines.append(f"  …و{len(res['ghosts']) - _SHADOWS_MAX_SHOWN} "
+                     "أخرى لم تُعرض.")
+    lines.append("\n🔗 سجلات معلّقة (CNAME إلى هدف غير "
+                 "موجود أصلاً):")
+    if not res["dangling"]:
+        lines.append("  ✅ لا سجلات معلّقة بين الأسماء "
+                     "المفحوصة.")
+    for item in res["dangling"][:_SHADOWS_MAX_SHOWN]:
+        reason = ("NXDOMAIN — الاسم غير موجود"
+                  if item["reason"] == "nxdomain"
+                  else "الهدف لا يحلّ إلى أي عنوان")
+        lines.append(f"  🔗 {item['name']} ← "
+                     f"{item['target']} ({reason})")
+    lines.append("\n🏠 عناوين خاصة في DNS عام (تسريب "
+                 "بنية داخلية):")
+    if not res["private"]:
+        lines.append("  ✅ لا أسماء تحلّ إلى عناوين "
+                     "خاصة/داخلية.")
+    for item in res["private"][:_SHADOWS_MAX_SHOWN]:
+        lines.append(f"  🏠 {item['name']} ← "
+                     + "، ".join(item["ips"]))
+    lines.append(
+        "\nملاحظة: فرق مقصود عن فحص الاستيلاء (v12.15): "
+        "الاستيلاء يسأل إن كان هدف السجلّ خدمة مزوّد لم "
+        "تُدّعَ بعد؛ الظلال تسأل إن كان الهدف موجوداً "
+        "أصلاً. والسجلّ المعلّق خطر مزدوج: الاسم يخدم "
+        "لا شيء اليوم، وقد يحجز غيرك هدفه غداً فيرث "
+        "الثقة بالاسم. العنوان الخاص في DNS عام يرسم "
+        "لأي قارئ خريطة شبكتك الداخلية. القياس من "
+        "سجلّات الشهادات العامة واستعلامات DNS فقط.")
+    return "\n".join(lines)
+
+
 CSRF_PROMPT = ("🛡️ تدقيق CSRF والجلسات: أرسل اسم النطاق "
                "أو رابط الصفحة (مثال: example.com) وسأقرأ "
                "النماذج من HTML المخدوم فعلياً — الرئيسية "
@@ -16015,6 +16364,16 @@ PACKAGES_PROMPT = ("📦 حزم باسم العلامة: أرسل اسم علا�
                    "مراجعتك — الوجود وحده لا يثبت "
                    "الانتحال.\nالقيم السرّية تظهر مقنّعة "
                    "ولا تُخزَّن ولا تُجرَّب.")
+SHADOWS_PROMPT = ("🌑 ظلال DNS: أرسل اسم النطاق "
+                  "(مثال: example.com) وسأفحص أسماءه "
+                  "في الشهادات العامة (حتى 25) بثلاثة "
+                  "فحوص: مضيفات شبح لا تحلّ في DNS "
+                  "اليوم، وسجلات CNAME معلّقة هدفها "
+                  "غير موجود أصلاً، وأسماء تحلّ إلى "
+                  "عناوين خاصة داخلية منشورة للعالم.\n"
+                  "قياس من سجلّات عامة وDNS فقط — "
+                  "وفشل أي استعلام يُعلن «تعذّر "
+                  "تحقق» ولا يُحكم به.")
 ZOMBIE_PROMPT = ("🧟 واجهات الزومبي: أرسل اسم النطاق "
                  "أو رابط الصفحة (مثال: example.com) "
                  "وسأستخرج أجيال واجهات API من الكود "
@@ -16242,6 +16601,10 @@ def handle_message(msg):
     if text.startswith("/zombie"):
         STATE[chat_id] = {"step": "zombie_await_domain"}
         send(chat_id, ZOMBIE_PROMPT)
+        return
+    if text.startswith("/shadows"):
+        STATE[chat_id] = {"step": "shadows_await_domain"}
+        send(chat_id, SHADOWS_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -16746,6 +17109,17 @@ def handle_message(msg):
             card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
+    if state and state["step"] == "shadows_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ فحص ظلال DNS: أسماء "
+                      "الشهادات وحلّها وسجلاتها "
+                      "المعلّقة…")
+        try:
+            card = shadows_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
     if state and state["step"] == "archive_await_domain":
         STATE.pop(chat_id, None)
         send(chat_id, "🔎 جارٍ البحث في أرشيف الإنترنت عن نسخ "
@@ -17241,6 +17615,9 @@ def handle_callback(cb):
     elif data == "zombie_card":
         STATE[chat_id] = {"step": "zombie_await_domain"}
         send(chat_id, ZOMBIE_PROMPT)
+    elif data == "shadows_card":
+        STATE[chat_id] = {"step": "shadows_await_domain"}
+        send(chat_id, SHADOWS_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
