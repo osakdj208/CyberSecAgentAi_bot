@@ -636,7 +636,10 @@ class ReportCompositionTest(unittest.TestCase):
         data = bot.exposure_build("example.com", deps=deps)
         failed = {(c["category"]) for c in
                   data["failed_components"]}
-        self.assertEqual(failed, {"ghleaks", "archive"})
+        # v12.41: the undead section rides the same CDX
+        # fetch, so it honestly fails alongside archive
+        self.assertEqual(failed, {"ghleaks", "archive",
+                                  "undead"})
         self.assertTrue(data["partial"])
         self.assertEqual(data["score"], 100)
         text = bot.exposure_report("example.com", deps=deps)
@@ -685,7 +688,7 @@ class ExposureWiringTest(unittest.TestCase):
         self.assertIn("exposure_report", callbacks)
 
     def test_version_bumped(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.40")
+        self.assertEqual(bot.BOT_VERSION, "v12.41")
 
     def test_catalog_item_27(self):
         self.assertIn("(27) تقرير الانكشاف الشامل",
