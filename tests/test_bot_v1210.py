@@ -259,7 +259,7 @@ class WiringTest(unittest.TestCase):
         self.assertIn("headers_card", callbacks)
 
     def test_version_bumped(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.49")
+        self.assertEqual(bot.BOT_VERSION, "v12.50")
 
     def test_command_sets_state(self):
         sent = []
