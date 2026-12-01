@@ -50,7 +50,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.23"
+BOT_VERSION = "v12.24"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1484,6 +1484,7 @@ MAIN_KB = kb([
     [("🔗 كاشف الروابط", "link_check")],
     [("💬 محلّل الرسائل", "scam_check")],
     [("🔑 كشف اختراق كلمات المرور", "pwned_check")],
+    [("🪣 الدلاء السحابية", "buckets_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -8218,7 +8219,7 @@ _EXPOSURE_CATEGORY_CAPS = {"secrets": 40, "exposed": 40,
                            "headers": 30, "ghleaks": 20,
                            "archive": 20, "tls": 20, "email": 20,
                            "takeover": 30, "reputation": 20,
-                           "errors": 20}
+                           "errors": 20, "buckets": 20}
 _EXPOSURE_CATEGORY_LABELS = {
     "secrets": "كشف المفاتيح", "exposed": "الملفات المكشوفة",
     "headers": "الترويسات وCORS/CSP", "ghleaks": "تسرّبات GitHub",
@@ -8229,6 +8230,7 @@ _EXPOSURE_CATEGORY_LABELS = {
     "discovery": "اكتشاف النطاقات الفرعية",
     "hostip": "ملكية المضيف وسمعة عنوانه",
     "takeover": "الاستيلاء على النطاقات الفرعية",
+    "buckets": "الدلاء السحابية المكشوفة",
     "dnssec": "أسرار DNS وانتهاء الشهادات",
     "reputation": "سمعة النطاق في قوائم الحظر"}
 _EXPOSURE_HOST_PRIORITY = (
@@ -8590,8 +8592,8 @@ def exposure_build(domain, deps=None):
     gh_sg_fetch, gh_grep_fetch, archive_cdx_fetch,
     archive_avail_fetch, archive_cap_fetch, tls_probe,
     tech_fetch, email_data, doh_query, doh_txt, ip_light,
-    takeover_fetch, cert_light, errors_fetch, clock,
-    budget."""
+    takeover_fetch, cert_light, errors_fetch, buckets_fetch,
+    clock, budget."""
     deps = deps or {}
     clock = deps.get("clock", time.time)
     budget = deps.get("budget", _EXPOSURE_TIME_BUDGET)
@@ -8989,6 +8991,50 @@ def exposure_build(domain, deps=None):
                     f"مجسّ «{item['source']}» — "
                     f"{eres['base']}",
                     item["evidence"], item["fix"])
+
+    # cloud buckets (v12.24, main domain only): candidate
+    # names are derived from the DOMAIN, not per host.
+    if over_budget():
+        note_component("buckets", host, False, budget_error)
+    else:
+        try:
+            bres = buckets_collect(
+                domain, fetch=deps.get("buckets_fetch"))
+        except Exception as exc:
+            bres = {"ok": False,
+                    "error": type(exc).__name__}
+        if not bres.get("ok"):
+            note_component("buckets", host, False,
+                           "تعذّبت مجسّات الدلاء")
+        else:
+            bnotes = []
+            if bres["counts"].get("unknown"):
+                bnotes.append(
+                    f"تعذّر الحكم على "
+                    f"{bres['counts']['unknown']} مجسّاً — "
+                    "نتيجة هذا المكوّن جزئية")
+            total_probes = sum(bres["checked"].values())
+            bnotes.append(
+                f"فُحص {total_probes} مجسّاً لأسماء مشتقة "
+                f"من «{bres['label']}» على S3 وGCS وAzure")
+            note_component("buckets", host, True,
+                           notes=bnotes)
+            for item in bres["results"]:
+                if item["status"] == "listable":
+                    add_finding(
+                        "buckets", host, _SEV_HIGH,
+                        f"دلو تخزين مفتوح الإدراج علناً "
+                        f"({item['platform']})",
+                        item["name"],
+                        f"ملفات ظاهرة في أول صفحة إدراج: "
+                        f"{item['count']} (أسماء الملفات لا "
+                        "تُعرض أبداً)",
+                        _BUCKETS_FIX_PUBLIC)
+                elif item["status"] in ("private", "exists"):
+                    infos.append(
+                        f"🪣 {item['platform']}: "
+                        f"«{item['name']}» موجود ومغلق — "
+                        "معلومة فقط")
 
     # DNS TXT secrets + certificate expiry (v12.15)
     if over_budget():
@@ -11070,6 +11116,330 @@ def pwned_card(password, fetch=None):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.24
+# Cloud storage buckets (bot v12.24): from ONE domain the bot
+# derives a bounded list of candidate bucket names (<=40) and
+# probes each name's existence/exposure STATUS on the three
+# big object stores with plain HTTPS requests. STATUS ONLY:
+# for a publicly listable bucket the card reports that it is
+# listable plus the NUMBER of entries on the first listing
+# page — object names are never rendered and no object is
+# ever fetched. Measured semantics (live, from the build
+# egress, 2026-12-01): S3 answers 200+ListBucketResult XML
+# for a public listing, 403 for an existing private bucket,
+# 404 NoSuchBucket for an absent one, and 301 (with the
+# region endpoint in the body) for a bucket living in
+# another region — the interpreter re-probes that endpoint
+# once. GCS answers the same XML semantics (200 listing /
+# 403 private / 404 NoSuchBucket). Azure Blob storage
+# account names cannot contain hyphens, so only the
+# conforming flattened subset is probed; an Azure account
+# answers ANY HTTP status when it exists and does not
+# resolve/connect at all when it does not — so Azure claims
+# stay at the «حساب موجود/غير موجود» level and container
+# exposure is never inferred. Candidate names are guesses:
+# the honest-zero line and the footer both say that finding
+# nothing proves nothing about names not generated.
+
+_BUCKETS_TIMEOUT = 10
+_BUCKETS_SOFT_DEADLINE = 150    # seconds per collect; probes
+                                # past it are «تعذّر الحكم»
+_BUCKETS_MAX_CANDIDATES = 40
+_BUCKETS_MAX_BODY = 262144      # 256 KB read cap per probe
+_BUCKETS_MAX_SHOWN_PRIVATE = 10
+_BUCKETS_WORDS = ("backup", "backups", "assets", "uploads",
+                  "files", "data", "media", "static", "images",
+                  "docs", "dev", "staging", "prod", "app",
+                  "web", "storage", "archive", "logs")
+_BUCKETS_CONCAT_WORDS = _BUCKETS_WORDS[:11]
+_BUCKETS_PREFIX_WORDS = _BUCKETS_WORDS[:9]
+_AZURE_NAME_RE = re.compile(r"^[a-z0-9]{3,24}$")
+
+_BUCKETS_FIX_PUBLIC = (
+    "أغلق الإدراج العام فوراً: فعّل حظر الوصول العام "
+    "(Public Access Block في S3 / إلغاء الإدراج العام في "
+    "GCS) وراجع سياسة الدلو وقوائم ACL — أي شخص في العالم "
+    "يستطيع الآن تعداد ملفاتك وتنزيلها بلا أي حساب، وراجع "
+    "سجلّات الوصول بحثاً عن قراءات غريبة.")
+
+
+def buckets_candidates(label):
+    """Bounded candidate bucket names from one registrable
+    label: the label itself, hyphenated suffix variants for
+    the documented word set, concatenated variants for the
+    most common words, and hyphenated prefix variants —
+    deduped, order-stable, hard-capped at
+    _BUCKETS_MAX_CANDIDATES."""
+    label = (label or "").strip().lower()
+    out, seen = [], set()
+
+    def add(name):
+        if (name and name not in seen
+                and len(out) < _BUCKETS_MAX_CANDIDATES):
+            seen.add(name)
+            out.append(name)
+
+    add(label)
+    for word in _BUCKETS_WORDS:
+        add(f"{label}-{word}")
+    for word in _BUCKETS_CONCAT_WORDS:
+        add(f"{label}{word}")
+    for word in _BUCKETS_PREFIX_WORDS:
+        add(f"{word}-{label}")
+    return out
+
+
+def buckets_azure_candidates(candidates):
+    """The Azure-conforming subset: account names are 3–24
+    lowercase alphanumerics with NO hyphens, so hyphenated
+    candidates are flattened (a company that cannot use the
+    hyphen registers the flat form) and filtered by the
+    naming rule; deduped, order-stable."""
+    out, seen = [], set()
+    for name in candidates:
+        flat = (name or "").replace("-", "")
+        if _AZURE_NAME_RE.match(flat) and flat not in seen:
+            seen.add(flat)
+            out.append(flat)
+    return out
+
+
+class _BucketsNoRedirect(urllib.request.HTTPRedirectHandler):
+    """Redirects are evidence here (an S3 301 names the
+    bucket's region), never something to follow blindly."""
+
+    def redirect_request(self, req, fp, code, msg, headers,
+                         newurl):
+        return None
+
+
+def _buckets_fetch(url):
+    """One plain HTTPS probe -> {"status": int|None,
+    "body": str, "error": str|None}. HTTP statuses are DATA
+    (never raised); only transport failures set error."""
+    req = urllib.request.Request(
+        url, headers={"User-Agent": _BROWSER_UA})
+    opener = urllib.request.build_opener(_BucketsNoRedirect())
+    try:
+        with opener.open(req, timeout=_BUCKETS_TIMEOUT) as resp:
+            return {"status": getattr(resp, "status", None)
+                    or getattr(resp, "code", None),
+                    "body": resp.read(_BUCKETS_MAX_BODY).decode(
+                        "utf-8", "replace"),
+                    "error": None}
+    except urllib.error.HTTPError as exc:
+        try:
+            body = exc.read(_BUCKETS_MAX_BODY).decode(
+                "utf-8", "replace")
+        except Exception:
+            body = ""
+        return {"status": exc.code, "body": body,
+                "error": None}
+    except Exception as exc:
+        return {"status": None, "body": "",
+                "error": type(exc).__name__}
+
+
+def _buckets_count_entries(body):
+    """Entries on the first listing page — a COUNT only.
+    Object names in the XML are never extracted anywhere."""
+    return (body or "").count("<Contents>")
+
+
+def buckets_interpret_s3(name, res, fetch=None, _depth=0):
+    """S3 probe result -> {"status", "count", "note"} with
+    status in listable|private|absent|unknown. A 301 names
+    the region endpoint in its body; it is re-probed ONCE
+    and judged by the same rules."""
+    if res.get("error") or res.get("status") is None:
+        return {"status": "unknown", "count": None,
+                "note": "تعذّر الوصول إلى S3"}
+    status, body = res["status"], res.get("body") or ""
+    if status == 200 and "<ListBucketResult" in body:
+        return {"status": "listable",
+                "count": _buckets_count_entries(body),
+                "note": ""}
+    if status == 403:
+        return {"status": "private", "count": None, "note": ""}
+    if status == 404:
+        if "NoSuchBucket" in body:
+            return {"status": "absent", "count": None,
+                    "note": ""}
+        return {"status": "unknown", "count": None,
+                "note": "ردّ 404 بلا توقيع NoSuchBucket"}
+    if status == 301:
+        match = re.search(r"<Endpoint>([^<]+)</Endpoint>",
+                          body)
+        if match and fetch is not None and _depth == 0:
+            endpoint = match.group(1).strip()
+            again = buckets_interpret_s3(
+                name, fetch(f"https://{endpoint}/"),
+                fetch, _depth=1)
+            if again["status"] in ("listable", "private"):
+                again["note"] = f"المنطقة: {endpoint}"
+                return again
+        return {"status": "private", "count": None,
+                "note": "موجود في منطقة أخرى (301)"}
+    return {"status": "unknown", "count": None,
+            "note": f"ردّ غير متوقّع: {status}"}
+
+
+def buckets_interpret_gcs(name, res):
+    """GCS probe result -> {"status", "count", "note"}:
+    the XML API answers a public listing with 200, a
+    private bucket with 403, and an absent one with
+    404 NoSuchBucket."""
+    if res.get("error") or res.get("status") is None:
+        return {"status": "unknown", "count": None,
+                "note": "تعذّر الوصول إلى GCS"}
+    status, body = res["status"], res.get("body") or ""
+    if status == 200 and "<ListBucketResult" in body:
+        return {"status": "listable",
+                "count": _buckets_count_entries(body),
+                "note": ""}
+    if status == 403:
+        return {"status": "private", "count": None, "note": ""}
+    if status == 404:
+        return {"status": "absent", "count": None, "note": ""}
+    return {"status": "unknown", "count": None,
+            "note": f"ردّ غير متوقّع: {status}"}
+
+
+def buckets_interpret_azure(name, res):
+    """Azure probe result -> {"status", "count", "note"}
+    with status in exists|absent|unknown ONLY: an existing
+    storage account answers some HTTP status at its service
+    root, a nonexistent one does not resolve/connect at
+    all. Container-level exposure is never inferred."""
+    if res.get("error") or res.get("status") is None:
+        return {"status": "absent", "count": None,
+                "note": "لا استجابة — لا حساب بهذا الاسم "
+                        "على الأرجح"}
+    return {"status": "exists", "count": None,
+            "note": f"أجاب HTTP {res['status']}"}
+
+
+def buckets_collect(domain, fetch=None, clock=None):
+    """Probe the derived candidate names on S3, GCS and
+    Azure -> {"ok", "domain", "label", "results", "counts",
+    "checked"}. results holds only NON-absent verdicts
+    (listable/private/exists/unknown); counts tallies every
+    verdict per platform run. Probes past the soft deadline
+    are recorded as unknown, never skipped silently."""
+    fetch = fetch or _buckets_fetch
+    clock = clock or time.time
+    started = clock()
+    parts = (domain or "").split(".")
+    label = parts[-2] if len(parts) >= 2 else (parts[0]
+                                               if parts else "")
+    candidates = buckets_candidates(label)
+    azure_names = buckets_azure_candidates(candidates)
+    results = []
+    counts = {"listable": 0, "private": 0, "exists": 0,
+              "absent": 0, "unknown": 0}
+
+    def run(platform, name, url, interpret):
+        if clock() - started > _BUCKETS_SOFT_DEADLINE:
+            verdict = {"status": "unknown", "count": None,
+                       "note": "تجاوز حدّ وقت الفحص"}
+        else:
+            try:
+                verdict = interpret(name, fetch(url))
+            except Exception:
+                verdict = {"status": "unknown", "count": None,
+                           "note": "تعذّر المجسّ"}
+        counts[verdict["status"]] = \
+            counts.get(verdict["status"], 0) + 1
+        if verdict["status"] != "absent":
+            results.append({
+                "platform": platform, "name": name,
+                "status": verdict["status"],
+                "count": verdict["count"],
+                "note": verdict["note"]})
+
+    for name in candidates:
+        run("AWS S3", name,
+            f"https://{name}.s3.amazonaws.com/",
+            lambda n, r: buckets_interpret_s3(n, r, fetch))
+        run("Google GCS", name,
+            f"https://storage.googleapis.com/{name}",
+            buckets_interpret_gcs)
+    for name in azure_names:
+        run("Azure Blob", name,
+            f"https://{name}.blob.core.windows.net/",
+            buckets_interpret_azure)
+    return {"ok": True, "domain": domain, "label": label,
+            "results": results, "counts": counts,
+            "checked": {"AWS S3": len(candidates),
+                        "Google GCS": len(candidates),
+                        "Azure Blob": len(azure_names)}}
+
+
+def buckets_card_lookup(text):
+    """Cloud-buckets card: derived candidate names probed on
+    the three object stores; status only, entry COUNTS for
+    public listings, object names never shown."""
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urllib.parse.urlparse(raw).hostname or ""
+    try:
+        domain = validate_host(raw)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    res = buckets_collect(domain)
+    total = sum(res["checked"].values())
+    lines = [f"🪣 الدلاء السحابية المكشوفة — {domain}",
+             f"  اشتُقّت {len(buckets_candidates(res['label']))} "
+             f"أسماء مرشّحة من «{res['label']}» وفُحصت على "
+             f"المنصات الثلاث ({total} مجسّاً): "
+             + " · ".join(f"{p}: {n}"
+                          for p, n in res["checked"].items())]
+    counts = res["counts"]
+    lines.append(
+        f"  النتائج: مفتوح الإدراج {counts['listable']} · "
+        f"موجود ومغلق {counts['private']} · حسابات Azure "
+        f"موجودة {counts['exists']} · غير موجود "
+        f"{counts['absent']} · تعذّر الحكم {counts['unknown']}")
+    public = [r for r in res["results"]
+              if r["status"] == "listable"]
+    closed = [r for r in res["results"]
+              if r["status"] in ("private", "exists")]
+    for item in public:
+        lines.append("")
+        lines.append(f"🔴 دلو مفتوح الإدراج علناً — "
+                     f"{item['platform']}: {item['name']}")
+        lines.append(f"  ملفات ظاهرة في أول صفحة إدراج: "
+                     f"{item['count']} (أسماء الملفات لا "
+                     f"تُعرض أبداً ولا يُفتح أي ملف)")
+        if item["note"]:
+            lines.append(f"  {item['note']}")
+        lines.append(f"  الإصلاح: {_BUCKETS_FIX_PUBLIC}")
+    if closed:
+        lines.append("")
+        lines.append("🔵 موجود لكنه مغلق (معلومة — ليس "
+                     "ثغرة بحدّ ذاته):")
+        for item in closed[:_BUCKETS_MAX_SHOWN_PRIVATE]:
+            note = f" — {item['note']}" if item["note"] else ""
+            lines.append(f"  • {item['platform']}: "
+                         f"{item['name']}{note}")
+        if len(closed) > _BUCKETS_MAX_SHOWN_PRIVATE:
+            lines.append(f"  • …و{len(closed) - _BUCKETS_MAX_SHOWN_PRIVATE} "
+                         "أخرى")
+    if not public and not closed:
+        lines.append("\n✅ لا دلاء مكتشفة بالأسماء المولّدة "
+                     "على المنصات الثلاث.")
+    lines.append(
+        "\nملاحظة: الأسماء المفحوصة تخمينات مشتقة من اسم "
+        "النطاق بقواعد معلنة (الاسم نفسه ولاحقات وسوابق "
+        "شائعة) — غياب النتيجة ليس ضماناً بغياب أي دلو باسم "
+        "آخر. الفحص حالة فقط: لا يُفتح أي ملف ولا يُنزَّل "
+        "أي محتوى، وأسماء الملفات داخل الدلاء المفتوحة لا "
+        "تُعرض أبداً — يُذكر عددها فقط. حسابات Azure "
+        "تُحسم بدرجة «موجود/غير موجود» فقط لأن خدمتها لا "
+        "تكشف حالة الحاويات من الجذر.")
+    return "\n".join(lines)
+
+
 TLS_PROMPT = ("🏅 بطاقة TLS عميقة: أرسل اسم المضيف (مثال: "
               "example.com) وسأقيس إعداداته العامة: البروتوكولات "
               "المفعّلة 1.0–1.3، التشفير المتفاوَض، تفاصيل الشهادة "
@@ -11202,6 +11572,15 @@ PWNED_PROMPT = ("🔑 كشف اختراق كلمات المرور: أرسل كل
                 "الحكم أيضاً.\nنصيحة: افحص كلمات مرور "
                 "تشتبه بها أو قديمة تعيد استخدامها — "
                 "والنتيجة «نظيفة» لا تعني «قوية».")
+BUCKETS_PROMPT = ("🪣 الدلاء السحابية المكشوفة: أرسل اسم "
+                  "النطاق (مثال: example.com) وسأشتقّ منه "
+                  "أسماء دلاء تخزين مرشّحة (حتى 40 اسماً "
+                  "بقواعد معلنة) وأتحقق من حالتها على "
+                  "AWS S3 وGoogle GCS وAzure Blob: موجود؟ "
+                  "مغلق؟ أم مفتوح الإدراج علناً؟\nفحص حالة "
+                  "فقط: لا يُفتح أي ملف ولا يُنزَّل أي "
+                  "محتوى، وأسماء الملفات لا تُعرض أبداً — "
+                  "عددها فقط إن كان الدلو مفتوحاً.")
 JWT_PROMPT = ("🎫 محلّل JWT: الصق رمز JWT وسأفكّ ترميزه وأدقّقه "
               "محلياً بالكامل: الخوارزمية والانتهاء وحقول حساسة "
               "الأسماء.\n⚠️ الصق فقط رموز اختبار تخصّك أنت — لا "
@@ -11300,6 +11679,10 @@ def handle_message(msg):
     if text.startswith("/pwned"):
         STATE[chat_id] = {"step": "pwned_await_password"}
         send(chat_id, PWNED_PROMPT)
+        return
+    if text.startswith("/buckets"):
+        STATE[chat_id] = {"step": "buckets_await_domain"}
+        send(chat_id, BUCKETS_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -11699,6 +12082,16 @@ def handle_message(msg):
             card = ("❌ تعذّر إكمال الفحص.\n🗑️ احذف "
                     "رسالتك التي فيها كلمة المرور من "
                     "المحادثة الآن.")
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "buckets_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ اشتقاق أسماء الدلاء المرشّحة "
+                      "وجسّ حالتها على المنصات الثلاث…")
+        try:
+            card = buckets_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "archive_await_domain":
@@ -12166,6 +12559,9 @@ def handle_callback(cb):
     elif data == "pwned_check":
         STATE[chat_id] = {"step": "pwned_await_password"}
         send(chat_id, PWNED_PROMPT)
+    elif data == "buckets_card":
+        STATE[chat_id] = {"step": "buckets_await_domain"}
+        send(chat_id, BUCKETS_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
