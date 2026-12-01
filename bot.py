@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.50"
+BOT_VERSION = "v12.51"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -548,6 +548,28 @@ CATALOG_NOTE = (
     "معلومات» صفر صادق (تعدادهم لم يمسح "
     "العنوان) لا فشل، والعنوان غير العام لا "
     "يُستعلم عنه أصلاً. "
+    "(47) خدمات الظل: إحصاء خدمات "
+    "نطاق من تعداد شودان عبر بحث واحد "
+    "(hostname:) بالمفتاح نفسه وحالة "
+    "التهيئة المشتركة مع العين — إجمالي "
+    "شودان نفسه معلناً برقمه، وأول صفحة "
+    "فقط تُعرض (لا مطاردة لصفحات أخرى)، "
+    "وتوزيع منافذها محسوب منها وموسوم "
+    "بها، وقائمة مراقبة من جدول منافذ "
+    "معلن: قواعد البيانات (27017 و9200 "
+    "و6379 و5984 و11211) والوصول عن "
+    "بُعد (3389 و5900 و5901) وواجهات "
+    "الإدارة المحتملة (8080 و8443 "
+    "و9000) وخدمات الملفات (21 و445 "
+    "و139) — كل خدمة مراقبة بعنوانها "
+    "ولافتتها وتاريخ مشاهدة شودان لها، "
+    "بحدّ عرض 20. البحث يستهلك أرصدة "
+    "استعلام ورفضُ الخطة (أرصدة/عضوية) "
+    "يُعلن «البحث غير متاح على خطة "
+    "المفتاح» مع تسمية العين بديلاً "
+    "عاملاً — لا يُلبَس ثوب نتيجة "
+    "فارغة أبداً، والصفر الحقيقي من "
+    "شودان يُقال كما هو. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -1934,6 +1956,7 @@ MAIN_KB = kb([
     [("🎭 صيّاد الانتحال", "impersonate_card")],
     [("📋 ملف المهاجم", "dossier_card")],
     [("👁️ عين شودان", "shodan_card")],
+    [("🕶️ خدمات الظل", "shadowservices_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -19871,6 +19894,246 @@ def shodan_card_lookup(text, fetch=None, doh=None,
         "سجلّهم كما هو ولم يتصل بالهدف نفسه.")
     return "\n".join(lines)
 
+# ---------------------------------------------------------------- v12.51
+# «خدمات الظل» (bot v12.51): the shadow-services
+# census — every service Shodan has observed under
+# one hostname, through the owner's same Shodan
+# key (the unconfigured state is v12.50's shared
+# setup card, verbatim). Configured: ONE search
+# query (hostname:<domain>), first page only —
+# facets beyond it are not chased; the headline
+# total is Shodan's own number and is labelled as
+# such, while the port histogram and the watchlist
+# are computed from the displayed page and say so.
+# The watchlist is a published port table —
+# databases, remote access, admin-ish panels,
+# file services — and a watched service is listed
+# with its address, banner and Shodan timestamp:
+# a thing to look at, never a verdict. Search
+# burns query credits and free plans commonly
+# refuse it: that refusal is declared as a plan
+# fact («البحث غير متاح على خطة المفتاح») with
+# the host-lookup eye named as the working
+# alternative — never dressed up as an empty
+# result. The key hygiene of v12.50 holds: the
+# key reaches only the transport, never a card.
+
+_SHODAN_WATCH_PORTS = {
+    27017: "قاعدة بيانات", 9200: "قاعدة بيانات",
+    6379: "قاعدة بيانات", 5984: "قاعدة بيانات",
+    11211: "قاعدة بيانات",
+    3389: "وصول عن بُعد", 5900: "وصول عن بُعد",
+    5901: "وصول عن بُعد",
+    8080: "واجهة إدارة محتملة",
+    8443: "واجهة إدارة محتملة",
+    9000: "واجهة إدارة محتملة",
+    21: "خدمات ملفات", 445: "خدمات ملفات",
+    139: "خدمات ملفات"}
+_SHODAN_SEARCH_MAX_WATCH = 20
+_SHODAN_SEARCH_MAX_PORTS = 12
+_SHODAN_PLAN_WORDS = ("credit", "plan", "member",
+                      "upgrade", "disabled",
+                      "subscription")
+
+SHADOWSERVICES_PROMPT = (
+    "🕶️ خدمات الظل: أرسل اسم النطاق (مثال: "
+    "example.com) وسأحصي من تعداد شودان العام "
+    "كل خدمة رآها شودان تحت هذا الاسم: إجمالي "
+    "ما لديهم (رقمهم هم)، وتوزيع المنافذ في أول "
+    "صفحة، وقائمة مراقبة من جدول منافذ معلن — "
+    "قواعد بيانات ووصولاً عن بُعد وواجهات إدارة "
+    "وخدمات ملفات — بعناوينها ولافتاتها وتواريخ "
+    "مشاهدتها.\nالبحث يستهلك أرصدة استعلام وقد "
+    "ترفضه خطة المفتاح؛ عندها تُعلن البطاقة ذلك "
+    "صراحة وتبقى عين شودان /shodan عاملة. وإن "
+    "لم يكن المفتاح مضبوطاً بعد تصلك بطاقة "
+    "التهيئة — لا ترسل أي مفتاح هنا أبداً.")
+
+
+def _shodan_error_text(obj):
+    if isinstance(obj, dict):
+        return str(obj.get("error") or "")
+    return ""
+
+
+def shadow_services_collect(text, fetch=None,
+                            key=None):
+    """Structured Shodan search census -> {ok,
+    ...} or {ok: False, unconfigured/text}. States
+    per lookup: data / auth / plan / transport /
+    other — a plan refusal is a declared state,
+    never an empty result."""
+    k = _shodan_key_of(key)
+    if not k:
+        return {"ok": False, "unconfigured": True}
+    if fetch is None:
+        fetch = _shodan_fetch
+    raw = (text or "").strip().lower()
+    try:
+        ipaddress.ip_address(
+            raw.split("/")[0].split(":")[0])
+        return {"ok": False,
+                "text": "❌ هذا عنوان IP — خدمات "
+                        "الظل تحصي اسماً؛ لعنوان "
+                        "مفرد استخدم عين شودان "
+                        "/shodan."}
+    except ValueError:
+        pass
+    try:
+        domain = validate_host(raw)
+    except ValueError as exc:
+        return {"ok": False, "text": f"❌ {exc}"}
+    query = urllib.parse.quote(f"hostname:{domain}")
+    status, obj = fetch(
+        f"/shodan/host/search?query={query}", k)
+    if status == 200 and obj is not None:
+        state = "data"
+    elif status == 401 and not any(
+            w in _shodan_error_text(obj).lower()
+            for w in _SHODAN_PLAN_WORDS):
+        state = "auth"
+    elif status in (402, 429) or any(
+            w in _shodan_error_text(obj).lower()
+            for w in _SHODAN_PLAN_WORDS):
+        state = "plan"
+    elif status is None:
+        state = "transport"
+    else:
+        state = "other"
+    if state != "data":
+        return {"ok": True, "configured": True,
+                "domain": domain, "state": state,
+                "error_status":
+                    status if state == "other"
+                    else None}
+    matches = []
+    for m in obj.get("matches") or []:
+        if not isinstance(m, dict):
+            continue
+        matches.append({
+            "ip": str(m.get("ip_str") or ""),
+            "port": m.get("port"),
+            "transport": m.get("transport") or "tcp",
+            "product": (m.get("product")
+                        or "").strip(),
+            "version": (m.get("version")
+                        or "").strip(),
+            "timestamp": str(
+                m.get("timestamp") or "")[:10],
+            "hostnames": [h for h in
+                          (m.get("hostnames") or [])
+                          if h]})
+    histogram = {}
+    for m in matches:
+        if isinstance(m["port"], int):
+            histogram[m["port"]] = \
+                histogram.get(m["port"], 0) + 1
+    watch = [m for m in matches
+             if m["port"] in _SHODAN_WATCH_PORTS]
+    watch.sort(key=lambda m: (m["port"], m["ip"]))
+    return {"ok": True, "configured": True,
+            "domain": domain, "state": "data",
+            "total": obj.get("total"),
+            "matches": matches,
+            "histogram": histogram,
+            "watch": watch}
+
+
+def shadow_services_card_lookup(text, fetch=None,
+                                key=None):
+    """Shadow-services card: the shared setup card
+    while unconfigured, a declared plan refusal
+    when search is not on the key's plan, otherwise
+    Shodan's census of the name — total labelled
+    as Shodan's, page-derived views labelled as
+    the first page's."""
+    res = shadow_services_collect(text, fetch=fetch,
+                                  key=key)
+    if not res.get("ok"):
+        if res.get("unconfigured"):
+            return shodan_setup_card()
+        return res["text"]
+    domain = res["domain"]
+    state = res["state"]
+    head = f"🕶️ خدمات الظل — {domain}"
+    if state == "auth":
+        return (head + "\n🔑 مفتاح شودان مرفوض "
+                "(401) — على المالك التحقق من قيمة "
+                "SHODAN_API_KEY في بيئة الخدمة؛ "
+                "البطاقة لا ترى المفتاح ولا تعرضه.")
+    if state == "plan":
+        return (head + "\n🔒 البحث غير متاح على "
+                "خطة المفتاح الحالية — استعلامات "
+                "البحث في شودان تستهلك أرصدة، "
+                "والخطط المجانية ترفضها غالباً. هذا "
+                "ليس «لا نتائج»: إحصاء الاسم لم "
+                "يُقَس. بطاقة العين /shodan تعمل "
+                "بالمفتاح نفسه (بحث بمضيف لا "
+                "باستعلام).")
+    if state == "transport":
+        return (head + "\nتعذّر الوصول إلى "
+                "api.shodan.io من خادم البوت — لم "
+                "يُقَس هذا الاسم.")
+    if state == "other":
+        return (head + "\nأجاب شودان بحالة غير "
+                f"متوقعة ({res['error_status']}) — "
+                "لا حكم لهذا الاسم.")
+    total = res["total"]
+    matches = res["matches"]
+    lines = [head + " (حسب بيانات شودان)"]
+    if isinstance(total, int):
+        lines.append(f"إجمالي ما يعرفه شودان عن "
+                     f"هذا الاسم: {total} نتيجة — "
+                     "رقم شودان نفسه لكل الصفحات.")
+    if total == 0 or not matches:
+        lines.append("✅ لا يعرف شودان أي خدمة "
+                     "بهذا الاسم — تعدادهم لم يرصد "
+                     "شيئاً له؛ صفر صادق من مصدرهم.")
+        return "\n".join(lines)
+    lines.append(f"المعروض أدناه من أول صفحة فقط: "
+                 f"{len(matches)} نتيجة — لا تُطارَد "
+                 "صفحات أخرى.")
+    hist = sorted(res["histogram"].items(),
+                  key=lambda kv: (-kv[1], kv[0]))
+    if hist:
+        bits = [f"{p} ×{c}" for p, c in
+                hist[:_SHODAN_SEARCH_MAX_PORTS]]
+        extra = len(hist) - _SHODAN_SEARCH_MAX_PORTS
+        lines.append("📊 توزيع المنافذ في الصفحة: "
+                     + "، ".join(bits)
+                     + (f" …و{extra} منفذاً آخر"
+                        if extra > 0 else ""))
+    watch = res["watch"]
+    lines.append(f"\n🕶️ خدمات تستحق نظرك (جدول "
+                 f"المنافذ المعلن): {len(watch)}")
+    if not watch:
+        lines.append("  ✅ لا خدمة من جدول المراقبة "
+                     "في هذه الصفحة — قواعد البيانات "
+                     "والوصول عن بُعد وواجهات الإدارة "
+                     "وخدمات الملفات غير حاضرة فيما "
+                     "عُرض.")
+    for m in watch[:_SHODAN_SEARCH_MAX_WATCH]:
+        label = " ".join(
+            p for p in (m["product"], m["version"])
+            if p) or "خدمة بلا اسم منتج معلن"
+        cat = _SHODAN_WATCH_PORTS[m["port"]]
+        when = (f" · آخر مشاهدة {m['timestamp']}"
+                if m["timestamp"] else "")
+        lines.append(f"  • {m['ip']}:{m['port']}/"
+                     f"{m['transport']} — {label} "
+                     f"· الفئة: {cat}{when}")
+    extra = len(watch) - _SHODAN_SEARCH_MAX_WATCH
+    if extra > 0:
+        lines.append(f"  …و{extra} خدمة مراقبة "
+                     "أخرى لم تُعرض (حدّ العرض).")
+    lines.append(
+        "\nملاحظة الصدق: المشاهدات مؤرخة عند "
+        "شودان وقد تغيّرت الخدمة منذها؛ الحضور في "
+        "قائمة المراقبة تنبيه نظر لا حكم إدانة — "
+        "تحقق من خدمتك قبل أي قرار. البوت عرض "
+        "سجلّهم ولم يتصل بأيٍّ من هذه العناوين.")
+    return "\n".join(lines)
+
 UNDEAD_PROMPT = ("🗑️ أرشيف لم يمت: أرسل اسم النطاق "
                  "(مثال: example.com) وسأبحث في أرشيف "
                  "الإنترنت عن روابطه المؤرشفة من "
@@ -20178,6 +20441,10 @@ def handle_message(msg):
     if text.startswith("/zombie"):
         STATE[chat_id] = {"step": "zombie_await_domain"}
         send(chat_id, ZOMBIE_PROMPT)
+        return
+    if text.startswith("/shadowservices"):
+        STATE[chat_id] = {"step": "shadowservices_await_domain"}
+        send(chat_id, SHADOWSERVICES_PROMPT)
         return
     if text.startswith("/shadows"):
         STATE[chat_id] = {"step": "shadows_await_domain"}
@@ -20755,6 +21022,16 @@ def handle_message(msg):
             card = shodan_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال العين: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "shadowservices_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ إحصاء خدمات هذا "
+                      "الاسم في تعداد شودان…")
+        try:
+            card = shadow_services_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الإحصاء: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "forecast_await_domain":
@@ -21381,6 +21658,9 @@ def handle_callback(cb):
     elif data == "shodan_card":
         STATE[chat_id] = {"step": "shodan_await_target"}
         send(chat_id, SHODAN_PROMPT)
+    elif data == "shadowservices_card":
+        STATE[chat_id] = {"step": "shadowservices_await_domain"}
+        send(chat_id, SHADOWSERVICES_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
