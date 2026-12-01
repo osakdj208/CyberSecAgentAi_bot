@@ -56,7 +56,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.33"
+BOT_VERSION = "v12.34"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -237,7 +237,14 @@ CATALOG_NOTE = (
     "توقيع يُوسم «يُشتبه» بثقة منخفضة صراحة، والمطابق لخطّ "
     "الأساس ليس مكشوفاً. حدّ قراءة ‎64KB‎ لكل ردّ، والتحويل "
     "خارج المضيف يُبطل الجسّ، ولا يُستخدَم أي سرّ ولا "
-    "يُخزَّن. "
+    "يُخزَّن. ومنذ v12.34 مجموعتان إضافيتان بنفس الانضباط "
+    "(المجموع 70 مساراً): 13 مسار لوحات دخول لا تُؤكَّد إلا "
+    "بنموذج دخول حقيقي في الصفحة (حقل كلمة مرور + علامة "
+    "دخول) وتُعرض وضعاً لا اختراقاً، و9 مسارات فهرسة "
+    "مجلدات لا تُؤكَّد إلا بتوقيع فهرسة تلقائية (Index of) "
+    "مع عدّ العناصر الظاهرة و5 أسماء كحدّ أقصى — وهاتان "
+    "المجموعتان توقيع أو لا شيء: الردّ 200 العادي عندهما "
+    "ليس حتى «يُشتبه». "
     "(26) كشف تسرّب الأرشيف: بحث في فهرس ‎CDX‎ لأرشيف "
     "الإنترنت (‎web.archive.org‎) عن ملفات النطاق المؤرشفة "
     "من أنواع ‎JS/JSON/.env‎ (استعلام عام مُجمَّع لكل "
@@ -6612,6 +6619,8 @@ _EXPOSED_LABELS = {
     "config_file": "ملف إعدادات منشور",
     "dockerfile": "ملف Dockerfile منشور",
     "tar": "نسخة احتياطية (tar) مكشوفة",
+    "admin_panel": "صفحة دخول/لوحة إدارة منشورة علناً",
+    "dir_listing": "قائمة مجلد مفتوحة (فهرسة تلقائية)",
 }
 
 _EXPOSED_FIX_DEFAULT = (
@@ -6683,6 +6692,18 @@ _EXPOSED_FIXES = {
     "htaccess": "امنع تقديم أي ملف يبدأ بـ.ht في إعدادات "
                 "الخادم (قاعدة افتراضية في Apache يجب ألا "
                 "تُلغى) — قواعد الوصول والتوجيه ليست للنشر.",
+    "admin_panel": "صفحة الدخول المنشورة ليست ثغرة بحدّ "
+                   "ذاتها، لكن تقييد لوحات الإدارة بشبكة "
+                   "الإدارة/VPN أو حمايتها بمصادقة متعددة "
+                   "العوامل وحدّ معدّل محاولات الدخول يقلّص "
+                   "سطح الهجوم كثيراً — ولا تترك لوحات "
+                   "(cpanel/manager/console) على الإنترنت "
+                   "العام بلا قيود مصدر.",
+    "dir_listing": "عطّل الفهرسة التلقائية للمجلدات في "
+                   "إعدادات الخادم (Options -Indexes في "
+                   "Apache أو autoindex off في nginx) — "
+                   "قائمة الملفات الجاهزة خريطة مجانية "
+                   "لكل زائر.",
 }
 
 _EXPOSED_ENV_LINE_RE = re.compile(
@@ -6901,6 +6922,18 @@ def _exposed_signature(kind, raw, text):
         if raw[257:262] == b"ustar":
             return _SEV_HIGH, "بصمة أرشيف tar (ustar) في البايتات"
         return None
+    # ---- v12.34 kinds: login panels and directory
+    # ---- listings — content signatures only, as ever.
+    if kind == "admin_panel":
+        ev = _exposed_panel_evidence(text)
+        if ev:
+            return _SEV_LOW, ev
+        return None
+    if kind == "dir_listing":
+        ev = _exposed_listing_evidence(text)
+        if ev:
+            return _SEV_MED, ev
+        return None
     return None
 
 
@@ -6909,6 +6942,110 @@ _EXPOSED_CONFIG_KEY_TOKENS = (
     "config", "settings", "host", "port", "user", "auth",
     "mail", "redis", "mysql", "postgres", "env", "debug",
     "key", "credential", "connection", "dsn")
+
+
+# ---- Admin panels & directory listings (bot v12.34):
+# ---- a SECOND path set for the exposed-files scan,
+# ---- under the SAME discipline (soft-404 baseline
+# ---- first, «مؤكد» by content signature only, a bare
+# ---- differing 200 stays «يُشتبه»). Panels: a served
+# ---- page counts only when it carries a real login
+# ---- form — a password field inside a <form> plus a
+# ---- login marker — and is reported as posture (a
+# ---- public login page is normal for many sites; the
+# ---- fix line is restriction advice, NEVER a claim
+# ---- of compromise, and no credential is ever tried).
+# ---- Listings: a directory counts only when the body
+# ---- carries a server autoindex signature; the
+# ---- finding reports the entry COUNT plus at most 5
+# ---- names (the page is served publicly by the
+# ---- target itself; count-first as in v12.24).
+
+_EXPOSED_PANEL_PATHS = [
+    ("/admin", "admin_panel"), ("/administrator", "admin_panel"),
+    ("/wp-admin", "admin_panel"), ("/wp-login.php", "admin_panel"),
+    ("/login", "admin_panel"), ("/panel", "admin_panel"),
+    ("/cpanel", "admin_panel"), ("/manager", "admin_panel"),
+    ("/console", "admin_panel"), ("/dashboard", "admin_panel"),
+    ("/backend", "admin_panel"), ("/user/login", "admin_panel"),
+    ("/admin/login", "admin_panel"),
+]
+
+_EXPOSED_LISTING_PATHS = [
+    ("/", "dir_listing"), ("/uploads/", "dir_listing"),
+    ("/files/", "dir_listing"), ("/images/", "dir_listing"),
+    ("/static/", "dir_listing"), ("/assets/", "dir_listing"),
+    ("/backup/", "dir_listing"), ("/css/", "dir_listing"),
+    ("/js/", "dir_listing"),
+]
+
+_EXPOSED_PWD_FIELD_RE = re.compile(
+    r"<input\b[^>]*\btype\s*=\s*[\"']?password", re.I)
+_EXPOSED_LISTING_LINK_RE = re.compile(
+    r"<a\b[^>]*\bhref\s*=\s*[\"']([^\"']+)[\"']", re.I)
+_EXPOSED_LOGIN_MARKERS = (
+    "login", "log in", "log-in", "signin", "sign-in",
+    "sign in", "wp-login", "username", "user name",
+    "تسجيل الدخول", "دخول المشرف", "اسم المستخدم")
+
+
+_EXPOSED_SIGNATURE_ONLY_KINDS = {"admin_panel", "dir_listing"}
+
+
+def _exposed_listing_evidence(text):
+    """Autoindex signature -> evidence string with the
+    visible entry count and at most 5 names, or None.
+    Signatures are the servers' own listing formats:
+    Apache/nginx 'Index of /', Apache 'Parent Directory'
+    tables, lighttpd 'Directory Listing', IIS
+    '[To Parent Directory]'."""
+    low = text.lower()
+    signature = None
+    if "index of /" in low:
+        signature = "Index of"
+    elif "[to parent directory]" in low:
+        signature = "IIS listing"
+    elif "parent directory" in low and (
+            "last modified" in low or "name" in low
+            and "<table" in low):
+        signature = "Apache autoindex"
+    elif "directory listing" in low and "<a href" in low:
+        signature = "lighttpd listing"
+    if signature is None:
+        return None
+    names = []
+    for href in _EXPOSED_LISTING_LINK_RE.findall(text):
+        href = href.strip()
+        if not href or href.startswith(("?", "#", "http://",
+                                         "https://", "mailto:")):
+            continue
+        name = urllib.parse.unquote(href).rstrip("/")
+        name = name.rsplit("/", 1)[-1]
+        if name in ("", ".", "..", "Parent Directory"):
+            continue
+        if name not in names:
+            names.append(name)
+    shown = "، ".join(names[:5]) if names else "—"
+    return (f"توقيع فهرسة تلقائية ({signature}) — "
+            f"{len(names)} عنصراً ظاهراً في الصفحة "
+            f"(منها: {shown})")
+
+
+def _exposed_panel_evidence(text):
+    """Login-panel signature -> evidence or None: a
+    password field inside a <form> AND a login marker
+    in the served HTML."""
+    low = text.lower()
+    if "<form" not in low:
+        return None
+    if not _EXPOSED_PWD_FIELD_RE.search(text):
+        return None
+    if not any(marker in low
+               for marker in _EXPOSED_LOGIN_MARKERS):
+        return None
+    return ("نموذج دخول حقيقي في الصفحة المخدومة: حقل "
+            "كلمة مرور داخل نموذج + علامة دخول "
+            "(login/username)")
 
 
 def _exposed_fetch(url):
@@ -6952,6 +7089,14 @@ def exposed_evaluate(path, kind, resp, baseline):
                 "fix": _EXPOSED_FIXES.get(kind,
                                           _EXPOSED_FIX_DEFAULT)}
     if same:
+        return None
+    if kind in _EXPOSED_SIGNATURE_ONLY_KINDS:
+        # v12.34 kinds: a differing 200 is the NORMAL
+        # state of the web for a login path or a
+        # directory — without the content signature
+        # there is no finding at all, not even
+        # «يُشتبه». The suspected tier stays meaningful
+        # only for files that should never serve 200.
         return None
     return {"path": path, "verdict": "suspected",
             "label": _EXPOSED_LABELS[kind], "severity": _SEV_LOW,
@@ -7006,7 +7151,9 @@ def exposed_collect(text, fetch=None):
                  "body": baseline.get("body") or b"",
                  "netlocs": netlocs}
     findings, failed = [], 0
-    for path, kind in _EXPOSED_PATHS:
+    all_paths = (_EXPOSED_PATHS + _EXPOSED_PANEL_PATHS
+                 + _EXPOSED_LISTING_PATHS)
+    for path, kind in all_paths:
         try:
             resp = fetch(used_base + path)
         except Exception:
@@ -7017,7 +7164,8 @@ def exposed_collect(text, fetch=None):
             findings.append(found)
     return {"ok": True, "host": host_part, "base": used_base,
             "baseline_status": base_info["status"],
-            "findings": findings, "failed": failed}
+            "findings": findings, "failed": failed,
+            "paths_checked": len(all_paths)}
 
 
 def exposed_card_lookup(text, fetch=None):
@@ -7032,12 +7180,14 @@ def exposed_card_lookup(text, fetch=None):
     base_status = res["baseline_status"]
     findings = res["findings"]
     failed = res["failed"]
+    paths_checked = res.get("paths_checked",
+                             len(_EXPOSED_PATHS))
     confirmed = [f for f in findings if f["verdict"] == "confirmed"]
     suspected = [f for f in findings if f["verdict"] == "suspected"]
     confirmed.sort(key=lambda f: _SEV_RANK[f["severity"]])
     lines = [f"🧾 كشف الملفات الحساسة المكشوفة — {host_part}"]
     lines.append(f"  القاعدة: {used_base}")
-    lines.append(f"  المسارات المفحوصة: {len(_EXPOSED_PATHS)}")
+    lines.append(f"  المسارات المفحوصة: {paths_checked}")
     if base_status == 200:
         lines.append("  خطّ الأساس: الموقع يردّ 200 على المسارات "
                      "الوهمية أيضاً (soft-404) — طُبّقت مقارنة "
@@ -7067,7 +7217,7 @@ def exposed_card_lookup(text, fetch=None):
             lines.append(f"  الدليل: {item['evidence']}")
             lines.append(f"  الإصلاح: {item['fix']}")
     lines.append("\nملاحظة: الفحص شمل مسارات انكشاف معروفة فقط "
-                 f"({len(_EXPOSED_PATHS)} مساراً) على هذا المضيف "
+                 f"({paths_checked} مساراً) على هذا المضيف "
                  "لحظة الطلب، بحدّ قراءة 64KB لكل ردّ ومقارنةً "
                  "بخطّ أساس من مسار وهمي عشوائي؛ وغياب النتيجة "
                  "لا ينفي وجود ملفات حساسة بأسماء أو مسارات "
@@ -14364,14 +14514,17 @@ GHLEAKS_PROMPT = ("🔎 تسرّبات GitHub العامة: أرسل اسم ال
                   "تُعرض أبداً.")
 EXPOSED_PROMPT = ("🧾 كشف الملفات الحساسة المكشوفة: أرسل اسم "
                   "النطاق أو رابط الصفحة (مثال: example.com) "
-                  "وسأجسّ 48 مسار انكشاف معروفاً على المضيف: "
+                  "وسأجسّ 70 مسار انكشاف معروفاً على المضيف: "
                   "ملفات .env و.git ونسخاً احتياطية (zip وSQL) "
                   "ونسخ إعدادات PHP وphpinfo وملفات سجلّات "
-                  "وبيانات اعتماد — أقيس أولاً خطّ أساس "
-                  "soft-404 من مسار وهمي، ولا أعلن «مكشوفاً» "
-                  "إلا بتوقيع محتوى حقيقي، والردّ 200 بلا توقيع "
-                  "يُوسم «يُشتبه» بثقة منخفضة.\nكشف فقط: القيم "
-                  "تظهر مقنّعة ولا تُخزَّن ولا تُستخدَم.")
+                  "وبيانات اعتماد، ومسارات لوحات دخول "
+                  "ومجلدات بفهرسة تلقائية — أقيس أولاً خطّ "
+                  "أساس soft-404 من مسار وهمي، ولا أعلن "
+                  "«مكشوفاً» إلا بتوقيع محتوى حقيقي، والردّ "
+                  "200 بلا توقيع يُوسم «يُشتبه» بثقة منخفضة "
+                  "(عدا اللوحات والفهرسة: توقيع أو لا شيء).\n"
+                  "كشف فقط: القيم تظهر مقنّعة ولا تُخزَّن "
+                  "ولا تُستخدَم.")
 ERRORS_PROMPT = ("🐛 كشف تسرّب الأخطاء: أرسل اسم النطاق أو "
                  "رابط الصفحة (مثال: example.com) وسأرسل ثلاثة "
                  "مجسّات GET مهذّبة — الصفحة الرئيسية، ومساراً "
