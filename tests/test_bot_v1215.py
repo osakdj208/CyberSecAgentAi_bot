@@ -591,6 +591,14 @@ def fixture_deps(ip_calls):
         "errors_fetch": lambda url: {
             "final_url": url, "status": 404, "headers": {},
             "body": "Not Found"},
+        "buckets_fetch": lambda url: (
+            {"status": None, "body": "",
+             "error": "URLError"}
+            if "blob.core.windows.net" in url else
+            {"status": 404,
+             "body": "<Error><Code>NoSuchBucket</Code>"
+                     "</Error>",
+             "error": None}),
         "headers_fetch": lambda url, origin=None: {
             "status": 200, "final_url": url,
             "headers": dict(_CLEAN_HEADERS)},
@@ -697,7 +705,7 @@ class ExposureBuildV1215Test(unittest.TestCase):
 
 class WiringV1215Test(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.23")
+        self.assertEqual(bot.BOT_VERSION, "v12.24")
 
     def test_new_categories_registered(self):
         self.assertEqual(
