@@ -50,7 +50,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.25"
+BOT_VERSION = "v12.26"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1486,6 +1486,7 @@ MAIN_KB = kb([
     [("🔑 كشف اختراق كلمات المرور", "pwned_check")],
     [("🪣 الدلاء السحابية", "buckets_card")],
     [("🐳 أسرار Docker", "docker_card")],
+    [("📋 صيد مواقع اللصق", "pastes_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -11731,6 +11732,299 @@ def docker_card_lookup(text):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.26
+# Paste-site leak hunt (bot v12.26): the third sibling of
+# the leak-search family (after /ghleaks and /archive).
+# Candidate public paste sources were MEASURED LIVE from
+# the build egress (2026-12-01) and only two are wired:
+# (1) psbdmp — the pastebin-dump index — wired through
+# its own documented API v3 (GET /api/v3/search/<word>,
+# JSON dumps with inline text), whose shape was verified
+# against the service's own API reference; the service
+# announced its own shutdown on that page and is
+# unreachable from this egress, so at runtime it is
+# attempted and its failure declared in the card, the
+# grep.app precedent exactly. (2) The GitHub Gists
+# public firehose (GET api.github.com/gists/public) —
+# anonymous and answering: the newest 100 public gists
+# are sampled, their file contents fetched under a hard
+# budget, and only gists that actually mention the query
+# are hits — an unrelated secret in an unrelated gist is
+# NOT a finding (query-scoping discipline, test-enforced).
+# Measured and NOT wired, with reasons recorded in the
+# README chapter: pastebin search (redirects to a login
+# wall), GitHub code search API (401 anonymous), GitLab
+# public snippets (401), gist web search (login wall for
+# results). A firehose sample is not an index: the card
+# says a clean result means «absent from this sample»,
+# never «absent from the internet». Raw paste text is
+# never rendered; secret values are masked by the v12.8
+# families at capture time and never stored or tried.
+
+_PASTES_MAX_FINDINGS = 20
+_PASTES_MAX_DUMPS = 10
+_PASTES_GIST_PAGES = 100        # gists in one sample
+_PASTES_MAX_RAW = 30            # raw gist files per scan
+_PASTES_MAX_FILES_PER_GIST = 3
+_PASTES_MAX_TEXT = 204800       # 200 KB scan cap per text
+_PASTES_TIMEOUT = 20
+_PASTES_PSBDMP_URL = "https://psbdmp.ws/api/v3/search/"
+_PASTES_GISTS_URL = ("https://api.github.com/gists/public"
+                     "?per_page=100")
+
+
+def _pastes_get(url, limit):
+    """One bounded GET -> body text. Raises on any
+    transport/HTTP failure (honest-failure rule)."""
+    req = urllib.request.Request(
+        url, headers={"User-Agent": _BROWSER_UA,
+                      "Accept": "application/json, text/plain"})
+    with urllib.request.urlopen(
+            req, timeout=_PASTES_TIMEOUT) as resp:
+        return resp.read(limit).decode("utf-8", "replace")
+
+
+def _pastes_psbdmp(query):
+    """psbdmp API v3 search -> [{id, date, text}].
+    Raises on any failure (the service is currently
+    unreachable; the caller declares it)."""
+    url = (_PASTES_PSBDMP_URL
+           + urllib.parse.quote(query, safe=""))
+    data = json.loads(_pastes_get(url, 4000000))
+    if not isinstance(data, list):
+        raise RuntimeError("psbdmp payload shape")
+    out = []
+    for item in data[:_PASTES_MAX_DUMPS]:
+        if not isinstance(item, dict):
+            continue
+        out.append({"id": item.get("id") or "?",
+                    "date": item.get("time") or None,
+                    "text": item.get("text") or ""})
+    return out
+
+
+def _pastes_gists_page():
+    """The newest public gists (one anonymous API page)
+    -> [{id, url, description, created, files:
+    [{name, raw_url}]}]. Raises on any failure."""
+    data = json.loads(_pastes_get(_PASTES_GISTS_URL,
+                                  4000000))
+    if not isinstance(data, list):
+        raise RuntimeError("gists payload shape")
+    out = []
+    for gist in data[:_PASTES_GIST_PAGES]:
+        if not isinstance(gist, dict):
+            continue
+        files = []
+        for name, meta in (gist.get("files") or {}).items():
+            if isinstance(meta, dict) and meta.get("raw_url"):
+                files.append({"name": name,
+                              "raw_url": meta["raw_url"]})
+        out.append({
+            "id": gist.get("id") or "?",
+            "url": gist.get("html_url") or "",
+            "description": gist.get("description") or "",
+            "created": gist.get("created_at") or None,
+            "files": files})
+    return out
+
+
+def pastes_collect(query, psbdmp_fetch=None,
+                   gists_fetch=None, raw_fetch=None):
+    """Run both wired sources for one query -> (findings,
+    sources, notes). Findings carry MASKED values only;
+    typed (secret-pattern) findings first, plain mentions
+    after. sources maps each source name to True/False;
+    notes carries partial-coverage lines (e.g. gist files
+    that could not be fetched)."""
+    psbdmp_fetch = psbdmp_fetch or _pastes_psbdmp
+    gists_fetch = gists_fetch or _pastes_gists_page
+    raw_fetch = raw_fetch or (
+        lambda url: _pastes_get(url, _PASTES_MAX_TEXT))
+    q = (query or "").strip()
+    q_low = q.lower()
+    sources = {"psbdmp": False, "GitHub Gists": False}
+    notes = []
+    typed, plain = [], []
+    seen = set()
+
+    def add_typed(source, where, date, found):
+        key = (source, where, found["masked"],
+               found["type"])
+        if key in seen:
+            return
+        seen.add(key)
+        typed.append({
+            "source": source, "where": where,
+            "date": date, "type": found["type"],
+            "severity": found["severity"],
+            "masked": found["masked"],
+            "fix": found["fix"]})
+
+    def add_plain(source, where, date):
+        key = (source, where, None, None)
+        if key in seen:
+            return
+        seen.add(key)
+        plain.append({"source": source, "where": where,
+                      "date": date, "type": None,
+                      "severity": None, "masked": None,
+                      "fix": None})
+
+    # ---- psbdmp: indexed pastebin dumps
+    try:
+        dumps = psbdmp_fetch(q)
+        sources["psbdmp"] = True
+    except Exception:
+        dumps = None
+    if dumps is not None:
+        for dump in dumps:
+            text = dump["text"][:_PASTES_MAX_TEXT]
+            found_any = False
+            for found in secrets_scan_text(
+                    text, f"psbdmp {dump['id']}"):
+                add_typed("psbdmp",
+                          f"لصقة {dump['id']}",
+                          dump["date"], found)
+                found_any = True
+            if not found_any:
+                add_plain("psbdmp", f"لصقة {dump['id']}",
+                          dump["date"])
+
+    # ---- GitHub Gists: live firehose sample
+    try:
+        gists = gists_fetch()
+        sources["GitHub Gists"] = True
+    except Exception:
+        gists = None
+    if gists is not None:
+        raw_budget = _PASTES_MAX_RAW
+        raw_failed = 0
+        # cheap matches first: description/filename hits
+        # get their contents fetched before the rest
+        ordered = sorted(
+            gists,
+            key=lambda g: 0 if (q_low in
+                                (g["description"] or "")
+                                .lower()
+                                or any(q_low in f["name"]
+                                       .lower()
+                                       for f in g["files"]))
+            else 1)
+        for gist in ordered:
+            meta_hit = (q_low in
+                        (gist["description"] or "").lower()
+                        or any(q_low in f["name"].lower()
+                               for f in gist["files"]))
+            contents = []
+            for meta in gist["files"][
+                    :_PASTES_MAX_FILES_PER_GIST]:
+                if raw_budget <= 0:
+                    break
+                raw_budget -= 1
+                try:
+                    contents.append(
+                        (meta["name"],
+                         raw_fetch(meta["raw_url"])))
+                except Exception:
+                    raw_failed += 1
+            hit_files = [(n, t) for n, t in contents
+                         if q_low in t.lower()]
+            if not meta_hit and not hit_files:
+                continue
+            typed_before = len(typed)
+            for name, text in hit_files:
+                for found in secrets_scan_text(
+                        text[:_PASTES_MAX_TEXT],
+                        f"gist {gist['id']}/{name}"):
+                    add_typed(
+                        "GitHub Gists",
+                        f"{gist['url']} — ملف {name}",
+                        gist["created"], found)
+            if len(typed) == typed_before:
+                where = gist["url"] or gist["id"]
+                if meta_hit and not hit_files:
+                    where += " (ذُكر في الوصف/اسم ملف)"
+                add_plain("GitHub Gists", where,
+                          gist["created"])
+            if len(typed) + len(plain) >= \
+                    _PASTES_MAX_FINDINGS * 2:
+                break
+        if raw_failed:
+            notes.append(
+                f"تعذّر جلب {raw_failed} ملف Gist — نتيجة "
+                "هذا المصدر جزئية")
+    typed.sort(key=lambda item: _SEV_RANK[item["severity"]])
+    findings = (typed + plain)[:_PASTES_MAX_FINDINGS]
+    return findings, sources, notes
+
+
+def pastes_card_lookup(text):
+    """Paste-hunt card: the query's mentions and
+    secret-pattern findings in public paste sources —
+    masked, snippets never shown."""
+    raw = (text or "").strip()
+    query = raw
+    if raw.startswith(("http://", "https://")):
+        query = urllib.parse.urlparse(raw).hostname or raw
+    if len(query) < 3 or len(query) > 100:
+        return ("❌ أرسل نطاقاً أو كلمة بحث (من 3 إلى "
+                "100 حرف).")
+    findings, sources, notes = pastes_collect(query)
+    if not any(sources.values()):
+        return ("❌ تعذّر الوصول إلى مصادر اللصق العامة "
+                "الآن (psbdmp وGitHub Gists) — لا فحص ولا "
+                "تخمين؛ أعد المحاولة لاحقاً.")
+    lines = [f"📋 صيد مواقع اللصق — «{query}»"]
+    status = []
+    for name in ("psbdmp", "GitHub Gists"):
+        status.append(f"{name}: "
+                      + ("أجاب ✓" if sources[name]
+                         else "تعذّر ✖"))
+    lines.append("  المصادر: " + " · ".join(status))
+    for note in notes:
+        lines.append(f"  ⚠️ {note}")
+    typed = [f for f in findings if f["type"]]
+    plain = [f for f in findings if not f["type"]]
+    if not findings:
+        lines.append("\n✅ لا ذِكر للاستعلام في المصادر "
+                     "المفحوصة ولا أنماط أسرار مرتبطة "
+                     "به.")
+    else:
+        lines.append(f"  النتائج المعروضة: {len(findings)} "
+                     f"(منها {len(typed)} بأنماط أسرار "
+                     f"معروفة، و{len(plain)} ذِكراً فقط)")
+        for item in typed:
+            lines.append("")
+            lines.append(f"{item['severity']} — "
+                         f"{item['type']}")
+            lines.append(f"  المصدر: {item['source']} — "
+                         f"{item['where']}")
+            if item["date"]:
+                lines.append(f"  التاريخ: {item['date']}")
+            lines.append(f"  القيمة (مقنّعة): "
+                         f"{item['masked']}")
+            lines.append(f"  الإصلاح: {item['fix']}")
+        for item in plain:
+            lines.append("")
+            lines.append("ℹ️ ذِكر للاستعلام في لصقة عامة "
+                         "(بلا نمط سرّي مطابق)")
+            lines.append(f"  المصدر: {item['source']} — "
+                         f"{item['where']}")
+            if item["date"]:
+                lines.append(f"  التاريخ: {item['date']}")
+    lines.append(
+        "\nملاحظة: psbdmp فهرس تاريخي للصقات Pastebin "
+        "المنشورة (أعلنت الخدمة عن توقّفها في صفحتها، "
+        "وحالتها معلنة أعلاه في كل بطاقة)، وعيّنة Gists "
+        "لحظية من أحدث 100 لصقة عامة — ليست فهرساً: غياب "
+        "النتيجة يعني الغياب من المصادر والعينة "
+        "المفحوصة فقط، لا من الإنترنت. نصوص اللصقات "
+        "الخام لا تُعرض أبداً، والقيم مقنّعة ولا تُخزَّن "
+        "ولا تُجرَّب.")
+    return "\n".join(lines)
+
+
 TLS_PROMPT = ("🏅 بطاقة TLS عميقة: أرسل اسم المضيف (مثال: "
               "example.com) وسأقيس إعداداته العامة: البروتوكولات "
               "المفعّلة 1.0–1.3، التشفير المتفاوَض، تفاصيل الشهادة "
@@ -11863,6 +12157,16 @@ PWNED_PROMPT = ("🔑 كشف اختراق كلمات المرور: أرسل كل
                 "الحكم أيضاً.\nنصيحة: افحص كلمات مرور "
                 "تشتبه بها أو قديمة تعيد استخدامها — "
                 "والنتيجة «نظيفة» لا تعني «قوية».")
+PASTES_PROMPT = ("📋 صيد مواقع اللصق: أرسل نطاقاً أو "
+                 "كلمة بحث (مثال: example.com) وسأبحث في "
+                 "مصادر اللصق العامة عن ذِكر له وأسرار "
+                 "مرتبطة به: فهرس psbdmp للصقات Pastebin "
+                 "المنشورة (حالته معلنة في البطاقة — "
+                 "الخدمة أعلنت توقّفها)، وعيّنة حيّة من "
+                 "أحدث لصقات GitHub Gists العامة.\nكشف "
+                 "فقط: النصوص الخام لا تُعرض أبداً، "
+                 "والقيم تظهر مقنّعة ولا تُخزَّن ولا "
+                 "تُجرَّب.")
 DOCKER_PROMPT = ("🐳 أسرار Docker العامة: أرسل اسم مساحة "
                  "Docker Hub أو كلمة بحث (مثال: اسم شركتك) "
                  "وسأبحث عن الصور العامة المطابقة (حتى 5) "
@@ -11987,6 +12291,10 @@ def handle_message(msg):
     if text.startswith("/docker"):
         STATE[chat_id] = {"step": "docker_await_query"}
         send(chat_id, DOCKER_PROMPT)
+        return
+    if text.startswith("/pastes"):
+        STATE[chat_id] = {"step": "pastes_await_query"}
+        send(chat_id, PASTES_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -12406,6 +12714,16 @@ def handle_message(msg):
             card = docker_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "pastes_await_query":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ البحث في مصادر اللصق "
+                      "العامة…")
+        try:
+            card = pastes_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال البحث: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "archive_await_domain":
@@ -12879,6 +13197,9 @@ def handle_callback(cb):
     elif data == "docker_card":
         STATE[chat_id] = {"step": "docker_await_query"}
         send(chat_id, DOCKER_PROMPT)
+    elif data == "pastes_card":
+        STATE[chat_id] = {"step": "pastes_await_query"}
+        send(chat_id, PASTES_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
