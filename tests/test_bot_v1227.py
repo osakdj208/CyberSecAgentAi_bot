@@ -173,7 +173,7 @@ class CardTest(unittest.TestCase):
 
 class WiringTest(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.27")
+        self.assertEqual(bot.BOT_VERSION, "v12.28")
 
     def test_button_and_prompt(self):
         datas = [b["callback_data"]
