@@ -56,7 +56,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.42"
+BOT_VERSION = "v12.43"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -425,6 +425,15 @@ CATALOG_NOTE = (
     "خاصة. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
+    "(39) تقرير PDF للعميل: تقرير الانكشاف الشامل نفسه "
+    "(البند 27) مولّداً كملف PDF منسّق بخط عربي مضمّن "
+    "ويصلك مستنداً: كتلة عنوان (النطاق والتاريخ والدرجة "
+    "بقواعدها المعلنة وحاشية «من المكوّنات المكتملة فقط» "
+    "عند الجزئية)، والنتائج مجمّعة بالخطورة مع المضيف "
+    "والمصدر والدليل المقنّع والإصلاح، والمكوّنات "
+    "المتعذّرة مذكورة باسمها وأخطائها، وملاحظات الصدق "
+    "محفوظة بنصّها — الملف عرضٌ للقياس نفسه لا قياس "
+    "جديد، فلا يُجمَّل ولا يُحذف منه تعذّر. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -1788,6 +1797,7 @@ MAIN_KB = kb([
     [("🐛 تسرّب الأخطاء", "errors_card")],
     [("🕰️ تسرّب الأرشيف", "archive_leaks")],
     [("🛡️ تقرير الانكشاف الشامل", "exposure_report")],
+    [("📄 تقرير PDF للعميل", "pdfreport_card")],
     [("🔗 كاشف الروابط", "link_check")],
     [("💬 محلّل الرسائل", "scam_check")],
     [("🔑 كشف اختراق كلمات المرور", "pwned_check")],
@@ -17041,6 +17051,303 @@ GRAVEYARD_PROMPT = ("⚰️ المقبرة الرقمية: أرسل اسم "
                     "بالأولوية. قياس من سجلّات "
                     "عامة فقط — لا مطالبة بأي "
                     "اسم ولا لمس لأي شبح.")
+# ---------------------------------------------------------------- v12.43
+# Client PDF report (bot v12.43): the unified exposure
+# report (v12.14 family, via exposure_build) rendered
+# as a client-presentable PDF and delivered as a
+# Telegram document. The PDF is a RENDERING of the
+# same measured data the text card shows — nothing is
+# re-scanned and no uncertainty is laundered away:
+# the score keeps its published-rules footnote and
+# its «from completed components only» label when
+# partial, failed components are named with their
+# errors, partial notes are printed, and the closing
+# note restates the rules, caps and bounds. Arabic
+# is shaped (arabic_reshaper + python-bidi) and set
+# in the bundled OFL-licensed IBM Plex Sans Arabic
+# font (assets/IBMPlexSansArabic-Regular.ttf,
+# registered at render time) — chosen because it
+# covers BOTH the Arabic presentation forms the
+# shaper emits AND the Latin glyphs of hostnames and
+# URLs (Noto Naskh Arabic, tried first, has no Latin
+# letters at all: hostnames rendered as blanks). Pictographs have no glyphs in the
+# font and are dropped from PDF text — severities
+# keep their Arabic words, only the emoji go. The
+# PDF stack is imported lazily: if reportlab or the
+# font is unavailable the lookup answers an honest
+# error card — never a crash, never a silently
+# broken-Arabic document.
+
+_PDF_FONT_NAME = "HarisNaskh"
+_PDF_SEV_SECTIONS = (
+    (_SEV_HIGH, "نتائج عالية الخطورة"),
+    (_SEV_MED, "نتائج متوسطة الخطورة"),
+    (_SEV_LOW, "نتائج منخفضة الخطورة"),
+    (_SEV_INFO, "معلومات"))
+_PDF_EMOJI_RE = re.compile(
+    "[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F"
+    "\u2190-\u21FF\u2B00-\u2BFF\u200D]")
+
+
+def _pdf_font_path():
+    return os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "assets", "IBMPlexSansArabic-Regular.ttf")
+
+
+def _pdf_clean(text):
+    """Drop pictographs the bundled font cannot draw
+    (emoji, dingbats, variation selectors, ZWJ) and
+    collapse whitespace. The Arabic words of every
+    label survive; only the glyphs go."""
+    text = _PDF_EMOJI_RE.sub("", str(text or ""))
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _pdf_shape(text):
+    """Logical text -> shaped visual-order text for
+    reportlab: XML-escape, drop pictographs, then
+    arabic_reshaper presentation forms + bidi."""
+    import arabic_reshaper
+    from bidi.algorithm import get_display
+    text = html.escape(_pdf_clean(text), quote=False)
+    return get_display(arabic_reshaper.reshape(text))
+
+
+def _pdf_render(data, run_date):
+    """exposure_build() data -> PDF bytes. Raises on
+    any stack problem; the caller turns that into an
+    honest error card."""
+    from reportlab.lib.enums import TA_CENTER, TA_RIGHT
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.platypus import (Paragraph,
+                                    SimpleDocTemplate,
+                                    Spacer)
+    font_path = _pdf_font_path()
+    if not os.path.exists(font_path):
+        raise FileNotFoundError(font_path)
+    if _PDF_FONT_NAME not in \
+            pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(
+            TTFont(_PDF_FONT_NAME, font_path))
+
+    def style(name, size, leading, align=TA_RIGHT,
+              space_after=4):
+        return ParagraphStyle(
+            name, fontName=_PDF_FONT_NAME, fontSize=size,
+            leading=leading, alignment=align,
+            spaceAfter=space_after)
+
+    st_title = style("t", 20, 30, TA_CENTER, 8)
+    st_h1 = style("h1", 14.5, 23, TA_RIGHT, 6)
+    st_h2 = style("h2", 12.5, 20, TA_RIGHT, 3)
+    st_body = style("b", 11, 18.5)
+    st_small = style("s", 9.5, 15.5)
+
+    def P(st, text):
+        return Paragraph(_pdf_shape(text), st)
+
+    story = [P(st_title, "تقرير الانكشاف الشامل"),
+             P(st_h1, data["domain"]),
+             P(st_body, f"تاريخ التقرير: {run_date}"),
+             P(st_body,
+               f"المضيفات المفحوصة: {len(data['hosts'])} — "
+               + "، ".join(data["hosts"]))]
+    if data["wildcard"]:
+        story.append(P(
+            st_body,
+            f"تنبيه: توجد شهادة Wildcard‏ (*.{data['domain']})"
+            " — قد توجد نطاقات فرعية غير مكتشفة من "
+            "السجلّات."))
+    done = sum(1 for c in data["components"] if c["ok"])
+    story.append(P(
+        st_body,
+        f"المكوّنات: اكتمل {done} من "
+        f"{len(data['components'])} — زمن التنفيذ: "
+        f"{data['elapsed']} ثانية"))
+    score_line = (f"درجة الانكشاف: {data['score']}/100 — "
+                  f"{_exposure_band(data['score'])}")
+    if data["partial"]:
+        score_line += " (من المكوّنات المكتملة فقط)"
+    story.append(P(st_h1, score_line))
+    story.append(P(
+        st_small,
+        "قواعد الدرجة معلنة: تبدأ من 100؛ كل نتيجة "
+        "عالية الخطورة تخصم 10 ومتوسطة 5 ومنخفضة 2 "
+        "(المعلوماتية لا تخصم)، بسقوف لكل فئة على "
+        "مستوى التقرير كله (المفاتيح 40، الملفات "
+        "المكشوفة 40، الترويسات 30، الاستيلاء على "
+        "النطاقات الفرعية 30، وبقية الفئات 20). "
+        "المكوّنات المتعذّرة مستبعدة من الدرجة "
+        "ومذكورة باسمها في نهاية التقرير."))
+    story.append(Spacer(1, 4 * mm))
+
+    scored = [f for f in data["findings"]
+              if f["severity"] != _SEV_INFO]
+    infos = [f for f in data["findings"]
+             if f["severity"] == _SEV_INFO]
+    if not scored and not infos:
+        story.append(P(
+            st_body,
+            "لا نتائج انكشاف في المكوّنات المكتملة."))
+    for sev, heading in _PDF_SEV_SECTIONS:
+        group = [f for f in data["findings"]
+                 if f["severity"] == sev]
+        if not group:
+            continue
+        story.append(P(st_h1, f"{heading} — {len(group)}"))
+        for item in group:
+            story.append(P(
+                st_h2,
+                f"{_pdf_clean(item['severity'])} — "
+                f"{item['title']} "
+                f"[{_EXPOSURE_CATEGORY_LABELS[item['category']]}]"))
+            story.append(P(
+                st_body,
+                f"المضيف: {item['host']} · المصدر: "
+                f"{item['source']}"))
+            if item["evidence"]:
+                story.append(P(
+                    st_body,
+                    f"الدليل (مقنّع): {item['evidence']}"))
+            if item["fix"]:
+                story.append(P(
+                    st_body, f"الإصلاح: {item['fix']}"))
+            story.append(Spacer(1, 1.5 * mm))
+    if data["infos"]:
+        story.append(P(st_h1, "معلومات إضافية"))
+        for info in data["infos"]:
+            story.append(P(st_body, f"• {info}"))
+    if data["clean_hosts"]:
+        story.append(P(
+            st_h1,
+            "مضيفات نظيفة (مكوّناتها الثلاثة اكتملت "
+            "بلا نتائج)"))
+        for host in data["clean_hosts"]:
+            story.append(P(st_body, f"• {host}"))
+    notes = [(c, n) for c in data["components"]
+             for n in c["notes"]]
+    if notes:
+        story.append(P(
+            st_h1,
+            "ملاحظات جزئية (معلنة، لا تُخفى)"))
+        for comp, note in notes:
+            story.append(P(
+                st_body,
+                f"• {comp['label']} — {comp['host']}: "
+                f"{note}"))
+    if data["failed_components"]:
+        story.append(P(
+            st_h1,
+            "مكوّنات تعذّرت — مستبعدة من الدرجة "
+            "ومذكورة باسمها"))
+        for comp in data["failed_components"]:
+            story.append(P(
+                st_body,
+                f"• {comp['label']} — {comp['host']}: "
+                f"{comp['error']}"))
+    story.append(Spacer(1, 5 * mm))
+    story.append(P(
+        st_small,
+        "ملاحظة الصدق: هذا الملف توليد آلي من قياسات "
+        "عائلة كشف التسرّب لحظة الطلب على سجلّات "
+        "عامة وردود حقيقية — حتى 9 مضيفات (الرئيسي + "
+        "8 فرعية من سجلّات الشهادات)، وحدّ زمني "
+        "إجمالي ~9 دقائق تُستبعد بعده المكوّنات "
+        "المتبقية باسمها. كل قيمة سرّية في الدليل "
+        "مقنّعة (أول 4 + آخر 4) ولا تُخزَّن ولا "
+        "تُجرَّب أبداً؛ والمكوّن المتعذّر لا يُملأ "
+        "مكانه بصفر ولا بنتيجة مختلقة. غياب النتيجة "
+        "في مكوّن مكتمل يعني أن القياس لم يجدها ضمن "
+        "حدوده المعلنة، لا ضمان غيابها المطلق."))
+    import io
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf, pagesize=A4, leftMargin=16 * mm,
+        rightMargin=16 * mm, topMargin=15 * mm,
+        bottomMargin=15 * mm,
+        title=f"تقرير الانكشاف الشامل — {data['domain']}",
+        author="Haris AI — CyberSecAgent")
+    doc.build(story)
+    return buf.getvalue()
+
+
+def pdf_report_document(text, deps=None, now=None):
+    """Domain text -> {ok, domain, filename, data,
+    report} or {ok: False, text}. Runs the SAME
+    exposure_build the text card renders (deps pass
+    through for tests/proofs) — the PDF adds no scan
+    of its own."""
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urllib.parse.urlparse(raw).hostname or ""
+    try:
+        domain = validate_host(raw)
+    except ValueError as exc:
+        return {"ok": False, "text": f"❌ {exc}"}
+    if now is None:
+        now = datetime.datetime.now(
+            datetime.timezone.utc)
+    data = exposure_build(domain, deps=deps)
+    try:
+        pdf = _pdf_render(data, now.date().isoformat())
+    except Exception as exc:
+        return {"ok": False,
+                "text": "❌ تعذّر توليد ملف PDF في بيئة "
+                        f"البوت ({type(exc).__name__}) — "
+                        "التقرير النصي نفسه متاح عبر "
+                        "«🛡️ تقرير الانكشاف الشامل»."}
+    return {"ok": True, "domain": domain,
+            "filename": f"exposure-report-{domain}.pdf",
+            "data": pdf, "report": data}
+
+
+def send_document(chat_id, filename, data, caption=None):
+    """Telegram sendDocument with a generated file —
+    a multipart upload, because the JSON tg() path
+    cannot carry file bytes. Raises on HTTP failure;
+    the caller reports honestly."""
+    boundary = "HarisBoundary" + uuid.uuid4().hex
+    chunks = []
+
+    def field(name, value):
+        chunks.append(
+            f"--{boundary}\r\nContent-Disposition: "
+            f"form-data; name=\"{name}\"\r\n\r\n"
+            f"{value}\r\n".encode("utf-8"))
+
+    field("chat_id", str(chat_id))
+    if caption:
+        field("caption", caption)
+    chunks.append(
+        f"--{boundary}\r\nContent-Disposition: "
+        f"form-data; name=\"document\"; "
+        f"filename=\"{filename}\"\r\n"
+        "Content-Type: application/pdf\r\n\r\n"
+        .encode("utf-8"))
+    chunks.append(data)
+    chunks.append(f"\r\n--{boundary}--\r\n".encode())
+    req = urllib.request.Request(
+        f"https://api.telegram.org/bot{TOKEN}/sendDocument",
+        data=b"".join(chunks), method="POST",
+        headers={"Content-Type":
+                 f"multipart/form-data; boundary={boundary}"})
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+PDFREPORT_PROMPT = ("📄 تقرير PDF للعميل: أرسل اسم النطاق "
+                 "(مثال: example.com) وسأبني تقرير الانكشاف الشامل نفسه "
+                 "وأولّد منه ملف PDF منسّقاً يصلك كمستند: "
+                 "الدرجة بقواعدها، والنتائج مجمّعة "
+                 "بالخطورة مع مضيفاتها، والمكوّنات "
+                 "المتعذّرة مذكورة باسمها — بلا أي "
+                 "تجميل للقياس.\nقد يستغرق دقائق كالتقرير "
+                 "النصي نفسه.")
 UNDEAD_PROMPT = ("🗑️ أرشيف لم يمت: أرسل اسم النطاق "
                  "(مثال: example.com) وسأبحث في أرشيف "
                  "الإنترنت عن روابطه المؤرشفة من "
@@ -17301,6 +17608,10 @@ def handle_message(msg):
     if text.startswith("/graveyard"):
         STATE[chat_id] = {"step": "graveyard_await_domain"}
         send(chat_id, GRAVEYARD_PROMPT)
+        return
+    if text.startswith("/pdfreport"):
+        STATE[chat_id] = {"step": "pdfreport_await_domain"}
+        send(chat_id, PDFREPORT_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -17838,6 +18149,39 @@ def handle_message(msg):
             card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
+    if state and state["step"] == "pdfreport_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "📄 جارٍ بناء تقرير الانكشاف الشامل "
+                      "وتوليد ملف PDF منه — قد يستغرق "
+                      "دقائق…")
+        try:
+            doc = pdf_report_document(text)
+        except Exception as exc:
+            doc = {"ok": False,
+                   "text": f"❌ تعذّر إكمال التقرير: {exc}"}
+        if not doc.get("ok"):
+            send(chat_id, doc["text"], MAIN_KB)
+            return
+        try:
+            send_document(
+                chat_id, doc["filename"], doc["data"],
+                caption="📄 تقرير الانكشاف الشامل — "
+                        + doc["domain"])
+        except Exception:
+            send(chat_id,
+                 "❌ تعذّر إرسال ملف PDF عبر تيليجرام — "
+                 "القياس نفسه اكتمل؛ اطلب النسخة النصية "
+                 "عبر «🛡️ تقرير الانكشاف الشامل».",
+                 MAIN_KB)
+            return
+        rep = doc["report"]
+        score_line = f"درجة الانكشاف: {rep['score']}/100"
+        if rep["partial"]:
+            score_line += " (من المكوّنات المكتملة فقط)"
+        send(chat_id,
+             f"📄 أُرسل تقرير PDF أعلاه — {doc['domain']}\n"
+             f"  {score_line}", MAIN_KB)
+        return
     if state and state["step"] == "archive_await_domain":
         STATE.pop(chat_id, None)
         send(chat_id, "🔎 جارٍ البحث في أرشيف الإنترنت عن نسخ "
@@ -18342,6 +18686,9 @@ def handle_callback(cb):
     elif data == "graveyard_card":
         STATE[chat_id] = {"step": "graveyard_await_domain"}
         send(chat_id, GRAVEYARD_PROMPT)
+    elif data == "pdfreport_card":
+        STATE[chat_id] = {"step": "pdfreport_await_domain"}
+        send(chat_id, PDFREPORT_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
