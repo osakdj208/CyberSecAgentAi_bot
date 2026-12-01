@@ -272,7 +272,7 @@ class WiringTest(unittest.TestCase):
         self.assertIn("gh_leaks", callbacks)
 
     def test_version_bumped(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.52")
+        self.assertEqual(bot.BOT_VERSION, "v12.53")
 
     def test_command_sets_state(self):
         sent = []
