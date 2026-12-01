@@ -27,6 +27,7 @@ WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY main.py bot.py tgdeep.py start.sh ./
+COPY assets ./assets
 RUN chmod +x start.sh && useradd --create-home --uid 10001 runner
 USER runner
 EXPOSE 10000
