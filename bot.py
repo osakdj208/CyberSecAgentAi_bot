@@ -56,7 +56,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.41"
+BOT_VERSION = "v12.42"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -404,6 +404,25 @@ CATALOG_NOTE = (
     "به. المحتوى والأسرار اختصاص /archive، وإن "
     "سبق رصد سرّ في نسخة يُشار إليه بلا إعادة "
     "قيم. بطاقة مستقلة وقسم في تقرير الانكشاف. "
+    "(38) المقبرة الرقمية: تقرير عائلة «شبح "
+    "الظل» الموحّد لنطاق واحد — يجمع قياسات "
+    "شهادات الشبح وواجهات الزومبي وظلال DNS "
+    "وأرشيف لم يمت (كل قسم بأدلّة عائلته "
+    "نفسها، وشهادات crt.sh تُجلب مرة واحدة "
+    "وجالب DNS واحد بذاكرة يغذّي المستهلِكَين) "
+    "في تقرير واحد بـ«درجة ظل» /100 قواعدها "
+    "منشورة: تبدأ من 100؛ شبح بشهادة حية −10 "
+    "(سقف 40)، سجلّ معلّق −5 (20)، زومبي −5 "
+    "(20)، مؤرشف لم يمت −5 (−10 بسرّ، سقف 20)، "
+    "شبح عادي −2 (10)، عنوان خاص بعام −2 "
+    "(10)؛ الأشباح تُحسب مرة واحدة عبر "
+    "المصدرين، والمكوّن المتعذّر يُستبعد "
+    "ويُسمّى وتُوسم الدرجة «من المكوّنات "
+    "المكتملة فقط». ويُختم بقائمة «أول ما "
+    "يُدفن» مرتبة بالقاعدة من النتائج نفسها: "
+    "شهادات حية لأموات ← سجلات معلّقة ← "
+    "أرشيف حسّاس ← زومبي ← أشباح ← عناوين "
+    "خاصة. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -1784,6 +1803,7 @@ MAIN_KB = kb([
     [("🧟 واجهات الزومبي", "zombie_card")],
     [("🌑 ظلال DNS", "shadows_card")],
     [("🗑️ أرشيف لم يمت", "undead_card")],
+    [("⚰️ المقبرة الرقمية", "graveyard_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -16518,6 +16538,340 @@ def undead_card_lookup(text, cdx_fetch=None,
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.42
+# The digital graveyard (bot v12.42): the Shadow
+# Ghost family's unifier. ONE domain -> the four
+# family collects (ghost certificates v12.38, zombie
+# APIs v12.39, DNS shadows v12.40, undead archive
+# v12.41) composed into a single report with a
+# «shadow score» /100 whose rules are published in
+# the code, the README and the report footer:
+#   live-cert ghosts  -10 each, cap 40 (heaviest:
+#     a valid certificate for an unclaimed name)
+#   dangling records   -5 each, cap 20
+#   zombie APIs        -5 each, cap 20
+#   undead archive     -5 each (-10 when a secret
+#     was already found in the copy), cap 20
+#   plain ghosts       -2 each, cap 10
+#   private DNS answers -2 each, cap 10
+# Floor 0. Ghosts are counted ONCE across the two
+# sources that see them (ghostcerts + shadows): the
+# union of names, with live-cert status from the
+# certificate census when it succeeded. A failed
+# component is excluded from the score and NAMED —
+# never zero-filled. Sections render each family's
+# own evidence; the closing «أول ما يُدفن» list is
+# rule-ordered from the findings (live certs ->
+# dangling -> undead -> zombies -> ghosts ->
+# private answers). Composition only: crt.sh is
+# fetched once and one memoizing DoH wrapper feeds
+# both DNS consumers.
+
+_GRAVEYARD_DEDUCT = {
+    "live_ghosts": (10, 40), "dangling": (5, 20),
+    "zombies": (5, 20), "undead": (None, 20),
+    "ghosts": (2, 10), "private": (2, 10)}
+_GRAVEYARD_LABELS = {
+    "ghostcerts": "شهادات الشبح",
+    "zombies": "واجهات الزومبي",
+    "shadows": "ظلال DNS",
+    "undead": "أرشيف لم يمت"}
+
+
+def graveyard_score(parts):
+    """Published shadow-score rules -> (score,
+    {category: deduction}). parts: {live_ghosts,
+    dangling, zombies, undead (list of secret_ref
+    bools), ghosts, private} counts from COMPLETED
+    components only."""
+    per = {}
+    total = 0
+    for key in ("live_ghosts", "dangling", "zombies",
+                "ghosts", "private"):
+        each, cap = _GRAVEYARD_DEDUCT[key]
+        ded = min(each * parts.get(key, 0), cap)
+        per[key] = ded
+        total += ded
+    undead_ded = sum(10 if ref else 5
+                     for ref in parts.get("undead", []))
+    per["undead"] = min(undead_ded,
+                        _GRAVEYARD_DEDUCT["undead"][1])
+    total += per["undead"]
+    return max(0, 100 - total), per
+
+
+def _graveyard_band(score):
+    if score >= 90:
+        return "ظلّ خفيف — بقايا قليلة"
+    if score >= 70:
+        return "ظلّ متوسط"
+    if score >= 40:
+        return "ظلّ ثقيل"
+    return "مقبرة مفتوحة — بقايا كثيرة حيّة الخطر"
+
+
+def _graveyard_doh_cache(doh):
+    """Memoizing DoH wrapper: the ghost census and
+    the shadows pass ask many of the same questions;
+    one run of the graveyard asks each once."""
+    cache = {}
+
+    def wrapped(name, rtype):
+        key = (name, rtype)
+        if key not in cache:
+            cache[key] = doh(name, rtype)
+        return cache[key]
+    return wrapped
+
+
+def graveyard_collect(text, crtsh_entries=None,
+                      doh=None, fetch=None,
+                      cdx_fetch=None, live_fetch=None,
+                      avail_fetch=None, cap_fetch=None,
+                      now=None):
+    """Compose the four Shadow Ghost collects for one
+    domain -> {ok, domain, components, ghostcerts,
+    zombie, shadows, undead, live_ghosts,
+    ghost_names, score, per_category, partial}.
+    {ok: False, text} only when the input itself is
+    invalid — a failed COMPONENT never fails the
+    graveyard; it is excluded and named."""
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urllib.parse.urlparse(raw).hostname or ""
+    try:
+        domain = validate_host(raw)
+    except ValueError as exc:
+        return {"ok": False, "text": f"❌ {exc}"}
+    if crtsh_entries is None:
+        crtsh_entries = _crtsh_entries
+    if doh is None:
+        doh = _doh_raw
+    if isinstance(now, datetime.datetime):
+        # the ghost-certificates collect speaks dates
+        now = now.date()
+    doh = _graveyard_doh_cache(doh)
+    try:
+        entries = crtsh_entries(domain)
+    except Exception:
+        entries = None
+
+    def entries_fn(_domain):
+        return entries
+
+    components = {}
+    gc = ghostcerts_collect(
+        domain, crtsh_entries=entries_fn, doh=doh,
+        now=now)
+    components["ghostcerts"] = gc["ok"]
+    zb = zombie_collect(domain, fetch=fetch)
+    components["zombies"] = zb["ok"]
+    sh = shadows_collect(domain, doh=doh,
+                         entries=entries)
+    components["shadows"] = sh["ok"]
+    un = undead_collect(domain, cdx_fetch=cdx_fetch,
+                        live_fetch=live_fetch)
+    components["undead"] = un["ok"]
+    if un["ok"] and un["undead"]:
+        secret_originals = _undead_secret_originals(
+            domain, cdx_fetch=cdx_fetch,
+            avail_fetch=avail_fetch, cap_fetch=cap_fetch)
+        for item in un["undead"]:
+            item["secret_ref"] = \
+                item["original"] in secret_originals
+
+    live_ghosts = []
+    ghost_names = set()
+    if gc["ok"]:
+        for g in gc["ghosts"]:
+            ghost_names.add(g["name"])
+            if g["live"]:
+                live_ghosts.append(g)
+    if sh["ok"]:
+        ghost_names.update(sh["ghosts"])
+    live_names = {g["name"] for g in live_ghosts}
+    parts = {
+        "live_ghosts": len(live_ghosts),
+        "dangling": len(sh["dangling"]) if sh["ok"] else 0,
+        "zombies": len(zb["zombies"]) if zb["ok"] else 0,
+        "undead": [u["secret_ref"] for u in un["undead"]]
+                  if un["ok"] else [],
+        "ghosts": len(ghost_names - live_names),
+        "private": len(sh["private"]) if sh["ok"] else 0}
+    score, per = graveyard_score(parts)
+    return {"ok": True, "domain": domain,
+            "components": components,
+            "ghostcerts": gc, "zombie": zb,
+            "shadows": sh, "undead": un,
+            "live_ghosts": live_ghosts,
+            "ghost_names": sorted(ghost_names),
+            "plain_ghosts": sorted(
+                ghost_names - live_names),
+            "score": score, "per_category": per,
+            "partial": not all(components.values())}
+
+
+def graveyard_card_lookup(text, crtsh_entries=None,
+                          doh=None, fetch=None,
+                          cdx_fetch=None, live_fetch=None,
+                          avail_fetch=None, cap_fetch=None,
+                          now=None):
+    """Digital graveyard report: the whole Shadow
+    Ghost family for one domain — four sections of
+    measured evidence, one published shadow score,
+    and the ordered «first to bury» list."""
+    res = graveyard_collect(
+        text, crtsh_entries=crtsh_entries, doh=doh,
+        fetch=fetch, cdx_fetch=cdx_fetch,
+        live_fetch=live_fetch, avail_fetch=avail_fetch,
+        cap_fetch=cap_fetch, now=now)
+    if not res["ok"]:
+        return res["text"]
+    domain = res["domain"]
+    lines = [f"⚰️ المقبرة الرقمية — {domain}"]
+    score_line = (f"  درجة الظل: {res['score']}/100 — "
+                  f"{_graveyard_band(res['score'])}")
+    if res["partial"]:
+        score_line += " (من المكوّنات المكتملة فقط)"
+    lines.append(score_line)
+    failed = [k for k, ok in res["components"].items()
+              if not ok]
+    for key in failed:
+        lines.append(f"  ❌ تعذّر مكوّن "
+                     f"{_GRAVEYARD_LABELS[key]} — "
+                     "مستبعد من الدرجة ومذكور باسمه.")
+
+    gc = res["ghostcerts"]
+    lines.append("\n🪦 شهادات الشبح:")
+    if not gc["ok"]:
+        lines.append("  تعذّر هذا المكوّن (انظر أعلاه).")
+    else:
+        lines.append(f"  {gc['total_certs']} شهادة من "
+                     f"{len(gc['census'])} جهة إصدار "
+                     f"تغطي {gc['names_total']} اسماً؛ "
+                     f"أشباح: {len(gc['ghosts'])}")
+        for g in gc["ghosts"]:
+            nb = g["not_before"] or "تاريخ غير مقروء"
+            line = (f"  🪦 {g['name']} — {g['issuer']}، "
+                    f"صدرت {nb}")
+            if g["live"]:
+                line += (f" — 🔴 شهادة حيّة حتى "
+                         f"{g['live_until']}")
+            lines.append(line)
+
+    zb = res["zombie"]
+    lines.append("\n🧟 واجهات الزومبي:")
+    if not zb["ok"]:
+        lines.append("  تعذّر هذا المكوّن (انظر أعلاه).")
+    elif not zb["zombies"]:
+        lines.append("  ✅ لا واجهات زومبي — لا أجيال "
+                     "متعددة حية الأقدم.")
+    else:
+        for p in zb["zombies"]:
+            lines.append(
+                f"  🧟 {p['root']} — حيّ (HTTP "
+                f"{p['status']}) بينما الأحدث "
+                f"v{p['newest']} في الكود")
+
+    sh = res["shadows"]
+    lines.append("\n🌑 ظلال DNS:")
+    if not sh["ok"]:
+        lines.append("  تعذّر هذا المكوّن (انظر أعلاه).")
+    else:
+        if not (sh["ghosts"] or sh["dangling"]
+                or sh["private"]):
+            lines.append("  ✅ لا ظلال: لا أشباح ولا "
+                         "سجلات معلّقة ولا عناوين خاصة.")
+        for item in sh["dangling"]:
+            reason = ("NXDOMAIN"
+                      if item["reason"] == "nxdomain"
+                      else "بلا عنوان")
+            lines.append(f"  🔗 {item['name']} ← "
+                         f"{item['target']} ({reason})")
+        for item in sh["private"]:
+            lines.append(f"  🏠 {item['name']} ← "
+                         + "، ".join(item["ips"]))
+        extra = [n for n in sh["ghosts"]
+                 if n not in
+                 {g["name"] for g in gc.get("ghosts", [])}
+                 ] if gc["ok"] else sh["ghosts"]
+        for name in extra:
+            lines.append(f"  👻 {name} (شبح بلا شهادة "
+                         "في الإحصاء)")
+
+    un = res["undead"]
+    lines.append("\n🗑️ أرشيف لم يمت:")
+    if not un["ok"]:
+        lines.append("  تعذّر هذا المكوّن (انظر أعلاه).")
+    elif not un["undead"]:
+        lines.append("  ✅ لا صفحات ميتة حيّة باقية "
+                     "في الأرشيف.")
+    else:
+        for item in un["undead"]:
+            original = item["original"]
+            if len(original) > 140:
+                original = original[:137] + "…"
+            line = (f"  🗑️ {original} — "
+                    f"{item['kind']}، أُرشف "
+                    f"{_archive_fmt_date(item['ts'])}")
+            if item["secret_ref"]:
+                line += " — 🔴 سبق رصد سرّ في نسختها"
+            lines.append(line)
+
+    lines.append("\n⚱️ أول ما يُدفن (بالترتيب):")
+    fixes = []
+    if res["live_ghosts"]:
+        names = "، ".join(g["name"]
+                          for g in res["live_ghosts"])
+        fixes.append(
+            f"  ١. ألغِ الشهادات الحيّة للأسماء "
+            f"الميتة من جهات إصدارها: {names}")
+    if sh["ok"] and sh["dangling"]:
+        names = "، ".join(
+            f"{i['name']} ← {i['target']}"
+            for i in sh["dangling"])
+        fixes.append(
+            f"  ٢. احذف السجلات المعلّقة أو صحّح "
+            f"أهدافها: {names}")
+    if un["ok"] and un["undead"]:
+        fixes.append(
+            f"  ٣. اطلب إزالة {len(un['undead'])} "
+            "رابطاً مؤرشفاً حسّاساً من archive.org "
+            "ودوّر أي اعتماد ظهر فيها")
+    if zb["ok"] and zb["zombies"]:
+        roots = "، ".join(p["root"]
+                          for p in zb["zombies"])
+        fixes.append(
+            f"  ٤. أوقف الواجهات الزومبي أو واكب "
+            f"إصلاحاتها: {roots}")
+    if res["plain_ghosts"]:
+        fixes.append(
+            f"  ٥. نظّف {len(res['plain_ghosts'])} "
+            "اسم شبح من سجلّات الشهادات وDNS "
+            "(حذف/توثيق)")
+    if sh["ok"] and sh["private"]:
+        fixes.append(
+            "  ٦. انقل الأسماء ذات العناوين الخاصة "
+            "إلى DNS داخلي (split-horizon)")
+    if not fixes:
+        lines.append("  ✅ لا شيء يُدفن — المقبرة "
+                     "فارغة في المكوّنات المكتملة.")
+    lines.extend(fixes)
+    lines.append(
+        "\nملاحظة: درجة الظل بقواعد معلنة: تبدأ من "
+        "100؛ الشبح بشهادة حيّة −10 (سقف 40)، السجلّ "
+        "المعلّق −5 (سقف 20)، الواجهة الزومبي −5 "
+        "(سقف 20)، الرابط المؤرشف الذي لم يمت −5 "
+        "(−10 إن رُصد فيه سرّ، سقف 20)، الشبح العادي "
+        "−2 (سقف 10)، والعنوان الخاص في DNS عام −2 "
+        "(سقف 10). الأشباح تُحسب مرة واحدة ولو رآها "
+        "مصدرين. كل قسم من قياس عائلته نفسه على "
+        "سجلّات عامة (شهادات وDNS وأرشيف وكود منشور) "
+        "لحظة الطلب — لا مطالبة بأي اسم ولا لمس لأي "
+        "شبح.")
+    return "\n".join(lines)
+
+
 CSRF_PROMPT = ("🛡️ تدقيق CSRF والجلسات: أرسل اسم النطاق "
                "أو رابط الصفحة (مثال: example.com) وسأقرأ "
                "النماذج من HTML المخدوم فعلياً — الرئيسية "
@@ -16675,6 +17029,18 @@ PACKAGES_PROMPT = ("📦 حزم باسم العلامة: أرسل اسم علا�
                    "مراجعتك — الوجود وحده لا يثبت "
                    "الانتحال.\nالقيم السرّية تظهر مقنّعة "
                    "ولا تُخزَّن ولا تُجرَّب.")
+GRAVEYARD_PROMPT = ("⚰️ المقبرة الرقمية: أرسل اسم "
+                    "النطاق (مثال: example.com) "
+                    "وسأجمع له عائلة «شبح الظل» "
+                    "كاملة في تقرير واحد: شهادات "
+                    "الشبح وواجهات الزومبي وظلال "
+                    "DNS وأرشيف لم يمت — كل قسم "
+                    "بقياس عائلته نفسه — مع «درجة "
+                    "ظل» /100 بقواعد منشورة داخل "
+                    "التقرير وقائمة «أول ما يُدفن» "
+                    "بالأولوية. قياس من سجلّات "
+                    "عامة فقط — لا مطالبة بأي "
+                    "اسم ولا لمس لأي شبح.")
 UNDEAD_PROMPT = ("🗑️ أرشيف لم يمت: أرسل اسم النطاق "
                  "(مثال: example.com) وسأبحث في أرشيف "
                  "الإنترنت عن روابطه المؤرشفة من "
@@ -16931,6 +17297,10 @@ def handle_message(msg):
     if text.startswith("/undead"):
         STATE[chat_id] = {"step": "undead_await_domain"}
         send(chat_id, UNDEAD_PROMPT)
+        return
+    if text.startswith("/graveyard"):
+        STATE[chat_id] = {"step": "graveyard_await_domain"}
+        send(chat_id, GRAVEYARD_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -17457,6 +17827,17 @@ def handle_message(msg):
             card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
+    if state and state["step"] == "graveyard_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ حفر المقبرة الرقمية: "
+                      "الشهادات والواجهات والظلال "
+                      "والأرشيف…")
+        try:
+            card = graveyard_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
     if state and state["step"] == "archive_await_domain":
         STATE.pop(chat_id, None)
         send(chat_id, "🔎 جارٍ البحث في أرشيف الإنترنت عن نسخ "
@@ -17958,6 +18339,9 @@ def handle_callback(cb):
     elif data == "undead_card":
         STATE[chat_id] = {"step": "undead_await_domain"}
         send(chat_id, UNDEAD_PROMPT)
+    elif data == "graveyard_card":
+        STATE[chat_id] = {"step": "graveyard_await_domain"}
+        send(chat_id, GRAVEYARD_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
