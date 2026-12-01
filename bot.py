@@ -55,7 +55,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.31"
+BOT_VERSION = "v12.32"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -153,7 +153,10 @@ CATALOG_NOTE = (
     "وتدقيقه محلياً بالكامل (الخوارزمية، المُصدِر والجمهور، أزمنة "
     "الإصدار والانتهاء وحالتها الحية، وأسماء حقول حساسة) — بلا أي "
     "اتصال شبكي وبلا محاولة كسر أو تزوير، والرمز لا يُخزَّن ولا "
-    "يُسجَّل ولا يظهر في أي رد إلا مقنّعاً. "
+    "يُسجَّل ولا يظهر في أي رد إلا مقنّعاً. ومن v12.32 تدقيق جنائي: "
+    "مطابقة توقيع HMAC بقاموس صغير (57) من الأسرار الشائعة "
+    "المنشورة فقط — المطابقة إثبات ضعف، وعدمها لا يعني قوة — "
+    "وتنبيهات kid وjku/x5u. "
     "(20) منهج الفهم والحماية (داخل ركن التدريب): ثمانية دروس "
     "عربية، واحد لكل عائلة هجومية كبرى (التصيّد، هجمات كلمات "
     "المرور، سرقة الاعتماد واختطاف الجلسات، التنصّت والرجل في "
@@ -10382,8 +10385,11 @@ def download_pcap_bytes(file_id):
     return data
 
 
-# ---- JWT analyzer: LOCAL decode only. The token is a secret: it is
-# ---- never stored, never logged, and never echoed beyond a mask.
+# ---- JWT analyzer: LOCAL decode + audit; v12.32 adds the
+# ---- forensic layer below (bounded weak-secret verification
+# ---- for HMAC algs + header-source audit). The token is a
+# ---- secret: it is never stored, never logged, and never
+# ---- echoed beyond a mask.
 
 _JWT_SENSITIVE_CLAIMS = {
     "password", "passwd", "pwd", "ssn", "credit_card", "creditcard",
@@ -10391,6 +10397,149 @@ _JWT_SENSITIVE_CLAIMS = {
     "apikey", "private_key", "privatekey", "otp", "pin",
     "bank_account", "iban", "auth_token", "refresh_token",
 }
+
+# ---- Forensic extension (bot v12.32): the analyzer above
+# ---- decodes and audits claims; this layer adds a bounded
+# ---- SIGNATURE posture check for HMAC tokens — verification
+# ---- against a small bundled dictionary of NOTORIOUS
+# ---- PUBLIC secrets (the words every JWT tutorial, default
+# ---- config and leaked-config corpus is known to ship:
+# ---- exactly 57 entries, listed here in full). The check
+# ---- is local, instant and one-directional: a HIT proves
+# ---- the issuer's secret is public knowledge (anyone can
+# ---- forge its tokens); a MISS proves nothing beyond
+# ---- "not one of these 56" and the card says so. No
+# ---- general cracking, no wordlists beyond this list, no
+# ---- forgery — the token is verified, never re-signed for
+# ---- use. Asymmetric algorithms (RS/ES/PS) are out of
+# ---- scope by construction: there is no shared secret.
+
+_JWT_WEAK_SECRETS = (
+    "", "secret", "password", "changeme", "change-me",
+    "your-256-bit-secret", "your-secret", "your_secret",
+    "mysecret", "my-secret", "secretkey", "secret-key",
+    "secret_key", "jwtsecret", "jwt-secret", "jwt_secret",
+    "supersecret", "super-secret", "s3cret", "passw0rd",
+    "123456", "12345678", "123456789", "1234567890",
+    "qwerty", "letmein", "admin", "default", "test",
+    "demo", "key", "private", "token", "auth",
+    "keyboard cat", "master", "foobar", "abc123",
+    "iloveyou", "trustno1", "welcome", "root",
+    "secret123", "shhhhh", "hunter2", "jwt",
+    "signing-key", "signingkey", "app-secret", "appsecret",
+    "auth-secret", "client-secret", "api-secret",
+    "topsecret", "insecure", "guessme", "crackme",
+)
+_JWT_HMAC_DIGESTS = {"HS256": hashlib.sha256,
+                     "HS384": hashlib.sha384,
+                     "HS512": hashlib.sha512}
+
+
+def _jwt_weak_check(alg, signing_input, signature_b64):
+    """Verify an HMAC signature against the notorious-
+    secrets dictionary -> (state, word): state is 'hit'
+    (word = the matched public secret), 'miss', or
+    'bad_signature' (undecodable signature segment)."""
+    digestmod = _JWT_HMAC_DIGESTS[alg]
+    try:
+        signature = _jwt_b64decode(signature_b64)
+    except Exception:
+        return "bad_signature", None
+    for word in _JWT_WEAK_SECRETS:
+        expected = hmac.new(word.encode("utf-8"),
+                            signing_input, digestmod).digest()
+        if hmac.compare_digest(expected, signature):
+            return "hit", word
+    return "miss", None
+
+
+def _jwt_forensic(header, payload, parts, info):
+    """Forensic audit layer -> {lines, weak_state,
+    weak_word, hit_flag, jku_flag}. Lines are the card's
+    forensic section; the two flags (weak-secret hit,
+    external key source) also join the analyze flags.
+    Everything is computed locally from the pasted token
+    alone; claim VALUES are never read beyond the header
+    fields named here (kid/jku/x5u are routing metadata,
+    shown as hosts only)."""
+    lines = []
+    out = {"lines": lines, "weak_state": None,
+           "weak_word": None, "hit_flag": None,
+           "jku_flag": None}
+    alg = str(header.get("alg") or "")
+    if alg in _JWT_HMAC_DIGESTS:
+        if parts[2] == "":
+            out["weak_state"] = "empty"
+            lines.append(
+                "التوقيع فارغ — لا سرّ يُختبَر؛ الرمز غير "
+                "موقّع فعلياً.")
+        else:
+            signing_input = (parts[0] + "." + parts[1]) \
+                .encode("ascii", "ignore")
+            state, word = _jwt_weak_check(
+                alg, signing_input, parts[2])
+            out["weak_state"] = state
+            out["weak_word"] = word
+            if state == "hit":
+                out["hit_flag"] = (
+                    "🔴 التوقيع يطابق سرّاً شائعاً منشوراً "
+                    f"(«{word}») — سرّ هذا المُصدِر معرفة "
+                    "عامة، وأي شخص يستطيع تزوير رموزه")
+                lines.append(
+                    "🔴 فحص السرّ الشائع: طابَق القاموس — "
+                    f"السرّ هو «{word}» نفسه (كلمة منشورة "
+                    "في كل قائمة أسرار ضعيفة). دوّر سرّ "
+                    "التوقيع فوراً واعتبر كل رموز هذا "
+                    "المُصدِر قابلة للتزوير.")
+            elif state == "miss":
+                lines.append(
+                    f"فحص السرّ الشائع: لم يطابق أيّاً من "
+                    f"{len(_JWT_WEAK_SECRETS)} سرّاً "
+                    "منشوراً في القاموس المحلي الصغير — "
+                    "هذا لا يعني أن السرّ قوي؛ يعني فقط "
+                    "أنه ليس واحداً من أشهر الأسرار "
+                    "المكشوفة.")
+            else:
+                lines.append(
+                    "فحص السرّ الشائع: تعذّر فكّ مقطع "
+                    "التوقيع — لا حكم.")
+    elif alg.lower() == "none":
+        out["weak_state"] = "none_alg"
+        lines.append(
+            "الخوارزمية none — لا توقيع أصلاً؛ فحص السرّ "
+            "لا ينطبق (الخطر في الملاحظات أعلاه).")
+    else:
+        out["weak_state"] = "not_hmac"
+        lines.append(
+            f"الخوارزمية {alg or '؟'} غير متماثلة/غير "
+            "HMAC — لا سرّ مشترك يُختبَر بقاموس؛ التحقق "
+            "يحتاج مفتاح المُصدِر العام.")
+    if info.get("kid_present"):
+        lines.append(
+            "ℹ️ kid موجود في الرأس: توجد عائلات هجمات "
+            "حقن عبر kid (مسارات ملفات واستعلامات قواعد "
+            "بيانات) حين يقبله الخادم بلا تطهير — معلومة "
+            "للمراجعة، لا اختبار يُجرى هنا.")
+    for field in ("jku", "x5u"):
+        value = header.get(field)
+        if value:
+            host = urllib.parse.urlparse(
+                str(value)).hostname or "؟"
+            out["jku_flag"] = (
+                f"🟠 رأس التوقيع ({field}) يعتمد مفتاحاً "
+                f"من مصدر خارجي: {host} — إن جلب الخادم "
+                "المفتاح من هذا العنوان بلا تثبيت، فمن "
+                "يملك العنوان يوقّع باسم المُصدِر")
+            lines.append(
+                f"🟠 {field} يشير إلى مفتاح خارجي "
+                f"({host}) — راجع تثبيت مفاتيح المُصدِر "
+                "بدل جلبها من رأس الرمز.")
+    if header.get("x5c"):
+        lines.append(
+            "ℹ️ x5c: سلسلة شهادات مضمّنة في الرأس — "
+            "التحقق من سلسلتها وربطها بالمُصدِر مسؤولية "
+            "الخادم المستقبِل.")
+    return out
 
 
 def _jwt_b64decode(segment):
@@ -10474,6 +10623,12 @@ def jwt_analyze(token):
                      + "، ".join(sensitive)
                      + " — قيمها لا تُعرض هنا، ووجودها في رمز "
                        "قابل للفكّ بلا تشفير ممارسة خطرة")
+    forensic = _jwt_forensic(header, payload, parts, info)
+    info["forensic"] = forensic
+    if forensic["hit_flag"]:
+        flags.append(forensic["hit_flag"])
+    if forensic["jku_flag"]:
+        flags.append(forensic["jku_flag"])
     return info
 
 
@@ -10514,10 +10669,18 @@ def jwt_card_lookup(text):
     else:
         lines.append("\n✅ لا ملاحظات: بنية وانتهاء سليمان ضمن "
                      "البنود المدقّقة.")
+    forensic = info.get("forensic") or {}
+    if forensic.get("lines"):
+        lines.append("\n🔓 التدقيق الجنائي (v12.32):")
+        for line in forensic["lines"]:
+            lines.append(f"  • {line}")
     lines.append("\nملاحظة: تحليل محلي بالكامل على خادم البوت — لم "
                  "يُرسَل الرمز لأي جهة، ولم يُخزَّن ولم يُسجَّل، "
-                 "ويظهر مقنّعاً فقط. لم يُتحقَّق من التوقيع (التحقق "
-                 "يحتاج مفتاح المُصدِر) ولم تُحاوَل أي كسر أو تزوير.")
+                 "ويظهر مقنّعاً فقط. فحص التوقيع الوحيد هو "
+                 "مطابقته بقاموس صغير من الأسرار الشائعة "
+                 "المنشورة للخوارزميات HMAC فقط — عدم المطابقة "
+                 "لا يعني أن السرّ قوي، ولم تُحاوَل أي كسر "
+                 "عام أو تزوير أو إعادة توقيع.")
     return "\n".join(lines)
 
 
@@ -13957,7 +14120,10 @@ BUCKETS_PROMPT = ("🪣 الدلاء السحابية المكشوفة: أرسل
                   "عددها فقط إن كان الدلو مفتوحاً.")
 JWT_PROMPT = ("🎫 محلّل JWT: الصق رمز JWT وسأفكّ ترميزه وأدقّقه "
               "محلياً بالكامل: الخوارزمية والانتهاء وحقول حساسة "
-              "الأسماء.\n⚠️ الصق فقط رموز اختبار تخصّك أنت — لا "
+              "الأسماء، وتدقيقاً جنائياً: مطابقة توقيع HMAC "
+              "بقاموس صغير من الأسرار الشائعة المنشورة (مطابقته "
+              "تعني أن سرّ المُصدِر مكشوف للجميع)، وتنبيهات "
+              "kid وjku/x5u.\n⚠️ الصق فقط رموز اختبار تخصّك أنت — لا "
               "تلصق أبداً رموز جلسات حقيقية لحساباتك أو لغيرك. "
               "الرمز لا يُخزَّن ولا يُسجَّل ولا يُرسَل لأي جهة، "
               "ويظهر في الرد مقنّعاً فقط.")
