@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.55"
+BOT_VERSION = "v12.56"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -625,6 +625,20 @@ CATALOG_NOTE = (
     "قياس مشترك للنطاق، لكن السباق يُعرض لمالكي "
     "مراقبته وللأدمن فقط — غيرهم يسمع «ليس في "
     "رادارك» بلا أي عدّ أو محتوى. "
+    "(52) وضعي الآن: بطاقة SOC شخصية — كل رقم "
+    "فيها من استعلام حقيقي عبر المحوّل على صفوف "
+    "المستخدم نفسه أو من حقيقة واجهة التخزين "
+    "الحية: سطر التخزين (Postgres دائم D1 أو محلي "
+    "مؤقت وسبب الاحتياط إن وُجد، وما يعنيه ذلك "
+    "لدوام بياناته هو)، وراداره (عدد النطاقات "
+    "وآخر فحص ودرجة لكل منها وملخص آخر فرق "
+    "مقاس)، وبلاغاته إلى الدرع بحالاتها الثلاث، "
+    "وتدريبه (منهج واختبار وBandit)، وطلبات فحصه "
+    "(الجدول يحمل user_id فعلاً — فالعدد وتوزيع "
+    "الحالات استعلام لا تقدير). القسم الفارغ "
+    "يطبع صفره الصادق، وللأدمن سطران عامان "
+    "إضافيان: بلاغات الدرع المعلّقة وكل نطاقات "
+    "الرادار. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2055,6 +2069,7 @@ MAIN_KB = kb([
     [("🤝 درع المجتمع", "shield_card")],
     [("🏆 لوحة الشرف", "leaderboard_card")],
     [("🏁 سباق الإصلاح", "fixrace_card")],
+    [("📊 وضعي الآن", "status_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -21382,6 +21397,146 @@ def fixrace_card(user_id, text):
             f"{_watch_fmt_ts(oh['since'])}.")
     return "\n".join(lines)
 
+# ---------------------------------------------------------------- v12.56
+# «وضعي الآن» (bot v12.56): the personal SOC card —
+# every number on it comes from a real adapter
+# query over the caller's own rows, or from the
+# live storage-backend fact; a section with no
+# data prints its honest zero, never an estimate.
+# Sections: the storage line (which backend, and
+# what that means for the permanence of THIS
+# user's data — the v12.28 fact, now user-facing),
+# my watches (count, last check per domain, and
+# the last measured diff summary per domain), my
+# shield submissions (pending / approved /
+# rejected), my training (academy x/8, quiz best,
+# Bandit level), and my scan requests (the
+# scan_requests table does carry user_id, so the
+# count is a real query — total plus a status
+# breakdown). The admin sees two extra GLOBAL
+# lines: pending shield reports awaiting his
+# decision, and total watches across all users.
+
+def status_collect(user_id):
+    backend, reason = storage_status()
+    watches = []
+    for w in watch_list_for(user_id):
+        series = fixrace_series(w["domain"])
+        last_two = series[-2:]
+        item = {"domain": w["domain"],
+                "snapshots": len(series),
+                "last_ts": last_two[-1]["ts"]
+                if last_two else None,
+                "last_score": last_two[-1]["score"]
+                if last_two else None,
+                "diff": None}
+        if len(last_two) == 2:
+            item["diff"] = watch_diff(last_two[0],
+                                      last_two[1])
+        watches.append(item)
+    with db() as c:
+        req_total = c.execute(
+            "SELECT COUNT(*) AS n FROM scan_requests"
+            " WHERE user_id=?",
+            (user_id,)).fetchone()["n"]
+        req_rows = c.execute(
+            "SELECT status, COUNT(*) AS n FROM"
+            " scan_requests WHERE user_id=?"
+            " GROUP BY status",
+            (user_id,)).fetchall()
+    req_by_status = {r["status"]: int(r["n"])
+                     for r in req_rows}
+    out = {
+        "backend": backend,
+        "fallback_reason": reason,
+        "watches": watches,
+        "shield": shield_my_counts(user_id),
+        "academy": training_get_level(user_id,
+                                      "academy"),
+        "quiz": training_get_level(user_id, "quiz"),
+        "bandit": training_get_level(user_id),
+        "requests_total": int(req_total),
+        "requests_by_status": req_by_status,
+    }
+    if user_id == ADMIN_ID:
+        with db() as c:
+            total_watches = c.execute(
+                "SELECT COUNT(*) AS n FROM watches"
+            ).fetchone()["n"]
+        out["admin"] = {
+            "pending_shield": shield_counts()
+            ["pending"],
+            "total_watches": int(total_watches)}
+    return out
+
+
+def _status_storage_line(data):
+    if data["backend"] == "postgres":
+        return ("التخزين: قاعدة Postgres دائمة (D1) "
+                "— بياناتك محفوظة وتبقى عبر إعادة "
+                "تشغيل الخدمة.")
+    if data["fallback_reason"]:
+        return ("التخزين: محلي مؤقت الآن — "
+                "DATABASE_URL مضبوط لكن تعذّر الوصول "
+                "إلى Postgres عند الإقلاع، فبيانات "
+                "هذه الجلسة لا تدوم.")
+    return ("التخزين: محلي مؤقت — DATABASE_URL غير "
+            "مضبوط بعد، فالبيانات قد تُصفَّر عند "
+            "إعادة تشغيل الخدمة.")
+
+
+def status_card(user_id):
+    d = status_collect(user_id)
+    lines = ["📊 وضعي الآن", _status_storage_line(d)]
+    lines.append(f"\n📡 راداري: {len(d['watches'])} "
+                 "نطاقات")
+    if not d["watches"]:
+        lines.append("  لا نطاقات مسجّلة — أضف أول "
+                     "نطاق بـ /watch.")
+    for w in d["watches"]:
+        if w["last_ts"] is None:
+            lines.append(f"  • {w['domain']} — لا "
+                         "لقطات بعد")
+            continue
+        line = (f"  • {w['domain']} — آخر فحص "
+                f"{_watch_fmt_ts(w['last_ts'])}، "
+                f"الدرجة {w['last_score']}/100")
+        if w["diff"] is not None:
+            line += (f"، ومنذ ما قبله: "
+                     f"{len(w['diff']['added'])} "
+                     f"جديدة، "
+                     f"{len(w['diff']['resolved'])} "
+                     "اختفت")
+        elif w["snapshots"] <= 1:
+            line += "، لقطة أساس واحدة حتى الآن"
+        lines.append(line)
+    s = d["shield"]
+    lines.append(
+        f"\n🤝 بلاغاتي إلى الدرع: معلّقة "
+        f"{s['pending']}، معتمدة {s['approved']}، "
+        f"مرفوضة {s['rejected']}")
+    lines.append(
+        f"\n🎓 تدريبي: منهج {d['academy']}/8 دروس، "
+        f"أفضل اختبار {d['quiz']}/10، Bandit عند "
+        f"المستوى {d['bandit']}")
+    if d["requests_total"]:
+        parts = "، ".join(
+            f"{st}: {n}" for st, n in sorted(
+                d["requests_by_status"].items()))
+        lines.append(
+            f"\n🔎 طلبات فحصي: {d['requests_total']}"
+            f" ({parts})")
+    else:
+        lines.append("\n🔎 طلبات فحصي: 0")
+    if "admin" in d:
+        a = d["admin"]
+        lines.append(
+            f"\n👑 إدارة: بلاغات درع بانتظار قرارك "
+            f"{a['pending_shield']}، وكل نطاقات "
+            f"الرادار عند المستخدمين "
+            f"{a['total_watches']}")
+    return "\n".join(lines)
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user = msg.get("from", {})
@@ -21423,6 +21578,10 @@ def handle_message(msg):
         return
     if text.startswith("/leaderboard"):
         send(chat_id, leaderboard_card(user.get("id")),
+             MAIN_KB)
+        return
+    if text.startswith("/status"):
+        send(chat_id, status_card(user.get("id")),
              MAIN_KB)
         return
     if text.startswith("/fixrace"):
@@ -22900,6 +23059,9 @@ def handle_callback(cb):
     elif data == "fixrace_card":
         STATE[chat_id] = {"step": "fixrace_await_domain"}
         send(chat_id, FIXRACE_PROMPT)
+    elif data == "status_card":
+        send(chat_id, status_card(user.get("id")),
+             MAIN_KB)
     elif data.startswith(("shield_ok:", "shield_no:")):
         send(chat_id, shield_decision_callback(
             chat_id, data, user.get("id")))
