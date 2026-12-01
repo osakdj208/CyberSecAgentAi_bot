@@ -50,7 +50,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.15"
+BOT_VERSION = "v12.16"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -171,7 +171,11 @@ CATALOG_NOTE = (
     "وDigitalOcean وCloudflare وVault ومفاتيح age وبيانات "
     "الاعتماد داخل الروابط — مع "
     "استبعاد القيم النائبة (example/dummy/your-/test…) بقاعدة "
-    "مفروضة بالاختبارات. كشف فقط: البوت لا يجرّب أي مفتاح ولا "
+    "مفروضة بالاختبارات. ومنذ v12.16 تُجلب أيضاً خرائط مصدر "
+    "ملفات JS على المضيف نفسه (حتى ~2MB للخريطة) ويُفحص الكود "
+    "المصدري المسترجع منها بالعائلات نفسها — وخريطة تحمل "
+    "محتوى مصدرياً نتيجة بحدّ ذاتها لأنها تنشر الكود الأصلي "
+    "كاملاً. كشف فقط: البوت لا يجرّب أي مفتاح ولا "
     "يستخدمه ولا يتحقّق من صلاحيته، والقيم لا تظهر إلا مقنّعة "
     "(أول 4 + آخر 4) ولا تُخزَّن ولا تُسجَّل أبداً. "
     "(22) تسرّبات GitHub العامة: بحث في فهارس كود عامة مفتوحة "
@@ -5327,17 +5331,120 @@ def _secrets_fetch(url):
                 "body": raw.decode("utf-8", "replace")}
 
 
+# ---- Source maps (bot v12.16): a JS file's source map can
+# ---- republish the ORIGINAL source code (logic, comments,
+# ---- internal paths — and any secret committed into it).
+# ---- For every same-host JS file the secrets scan already
+# ---- fetched, its map is fetched too (the sourceMappingURL
+# ---- trailer when present, else <file>.map), parsed as JSON,
+# ---- and every embedded source in sourcesContent is scanned
+# ---- with the same 25 families. Cross-host maps are out of
+# ---- scope here (third-party scripts are v12.17); data-URI
+# ---- trailers are skipped (nothing to fetch). A map that
+# ---- parses and carries sourcesContent is itself a finding:
+# ---- the full source is public.
+
+_SOURCEMAP_MAX_BYTES = 2 * 1024 * 1024   # ~2 MB read cap per map
+_SOURCEMAP_TRAILER_RE = re.compile(
+    r"//#\s*sourceMappingURL=([^\s\"']+)")
+_SECRETS_DEFAULT_FETCH = _secrets_fetch
+
+
+def _secrets_fetch_map(url):
+    """One polite GET for a source map (browser UA, 12s,
+    <=5 redirects, ~2 MB read cap — maps are legitimately
+    larger than the JS cap). HTTP error bodies are returned
+    too; they simply never parse as maps."""
+    req = urllib.request.Request(url, headers={
+        "User-Agent": _BROWSER_UA, "Accept": "*/*"})
+    opener = urllib.request.build_opener(_RedirectLimiter())
+    try:
+        resp = opener.open(req, timeout=12)
+    except urllib.error.HTTPError as exc:
+        resp = exc
+    with resp:
+        raw = resp.read(_SOURCEMAP_MAX_BYTES + 1)
+        return {"final_url": resp.geturl(),
+                "status": getattr(resp, "status", None) or getattr(
+                    resp, "code", None),
+                "body": raw[:_SOURCEMAP_MAX_BYTES].decode(
+                    "utf-8", "replace")}
+
+
+def _sourcemap_url(js_url, js_body, base_netloc):
+    """Resolve one JS file's source-map URL -> absolute
+    same-host URL, or None (data-URI trailer, non-HTTP
+    scheme, or cross-host map — all out of scope here)."""
+    candidate = None
+    matches = _SOURCEMAP_TRAILER_RE.findall(js_body or "")
+    if matches:
+        trailer = matches[-1].strip()
+        if trailer.lower().startswith("data:"):
+            return None
+        candidate = urllib.parse.urljoin(js_url, trailer)
+    else:
+        parts = urllib.parse.urlparse(js_url)
+        if not parts.path.endswith(".js"):
+            return None
+        candidate = urllib.parse.urlunparse(parts._replace(
+            path=parts.path + ".map", query=""))
+    parsed = urllib.parse.urlparse(candidate)
+    if parsed.scheme not in ("http", "https"):
+        return None
+    if parsed.netloc != base_netloc:
+        return None
+    return candidate
+
+
+def _sourcemap_parse(body):
+    """Parse a source-map body -> (sources, sourcesContent)
+    or None when the body is not a JSON source map carrying
+    a sources list (a soft-404 HTML page lands here too)."""
+    try:
+        data = json.loads(body)
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    sources = data.get("sources")
+    if not isinstance(sources, list):
+        return None
+    contents = data.get("sourcesContent")
+    if not isinstance(contents, list):
+        contents = []
+    return sources, contents
+
+
+def _sourcemap_source_label(name):
+    """Short display label for one embedded source name
+    (webpack:///./src/app.js -> src/app.js)."""
+    text = str(name or "")
+    if "://" in text:
+        text = text.split("://", 1)[1]
+    parts = [p for p in text.split("/") if p not in ("", ".", "..")]
+    text = "/".join(parts) or str(name or "?")
+    return text if len(text) <= 60 else "…" + text[-57:]
+
+
 def _secrets_short_source(url):
     path = urllib.parse.urlparse(url).path or "/"
     return path if len(path) <= 60 else "…" + path[-57:]
 
 
-def secrets_collect(text, fetch=None):
+def secrets_collect(text, fetch=None, map_fetch=None):
     """Structured secrets scan — the data behind
     secrets_card_lookup: {ok, host, final_url, files_scanned,
-    failed, findings} on success; {ok: False, text} carrying the
-    card's exact early-exit message otherwise."""
+    failed, maps_scanned, findings} on success; {ok: False,
+    text} carrying the card's exact early-exit message
+    otherwise. Since v12.16 each fetched JS file's source map
+    is fetched and scanned too (see the source-map block)."""
     fetch = fetch or _secrets_fetch
+    if map_fetch is None:
+        # The production default fetcher gets the dedicated
+        # ~2 MB map fetcher; an injected fetcher (tests, the
+        # exposure composition) serves maps as well.
+        map_fetch = (_secrets_fetch_map
+                     if fetch is _SECRETS_DEFAULT_FETCH else fetch)
     raw = (text or "").strip()
     if raw.startswith(("http://", "https://")):
         url = raw[:600]
@@ -5377,6 +5484,7 @@ def secrets_collect(text, fetch=None):
     js_urls = js_urls[:_SECRETS_MAX_FILES]
     failed = 0
     files_scanned = 1
+    js_items = []
     for js_url in js_urls:
         try:
             fetched = fetch(js_url)
@@ -5384,14 +5492,61 @@ def secrets_collect(text, fetch=None):
             failed += 1
             continue
         files_scanned += 1
-        sources.append((_secrets_short_source(js_url),
-                        fetched["body"]))
+        label = _secrets_short_source(js_url)
+        sources.append((label, fetched["body"]))
+        js_items.append((label, fetched["body"], js_url))
     findings = []
     for source_label, body in sources:
         findings.extend(secrets_scan_text(body, source_label))
+    # source maps of the same-host JS files (v12.16)
+    maps_scanned = 0
+    for _label, js_body, js_url in js_items:
+        map_url = _sourcemap_url(js_url, js_body, base_netloc)
+        if not map_url:
+            continue
+        try:
+            map_fetched = map_fetch(map_url)
+        except Exception:
+            continue
+        parsed = _sourcemap_parse(map_fetched["body"])
+        if parsed is None:
+            continue
+        maps_scanned += 1
+        map_sources, map_contents = parsed
+        map_label = _secrets_short_source(map_url)
+        map_findings = []
+        has_content = False
+        for idx, content in enumerate(map_contents):
+            if not isinstance(content, str) or not content.strip():
+                continue
+            has_content = True
+            src_name = (map_sources[idx]
+                        if idx < len(map_sources)
+                        else f"source[{idx}]")
+            src_label = (f"خريطة مصدر: {map_label} ← "
+                         f"{_sourcemap_source_label(src_name)}")
+            map_findings.extend(
+                secrets_scan_text(content, src_label))
+        findings.extend(map_findings)
+        if has_content:
+            findings.append({
+                "type": "الكود المصدري الكامل منشور علناً "
+                        "(خريطة مصدر)",
+                "severity": (_SEV_HIGH if map_findings
+                             else _SEV_MED),
+                "source": map_label, "line": None, "masked": "",
+                "kind": "sourcemap",
+                "fix": "أزل ملفات خرائط المصدر (.map) من "
+                       "النشر العام أو قيّد الوصول إليها — "
+                       "خريطة المصدر تعيد بناء الكود المصدري "
+                       "الأصلي كاملاً (المنطق والتعليقات "
+                       "والمسارات الداخلية)، وابنِ نسخ الإنتاج "
+                       "بلا خرائط أو بخرائط منفصلة غير منشورة؛ "
+                       "وإن وُجدت أسرار داخلها فدوّرها فوراً."})
     findings.sort(key=lambda item: _SEV_RANK[item["severity"]])
     return {"ok": True, "host": host_part, "final_url": final_url,
             "files_scanned": files_scanned, "failed": failed,
+            "maps_scanned": maps_scanned,
             "findings": findings}
 
 
@@ -5410,6 +5565,9 @@ def secrets_card_lookup(text):
     lines.append(f"  الصفحة: {final_url}"[:200])
     lines.append(f"  الملفات المفحوصة: {files_scanned} "
                  f"(الصفحة الرئيسية + {files_scanned - 1} ملف JS)")
+    if res.get("maps_scanned"):
+        lines.append(f"  خرائط المصدر المفحوصة: "
+                     f"{res['maps_scanned']}")
     if failed:
         lines.append(f"  تعذّر جلب {failed} ملف JS — فُحص ما أمكن "
                      "فقط، والنتيجة جزئية.")
@@ -5427,9 +5585,13 @@ def secrets_card_lookup(text):
         for item in findings[:_SECRETS_MAX_SHOWN]:
             lines.append("")
             lines.append(f"{item['severity']} — {item['type']}")
-            lines.append(f"  المصدر: {item['source']} — "
-                         f"السطر {item['line']}")
-            lines.append(f"  القيمة (مقنّعة): {item['masked']}")
+            src_line = f"  المصدر: {item['source']}"
+            if item.get("line"):
+                src_line += f" — السطر {item['line']}"
+            lines.append(src_line)
+            if item.get("masked"):
+                lines.append(f"  القيمة (مقنّعة): "
+                             f"{item['masked']}")
             lines.append(f"  الإصلاح: {item['fix']}")
         extra = len(findings) - _SECRETS_MAX_SHOWN
         if extra > 0:
@@ -5440,7 +5602,8 @@ def secrets_card_lookup(text):
                  "يستخدمه ولا يتحقّق من صلاحيته، والقيم تظهر "
                  "مقنّعة ولا تُخزَّن ولا تُسجَّل. الفحص شمل الصفحة "
                  "الرئيسية وملفات JS المرتبطة بها على المضيف نفسه "
-                 "فقط (15 ملفاً كحدّ أقصى) لحظة الطلب؛ وغياب "
+                 "فقط (15 ملفاً كحدّ أقصى) وخرائط مصدرها "
+                 "(حتى ~2MB للخريطة) لحظة الطلب؛ وغياب "
                  "النتيجة لا يضمن خلوّ بقية الملفات أو الخادم من "
                  "التسرّب.")
     return "\n".join(lines)
@@ -7835,10 +7998,12 @@ def exposure_build(domain, deps=None):
                 note_component("secrets", host, True,
                                notes=notes)
                 for item in res["findings"]:
+                    src = item["source"]
+                    if item.get("line"):
+                        src += f" — السطر {item['line']}"
                     add_finding(
                         "secrets", host, item["severity"],
-                        item["type"],
-                        f"{item['source']} — السطر {item['line']}",
+                        item["type"], src,
                         item["masked"], item["fix"])
         # exposed files (v12.12)
         if over_budget():
@@ -8451,7 +8616,11 @@ def exposure_report(text, deps=None):
         "الثلاث (Spamhaus DBL وSURBL وURIBL) باستعلامات "
         "DNS-over-HTTPS حقيقية — ورفض أي قائمة عبر "
         "المحلّل العام يُعلَن «تعذّر الاستعلام» ولا "
-        "يُقرأ نظافةً ولا إدراجاً. كل رقم في هذا التقرير "
+        "يُقرأ نظافةً ولا إدراجاً. ومنذ v12.16 تُفحص "
+        "أيضاً خرائط مصدر ملفات JS على كل مضيف (الكود "
+        "المصدري المسترجع منها بأنماط الأسرار نفسها، "
+        "ووجود خريطة بمحتوى مصدري نتيجة بحدّ ذاته). "
+        "كل رقم في هذا التقرير "
         "من تشغيل فعلي لمكوّنات البوت لحظة الطلب، والقيم "
         "السرّية مقنّعة (أول 4 + آخر 4) ولا تُخزَّن ولا "
         "تُجرَّب.")
@@ -9144,7 +9313,8 @@ TECH_PROMPT = ("👆 بصمة التقنيات: أرسل اسم النطاق أ�
 SECRETS_PROMPT = ("🔑 كشف تسرّب المفاتيح: أرسل اسم النطاق أو رابط "
                   "الصفحة (مثال: example.com) وسأفحص ملفاتها العامة "
                   "— الصفحة الرئيسية وملفات JS المرتبطة بها على "
-                  "المضيف نفسه فقط — بحثاً عن أنماط أسرار مكشوفة: "
+                  "المضيف نفسه فقط وخرائط مصدرها — بحثاً عن أنماط "
+                  "أسرار مكشوفة: "
                   "مفاتيح AWS وStripe وGitHub وGoogle، مفاتيح "
                   "خاصة، روابط قواعد بيانات ببيانات اعتماد، "
                   "وأسرار مثبّتة في الكود.\nكشف فقط: لا أجرّب أي "
