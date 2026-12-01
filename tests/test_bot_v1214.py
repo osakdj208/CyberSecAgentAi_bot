@@ -677,7 +677,7 @@ class ExposureWiringTest(unittest.TestCase):
         self.assertIn("exposure_report", callbacks)
 
     def test_version_bumped(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.19")
+        self.assertEqual(bot.BOT_VERSION, "v12.20")
 
     def test_catalog_item_27(self):
         self.assertIn("(27) تقرير الانكشاف الشامل",
