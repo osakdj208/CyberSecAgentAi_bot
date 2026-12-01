@@ -56,7 +56,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.34"
+BOT_VERSION = "v12.35"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -8594,7 +8594,7 @@ _EXPOSURE_CATEGORY_CAPS = {"secrets": 40, "exposed": 40,
                            "takeover": 30, "reputation": 20,
                            "errors": 20, "buckets": 20,
                            "apimap": 20, "twins": 20,
-                           "cve": 20}
+                           "cve": 20, "certnames": 20}
 _EXPOSURE_CATEGORY_LABELS = {
     "secrets": "كشف المفاتيح", "exposed": "الملفات المكشوفة",
     "headers": "الترويسات وCORS/CSP", "ghleaks": "تسرّبات GitHub",
@@ -8610,6 +8610,8 @@ _EXPOSURE_CATEGORY_LABELS = {
     "twins": "التوائم المكشوفة",
     "cve": "الثغرات المعروفة (CVE)",
     "dnssec": "أسرار DNS وانتهاء الشهادات",
+    "dnsmx": "سجلات MX المعلّقة",
+    "certnames": "أسماء داخلية في الشهادات",
     "reputation": "سمعة النطاق في قوائم الحظر"}
 _EXPOSURE_HOST_PRIORITY = (
     "www", "api", "app", "portal", "admin", "mail", "auth",
@@ -8971,7 +8973,7 @@ def exposure_build(domain, deps=None):
     archive_avail_fetch, archive_cap_fetch, tls_probe,
     tech_fetch, email_data, doh_query, doh_txt, ip_light,
     takeover_fetch, cert_light, errors_fetch, buckets_fetch,
-    apimap_fetch, osv_fetch, kev_fetch, clock, budget."""
+    apimap_fetch, osv_fetch, kev_fetch, doh_raw, clock, budget."""
     deps = deps or {}
     clock = deps.get("clock", time.time)
     budget = deps.get("budget", _EXPOSURE_TIME_BUDGET)
@@ -9335,6 +9337,68 @@ def exposure_build(domain, deps=None):
                 add_finding("email", host, item["severity"],
                             item["text"], "سجلات DNS العامة",
                             "", item["fix"])
+
+    # dangling MX (v12.35, main domain): an MX host
+    # that does not exist or resolves nowhere loses
+    # the domain's mail — and a dead provider name
+    # may be re-registerable by a stranger. Rides the
+    # email category; a failed MX lookup fails the
+    # component by name, never a verdict.
+    if over_budget():
+        note_component("dnsmx", host, False, budget_error)
+    else:
+        doh_raw_fn = deps.get("doh_raw")
+        if doh_raw_fn is None and deps.get("doh_query"):
+            doh_raw_fn = _doh_raw_from_plain(
+                deps["doh_query"])
+        try:
+            mxres = dangling_mx_collect(domain,
+                                        doh=doh_raw_fn)
+        except Exception as exc:
+            mxres = {"ok": False,
+                     "error": type(exc).__name__}
+        if not mxres.get("ok"):
+            note_component("dnsmx", host, False,
+                           "تعذّرت استعلامات DNS لسجلات MX")
+        else:
+            mxnotes = []
+            if mxres["null_mx"]:
+                mxnotes.append(
+                    "النطاق يعلن Null MX — لا يستقبل "
+                    "بريداً بقراره (RFC 7505)، لا نتيجة")
+            elif not mxres["records"]:
+                mxnotes.append(
+                    "لا سجلات MX — النطاق لا يستقبل بريداً")
+            if mxres["unknown"]:
+                mxnotes.append(
+                    f"تعذّر التحقق من حلّ "
+                    f"{len(mxres['unknown'])} مضيف MX — "
+                    "لم يُحكَم عليهم")
+            note_component("dnsmx", host, True,
+                           notes=mxnotes)
+            for item in mxres["dangling"]:
+                if item["reason"] == "nxdomain":
+                    evidence = (f"استعلام DNS عن "
+                                f"{item['host']} أعاد "
+                                "NXDOMAIN — الاسم غير "
+                                "موجود أصلاً")
+                else:
+                    evidence = (f"استعلاما A/AAAA عن "
+                                f"{item['host']} بلا أي "
+                                "عنوان — الاسم لا يحلّ "
+                                "إلى خادم")
+                add_finding(
+                    "email", host, _SEV_HIGH,
+                    f"سجل MX معلّق: {item['host']} "
+                    "لا يستقبل بريد النطاق",
+                    "سجلات MX العامة عبر DNS-over-HTTPS",
+                    evidence,
+                    "احذف سجلّ MX المعلّق أو صحّح هدفه "
+                    "إلى خادم بريد يعمل وتملكه — البريد "
+                    "الوارد إلى نطاقك يضيع الآن، وإن كان "
+                    "الاسم عند مزوّد أُنهيت خدمته فقد "
+                    "يستطيع غيرك حجزه واستقبال بريد "
+                    "النطاق.")
 
     # error leak (v12.18, main host only)
     if over_budget():
@@ -9719,6 +9783,42 @@ def exposure_build(domain, deps=None):
                     item["type"],
                     "وسم اسم مضيف (سجلّات الشهادات)",
                     item["evidence"], item["fix"])
+
+    # internal names in certificates (v12.35): names
+    # the domain's public certificates publish that
+    # carry internal markers — public CT data the
+    # owner may not know is public. Pure screening of
+    # the entries already fetched; no network.
+    if over_budget():
+        note_component("certnames", domain, False,
+                       budget_error)
+    elif discovery_failed:
+        note_component("certnames", domain, False,
+                       "تعذّر الاستعلام من crt.sh")
+    else:
+        inames = internal_cert_names(entries)
+        cnotes = []
+        if inames:
+            cnotes.append(
+                f"وُجد {len(inames)} اسماً بعلامات "
+                "داخلية في سجلّات الشهادات العامة")
+        note_component("certnames", domain, True,
+                       notes=cnotes)
+        if inames:
+            shown = "، ".join(inames[:15])
+            if len(inames) > 15:
+                shown += f" — و{len(inames) - 15} أخرى"
+            add_finding(
+                "certnames", domain, _SEV_LOW,
+                "أسماء داخلية مكشوفة في شهادات عامة",
+                "سجلّات الشهادات (crt.sh)",
+                f"الأسماء: {shown}",
+                "راجع إصدار الشهادات: أسماء داخلية "
+                "(intranet/vpn/gitlab…) في شهادات عامة "
+                "تُفهرس في سجلّات الشفافية ويراها أي "
+                "شخص — أبقِ الشهادات الداخلية على جهة "
+                "إصدار داخلية، واعتبر أي نظام بهذه "
+                "الأسماء معروفاً للمهاجمين.")
 
     # domain blocklist reputation (v12.15)
     if over_budget():
@@ -14451,6 +14551,183 @@ def csrf_card_lookup(text, fetch=None):
         "نفسه اكتُشفت من روابط الرئيسية.")
     return "\n".join(lines)
 
+
+
+# ---------------------------------------------------------------- v12.35
+# Dangling MX + internal names in certificates (bot
+# v12.35): two /exposure sections. (1) Dangling MX:
+# the domain's MX hosts are read via DoH (raw, keeping
+# the DNS status so NXDOMAIN is distinguishable), and
+# each host is then asked for A/AAAA: a host that does
+# not exist (NXDOMAIN) or resolves to no address at
+# all is a dangling MX — mail to the domain is lost,
+# and if the name was a provider hostname whose
+# service ended, someone else may be able to register
+# it and receive the domain's mail. A lookup FAILURE
+# is never read as dangling (the host is «تعذّر
+# التحقق», unjudged). A Null MX (RFC 7505) is the
+# domain's own declaration that it accepts no mail —
+# reported as a note, never a finding. The
+# decommissioned-provider sub-check is deliberately
+# NOT implemented: there is no citable, maintained
+# list of decommissioned mail-provider hostnames we
+# can verify at build time, and guessing provider
+# life/death from a name would be fabrication; the
+# NXDOMAIN/no-address evidence is what DNS itself
+# proves, and it is what we report. (2) Internal
+# names in certificates: every name published in the
+# domain's crt.sh entries (including co-SANs outside
+# the domain) is screened against documented
+# internal markers — because CT logs are public, an
+# internal hostname in a certificate is public data
+# the owner may not know they published.
+
+_INTERNAL_NAME_LABELS = {
+    "internal", "intranet", "corp", "local", "lan",
+    "vpn", "gitlab", "jira", "confluence", "wiki"}
+_INTERNAL_NAME_SUFFIXES = (".local", ".lan", ".corp",
+                           ".internal", ".intranet",
+                           ".home.arpa")
+_MX_MAX_HOSTS = 6
+
+
+def _doh_raw(name, rtype):
+    """One DNS-over-HTTPS query via Google's resolver,
+    keeping the DNS status -> {"status": int,
+    "answers": [data, ...]}, or None when the lookup
+    itself failed."""
+    try:
+        d = _bot_get_json(
+            f"https://dns.google/resolve?name={name}"
+            f"&type={rtype}")
+    except Exception:
+        return None
+    if not isinstance(d, dict) or "Status" not in d:
+        return None
+    answers = []
+    for ans in d.get("Answer") or []:
+        data = ans.get("data")
+        if isinstance(data, str) and data.strip():
+            answers.append(data.strip())
+    return {"status": d.get("Status"), "answers": answers}
+
+
+def _doh_raw_from_plain(doh_query):
+    """Adapt the report's plain doh_query (answer list
+    or None, no status) to the raw shape: status is
+    None, so dangling is judged on empty answers
+    alone — the honest subset of the evidence."""
+    def raw(name, rtype):
+        answers = doh_query(name, rtype)
+        if answers is None:
+            return None
+        return {"status": None, "answers": list(answers)}
+    return raw
+
+
+def _mx_parse(answers):
+    """MX answer data strings ('10 mail.example.com.')
+    -> [{pref, host}] sorted by preference."""
+    out = []
+    for item in answers or []:
+        parts = str(item).split()
+        if len(parts) >= 2 and parts[0].isdigit():
+            pref, host = int(parts[0]), parts[1]
+        elif parts:
+            pref, host = None, parts[0]
+        else:
+            continue
+        out.append({"pref": pref,
+                    "host": host.rstrip(".").lower()})
+    out.sort(key=lambda m: (m["pref"] is None,
+                            m["pref"] or 0))
+    return out
+
+
+def dangling_mx_collect(domain, doh=None):
+    """MX dangling audit -> {ok, null_mx, records,
+    dangling, unknown}. Each record carries its state:
+    resolves / dangling (+reason) / unknown. ok=False
+    only when the MX lookup itself failed — nothing is
+    judged then."""
+    doh = doh or _doh_raw
+    mx = doh(domain, "MX")
+    if mx is None:
+        return {"ok": False}
+    records = _mx_parse(mx["answers"])
+    if records and all(not r["host"] for r in records):
+        # RFC 7505 Null MX: the domain declares it
+        # accepts no mail — a decision, not a defect.
+        return {"ok": True, "null_mx": True, "records": [],
+                "dangling": [], "unknown": []}
+    out, dangling, unknown = [], [], []
+    for rec in records[:_MX_MAX_HOSTS]:
+        host = rec["host"]
+        a = doh(host, "A")
+        aaaa = doh(host, "AAAA")
+        item = dict(rec)
+        if a is None or aaaa is None:
+            item["state"] = "unknown"
+            unknown.append(host)
+        elif a["answers"] or aaaa["answers"]:
+            item["state"] = "resolves"
+        elif a["status"] == 3 or aaaa["status"] == 3:
+            item["state"] = "dangling"
+            item["reason"] = "nxdomain"
+            dangling.append(item)
+        elif a["status"] in (0, None) and \
+                aaaa["status"] in (0, None):
+            item["state"] = "dangling"
+            item["reason"] = "no-address"
+            dangling.append(item)
+        else:
+            item["state"] = "unknown"
+            unknown.append(host)
+        out.append(item)
+    return {"ok": True, "null_mx": False, "records": out,
+            "dangling": dangling, "unknown": unknown}
+
+
+def _is_internal_name(name):
+    """One published certificate name -> True when it
+    carries a documented internal marker (label token,
+    internal suffix, or a non-global IP literal SAN)."""
+    n = (name or "").strip().lower().rstrip(".")
+    if not n:
+        return False
+    try:
+        ip = ipaddress.ip_address(n)
+        return not ip.is_global
+    except ValueError:
+        pass
+    labels = n.split(".")
+    if any(label in _INTERNAL_NAME_LABELS
+           for label in labels):
+        return True
+    return n.endswith(_INTERNAL_NAME_SUFFIXES)
+
+
+def internal_cert_names(entries):
+    """All names in crt.sh entries (name_value lines +
+    common_name, wildcards stripped) that carry an
+    internal marker -> sorted unique list. These
+    names are public CT data; reporting them is
+    reporting what the certificates themselves
+    publish."""
+    names = set()
+    for entry in entries or []:
+        raw = []
+        name_value = entry.get("name_value") or ""
+        raw.extend(str(name_value).splitlines())
+        if entry.get("common_name"):
+            raw.append(str(entry["common_name"]))
+        for name in raw:
+            name = name.strip().lower().rstrip(".")
+            if name.startswith("*."):
+                name = name[2:]
+            if name and _is_internal_name(name):
+                names.add(name)
+    return sorted(names)
 
 
 CSRF_PROMPT = ("🛡️ تدقيق CSRF والجلسات: أرسل اسم النطاق "
