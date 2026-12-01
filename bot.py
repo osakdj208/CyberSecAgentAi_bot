@@ -50,7 +50,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.13"
+BOT_VERSION = "v12.14"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -163,10 +163,13 @@ CATALOG_NOTE = (
     "(21) كشف تسرّب المفاتيح: فحص محدود للملفات العامة المنشورة "
     "لأي موقع — الصفحة الرئيسية وملفات JS المرتبطة بها على المضيف "
     "نفسه فقط (15 ملفاً كحدّ أقصى) — بحثاً عن أنماط أسرار مكشوفة "
-    "بخمس عشرة عائلة أنماط معلنة: مفاتيح AWS وGoogle/Firebase "
+    "بخمسٍ وعشرين عائلة أنماط معلنة: مفاتيح AWS وGoogle/Firebase "
     "وStripe وGitHub وSlack وSendGrid وTwilio وMailgun، المفاتيح "
     "الخاصة، رموز JWT، روابط قواعد البيانات ببيانات اعتماد، "
-    "وبيانات Authorization والأسرار المثبّتة في الكود — مع "
+    "وبيانات Authorization والأسرار المثبّتة في الكود، وسلاسل "
+    "اتصال Azure وحسابات خدمة GCP ورموز npm وPyPI وHeroku "
+    "وDigitalOcean وCloudflare وVault ومفاتيح age وبيانات "
+    "الاعتماد داخل الروابط — مع "
     "استبعاد القيم النائبة (example/dummy/your-/test…) بقاعدة "
     "مفروضة بالاختبارات. كشف فقط: البوت لا يجرّب أي مفتاح ولا "
     "يستخدمه ولا يتحقّق من صلاحيته، والقيم لا تظهر إلا مقنّعة "
@@ -205,7 +208,7 @@ CATALOG_NOTE = (
     "الذاكرة ويُحذف فوراً: لا يُخزَّن ولا يُرفع لأي طرف ولا "
     "يُسجَّل، والملفات التالفة أو غير المدعومة تُرفض برسالة "
     "صادقة. "
-    "(25) كشف الملفات الحساسة المكشوفة: جسّ محدود لـ24 مسار "
+    "(25) كشف الملفات الحساسة المكشوفة: جسّ محدود لـ48 مسار "
     "انكشاف معروفاً على مضيف واحد (‎.env‎ و‎.git‎ و‎.svn‎ "
     "و‎.hg‎ ونسخ احتياطية ‎zip/tar.gz/SQL‎ ونسخ إعدادات ‎PHP‎ "
     "احتياطية و‎phpinfo‎ وحالة الخادم وبيانات اعتماد ‎AWS‎ "
@@ -228,6 +231,17 @@ CATALOG_NOTE = (
     "جزئية بطبيعتها ومصرّح بها، وتعذّر الوصول إلى الأرشيف "
     "يُعلن صراحة ولا تُختلق نتائج، وأي سرّ مؤرشف يجب "
     "تدويره لأن حذف الملف الحيّ لا يمحو الأرشيف. "
+    "(27) تقرير الانكشاف الشامل: من نطاق واحد — اكتشاف "
+    "النطاقات الفرعية من سجلّات الشهادات (المضيف الرئيسي + "
+    "حتى 8 فرعية بأولوية معلنة)، وعلى كل مضيف: كشف مفاتيح "
+    "(البند 21 بخمسٍ وعشرين عائلة) وملفات مكشوفة (البند 25 "
+    "بـ48 مساراً) وترويسات وCORS/CSP (البند 23)، وعلى "
+    "الرئيسي أيضاً: تسرّبات GitHub (22) والأرشيف (26) وقياس "
+    "TLS العميق (17) وبصمة التقنيات (18) وتدقيق البريد "
+    "(16) — تقرير واحد موحّد بدرجة انكشاف /100 بقواعد خصم "
+    "وسقوف فئات معلنة في متن التقرير نفسه، والنتائج مرتبة "
+    "بالخطورة عبر كل المضيفات، وكل مكوّن يتعذّر يُستبعد من "
+    "الدرجة ويُذكَر باسمه صراحة ولا يُملأ مكانه بصفر. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -1383,6 +1397,7 @@ MAIN_KB = kb([
     [("🔎 تسرّبات GitHub", "gh_leaks")],
     [("🧾 ملفات مكشوفة", "exposed_files")],
     [("🕰️ تسرّب الأرشيف", "archive_leaks")],
+    [("🛡️ تقرير الانكشاف الشامل", "exposure_report")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -5006,7 +5021,8 @@ _SECRETS_MAX_SHOWN = 20        # findings rendered per card
 _SEV_HIGH = "🔴 عالٍ"
 _SEV_MED = "🟠 متوسط"
 _SEV_LOW = "🟡 منخفض"
-_SEV_RANK = {_SEV_HIGH: 0, _SEV_MED: 1, _SEV_LOW: 2}
+_SEV_INFO = "🔵 معلوماتي"
+_SEV_RANK = {_SEV_HIGH: 0, _SEV_MED: 1, _SEV_LOW: 2, _SEV_INFO: 3}
 
 # Placeholder values are NOT leaks: documentation samples, dummies
 # and template tokens are excluded by rule (test-enforced).
@@ -5115,6 +5131,91 @@ _SECRET_PATTERNS = [
      "sev": _SEV_MED, "group": 0,
      "fix": "دوّر المفتاح من لوحة Mailgun وقيّد استخدامه بنطاق "
             "الإرسال — وانقله إلى متغيّرات بيئة."},
+    {"id": "azure_conn",
+     "label": "سلسلة اتصال Azure Storage (AccountKey)",
+     "re": re.compile(
+         r"DefaultEndpointsProtocol=https?;[^\"'\s]{0,240}?"
+         r"AccountKey=([A-Za-z0-9+/]{40,}={0,2})", re.I),
+     "sev": _SEV_HIGH, "group": 1,
+     "fix": "دوّر مفتاح حساب التخزين فوراً من مدخل Azure "
+            "(مفاتيح الوصول) وراجع سجلّات الاستخدام — سلاسل "
+            "الاتصال تُنشر في الخادم فقط عبر متغيّرات بيئة أو "
+            "Azure Key Vault."},
+    {"id": "gcp_service_account",
+     "label": "حساب خدمة GCP (Service Account JSON)",
+     "re": re.compile(
+         r"\"private_key_id\"\s*:\s*\"([0-9a-f]{40})\""),
+     "sev": _SEV_HIGH, "group": 1,
+     "fix": "احذف مفتاح حساب الخدمة هذا من Google Cloud "
+            "Console وأصدر بديلاً عند الحاجة فقط — ملف JSON "
+            "لحساب الخدمة اعتماد كامل ولا يُنشر في أي كود أو "
+            "مجلد عام."},
+    {"id": "npm_token",
+     "label": "رمز npm (نشر حزم)",
+     "re": re.compile(r"\bnpm_[A-Za-z0-9]{36}\b"),
+     "sev": _SEV_HIGH, "group": 0,
+     "fix": "أبطِل الرمز فوراً من إعدادات npm واصدر بديلاً "
+            "بصلاحيات أضيق (حزم محددة، بلا نشر عند الإمكان) — "
+            "رمز النشر يتيح دفع حزم خبيثة باسمك."},
+    {"id": "pypi_token",
+     "label": "رمز PyPI (نشر حزم)",
+     "re": re.compile(r"\bpypi-[A-Za-z0-9_\-]{30,}\b"),
+     "sev": _SEV_HIGH, "group": 0,
+     "fix": "أبطِل رمز API من إعدادات حساب PyPI وقيّده "
+            "بمشروع واحد — رموز النشر هدف رئيسي لهجمات سلسلة "
+            "الإمداد."},
+    {"id": "heroku",
+     "label": "مفتاح Heroku API (HEROKU_API_KEY)",
+     "re": re.compile(
+         r"HEROKU_API_KEY\s*[:=]\s*[\"']?"
+         r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-"
+         r"[0-9a-f]{12})[\"']?", re.I),
+     "sev": _SEV_HIGH, "group": 1,
+     "fix": "دوّر مفتاح API من إعدادات حساب Heroku (إبطال "
+            "القديم يوقف أي وصول قائم) وانقله إلى أسرار CI/"
+            "متغيّرات بيئة الخادم."},
+    {"id": "digitalocean",
+     "label": "رمز DigitalOcean API (dop_v1_)",
+     "re": re.compile(r"\bdop_v1_[0-9a-f]{64}\b"),
+     "sev": _SEV_HIGH, "group": 0,
+     "fix": "احذف الرمز فوراً من لوحة DigitalOcean (API ← "
+            "Tokens) وأصدر بديلاً بصلاحيات أضيق — وانقله إلى "
+            "متغيّرات بيئة."},
+    {"id": "cloudflare",
+     "label": "رمز Cloudflare API (بسياق Cloudflare)",
+     "re": re.compile(
+         r"\b(?:cloudflare|cf)_[a-z0-9_]*\s*[:=]\s*[\"']"
+         r"([A-Za-z0-9_\-]{30,50})[\"']", re.I),
+     "sev": _SEV_MED, "group": 1,
+     "fix": "دوّر رمز API من لوحة Cloudflare وقيّده بنطاق "
+            "واحد وصلاحيات قراءة/تحرير محددة — وانقله إلى "
+            "متغيّرات بيئة."},
+    {"id": "vault_token",
+     "label": "رمز HashiCorp Vault (hvs./hvb.)",
+     "re": re.compile(r"\bhv[bs]\.[A-Za-z0-9_\-]{16,}\b"),
+     "sev": _SEV_HIGH, "group": 0,
+     "fix": "أبطِل الرمز فوراً بأمر vault token revoke "
+            "وراجع سجلّات التدقيق في Vault — رمز خدمة حيّ "
+            "يعني وصولاً إلى الأسرار التي يديرها."},
+    {"id": "age_key",
+     "label": "مفتاح age السرّي (AGE-SECRET-KEY)",
+     "re": re.compile(
+         r"\bAGE-SECRET-KEY-1"
+         r"[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}\b"),
+     "sev": _SEV_HIGH, "group": 0,
+     "fix": "اعتبر أي ملف مشفّر بهذا المفتاح مكشوفاً: ولّد "
+            "زوج مفاتيح age جديداً وأعد تشفير الملفات الحساسة "
+            "به، ولا تنشر المفتاح السرّي في أي كود."},
+    {"id": "url_creds",
+     "label": "بيانات اعتماد داخل رابط (URL)",
+     "re": re.compile(
+         r"\b[a-z][a-z0-9+.\-]*://[^\s\"'/:@]{1,64}:"
+         r"[^\s\"'@/]{3,64}@[^\s\"']{3,}"),
+     "sev": _SEV_MED, "group": 0,
+     "fix": "غيّر كلمة المرور الظاهرة في الرابط فوراً وأزل "
+            "بيانات الاعتماد من الروابط في الكود — الروابط "
+            "تُسجَّل في السجلّات والمتصفحات وتُشارَك بسهولة؛ "
+            "استخدم ترويسات مصادقة أو متغيّرات بيئة."},
     {"id": "auth_header",
      "label": "بيانات اعتماد مثبّتة (Authorization)",
      "re": re.compile(
@@ -5222,27 +5323,33 @@ def _secrets_short_source(url):
     return path if len(path) <= 60 else "…" + path[-57:]
 
 
-def secrets_card_lookup(text):
-    """Secrets leak card: homepage + same-host JS files, detection
-    only, values masked, nothing stored."""
+def secrets_collect(text, fetch=None):
+    """Structured secrets scan — the data behind
+    secrets_card_lookup: {ok, host, final_url, files_scanned,
+    failed, findings} on success; {ok: False, text} carrying the
+    card's exact early-exit message otherwise."""
+    fetch = fetch or _secrets_fetch
     raw = (text or "").strip()
     if raw.startswith(("http://", "https://")):
         url = raw[:600]
         host_part = urllib.parse.urlparse(url).hostname or ""
         if not host_part:
-            return "❌ أرسل رابطاً صحيحاً أو اسم نطاق (مثال: example.com)."
+            return {"ok": False,
+                    "text": "❌ أرسل رابطاً صحيحاً أو اسم نطاق "
+                            "(مثال: example.com)."}
     else:
         try:
             host_part = validate_host(raw)
         except ValueError as exc:
-            return f"❌ {exc}"
+            return {"ok": False, "text": f"❌ {exc}"}
         url = "https://" + host_part
     try:
-        home = _secrets_fetch(url)
+        home = fetch(url)
     except Exception as exc:
-        return ("❌ تعذّبت زيارة الصفحة الآن "
-                f"({type(exc).__name__}) — لا فحص ولا تخمين؛ "
-                "أعد المحاولة لاحقاً.")
+        return {"ok": False,
+                "text": ("❌ تعذّبت زيارة الصفحة الآن "
+                         f"({type(exc).__name__}) — لا فحص ولا "
+                         "تخمين؛ أعد المحاولة لاحقاً.")}
     final_url = home["final_url"]
     base_netloc = urllib.parse.urlparse(final_url).netloc
     sources = [("الصفحة الرئيسية", home["body"])]
@@ -5263,7 +5370,7 @@ def secrets_card_lookup(text):
     files_scanned = 1
     for js_url in js_urls:
         try:
-            fetched = _secrets_fetch(js_url)
+            fetched = fetch(js_url)
         except Exception:
             failed += 1
             continue
@@ -5274,6 +5381,22 @@ def secrets_card_lookup(text):
     for source_label, body in sources:
         findings.extend(secrets_scan_text(body, source_label))
     findings.sort(key=lambda item: _SEV_RANK[item["severity"]])
+    return {"ok": True, "host": host_part, "final_url": final_url,
+            "files_scanned": files_scanned, "failed": failed,
+            "findings": findings}
+
+
+def secrets_card_lookup(text):
+    """Secrets leak card: homepage + same-host JS files, detection
+    only, values masked, nothing stored."""
+    res = secrets_collect(text)
+    if not res["ok"]:
+        return res["text"]
+    host_part = res["host"]
+    final_url = res["final_url"]
+    files_scanned = res["files_scanned"]
+    failed = res["failed"]
+    findings = res["findings"]
     lines = [f"🔑 كشف تسرّب المفاتيح — {host_part}"]
     lines.append(f"  الصفحة: {final_url}"[:200])
     lines.append(f"  الملفات المفحوصة: {files_scanned} "
@@ -5562,6 +5685,29 @@ _EXPOSED_PATHS = [
     ("/.aws/credentials", "aws_creds"),
     ("/credentials.txt", "creds"),
     ("/debug.log", "log"), ("/error.log", "log"),
+    # ---- v12.14 widening: 24 more servable exposure paths under
+    # ---- the SAME signature discipline (baseline-compared,
+    # ---- confirmed by content signature only).
+    ("/.env.bak", "env"), ("/.env.old", "env"),
+    ("/.env.swp", "env"),
+    ("/web.config", "webconfig"),
+    ("/.htaccess", "htaccess"),
+    ("/composer.json", "metadata"), ("/composer.lock", "metadata"),
+    ("/package.json", "metadata"),
+    ("/actuator/env", "actuator"),
+    ("/actuator/configprops", "actuator"),
+    ("/elmah.axd", "elmah"), ("/trace.axd", "trace_axd"),
+    ("/adminer.php", "adminer"),
+    ("/phpmyadmin/", "phpmyadmin"),
+    ("/debug/pprof/", "pprof"),
+    ("/swagger.json", "api_docs"), ("/openapi.json", "api_docs"),
+    ("/config.yml", "config_file"),
+    ("/settings.json", "config_file"),
+    ("/secrets.json", "config_file"),
+    ("/docker-compose.yml", "config_file"),
+    ("/application.yml", "config_file"),
+    ("/Dockerfile", "dockerfile"),
+    ("/backup.tar", "tar"),
 ]
 
 _EXPOSED_LABELS = {
@@ -5581,6 +5727,19 @@ _EXPOSED_LABELS = {
     "aws_creds": "ملف بيانات اعتماد AWS مكشوف",
     "creds": "ملف بيانات اعتماد مكشوف",
     "log": "ملف سجلّ مكشوف",
+    "webconfig": "ملف إعدادات ويب (web.config) مكشوف",
+    "htaccess": "ملف قواعد (.htaccess) مكشوف",
+    "metadata": "ملف بيانات مشروع (composer/package) مكشوف",
+    "actuator": "نقطة Spring Actuator مكشوفة",
+    "elmah": "سجلّ أخطاء ELMAH مكشوف",
+    "trace_axd": "تتبّع ASP.NET (trace.axd) مكشوف",
+    "adminer": "واجهة Adminer لإدارة قواعد البيانات مكشوفة",
+    "phpmyadmin": "واجهة phpMyAdmin مكشوفة",
+    "pprof": "نقطة تصحيح Go (pprof) مكشوفة",
+    "api_docs": "مخطط API (OpenAPI/Swagger) منشور",
+    "config_file": "ملف إعدادات منشور",
+    "dockerfile": "ملف Dockerfile منشور",
+    "tar": "نسخة احتياطية (tar) مكشوفة",
 }
 
 _EXPOSED_FIX_DEFAULT = (
@@ -5611,6 +5770,47 @@ _EXPOSED_FIXES = {
     "aws_creds": "دوّر مفاتيح AWS هذه فوراً من وحدة تحكّم IAM "
                  "وراجع سجلّات استخدامها، ولا تضع ملفات بيانات "
                  "الاعتماد داخل أي مجلد منشور أبداً.",
+    "webconfig": "انقل ملف web.config خارج أي تقديم عام مباشر "
+                 "وراجع قسمَي connectionStrings وappSettings "
+                 "فيه ودوّر أي بيانات اعتماد بداخلهما.",
+    "actuator": "قيّد نقاط Actuator فوراً: عطّل env/configprops "
+                "أو احمِها بمصادقة وصلاحيات شبكية — نقطة /env "
+                "تكشف متغيّرات البيئة والأسرار المقنّعة جزئياً "
+                "وقد تتيح الاستخراج.",
+    "elmah": "احمِ elmah.axd بمصادقة وقاعدة allowRemoteAccess "
+             "مغلقة أو احذفه من الإنتاج — سجلّات الأخطاء تكشف "
+             "بنية التطبيق ومساراته الداخلية.",
+    "trace_axd": "عطّل التتبّع في الإنتاج (trace enabled=false) "
+                 "أو قيّده بالمصدر المحلي — صفحة التتبّع تكشف "
+                 "طلبات ومتغيّرات الخادم.",
+    "adminer": "لا تترك واجهات إدارة قواعد البيانات منشورة "
+               "علناً: احمِها بمصادقة قوية وقيّدها بشبكة "
+               "الإدارة أو احذف الملف بعد الاستخدام.",
+    "phpmyadmin": "قيّد phpMyAdmin بشبكة الإدارة/VPN ولا "
+                  "تنشره على الإنترنت العام — هدف دائم لمحاولات "
+                  "الدخول.",
+    "pprof": "لا تترك /debug/pprof مكشوفاً في الإنتاج: احمِه "
+             "بمصادقة أو اربط خادم التصحيح بواجهة محلية فقط — "
+             "يكشف بنية العمليات والذاكرة.",
+    "tar": "احذف النسخ الاحتياطية من جذر الويب نهائياً "
+           "وخزّنها في مكان غير منشور، ودوّر أي سرّ كان "
+           "داخلها.",
+    "metadata": "انقل ملفات بيانات المشروع (composer.json/"
+                "composer.lock/package.json) خارج جذر الويب أو "
+                "امنع تقديمها — تكشف التبعيات وإصداراتها "
+                "وتسهّل مطابقة الثغرات المعروفة.",
+    "api_docs": "إن لم يكن نشر مخطط API مقصوداً علناً، قيّد "
+                "الوصول إليه بمصادقة — المخطط الكامل خريطة "
+                "جاهزة لكل نقاط الواجهة ومعاملاتها.",
+    "config_file": "انقل ملفات الإعدادات خارج جذر الويب أو "
+                   "امنع تقديمها صراحة في إعدادات الخادم، "
+                   "ودوّر أي سرّ كان بداخلها.",
+    "dockerfile": "لا تنشر ملفات بناء الحاويات في جذر الويب "
+                  "— تكشف صورة الأساس وخطوات البناء وأسماء "
+                  "متغيّرات البيئة المستخدمة.",
+    "htaccess": "امنع تقديم أي ملف يبدأ بـ.ht في إعدادات "
+                "الخادم (قاعدة افتراضية في Apache يجب ألا "
+                "تُلغى) — قواعد الوصول والتوجيه ليست للنشر.",
 }
 
 _EXPOSED_ENV_LINE_RE = re.compile(
@@ -5729,7 +5929,114 @@ def _exposed_signature(kind, raw, text):
         if secret_ev:
             return _SEV_MED, secret_ev
         return None
+    # ---- v12.14 kinds: same rule — format signatures only,
+    # ---- never a bare 200.
+    if kind == "webconfig":
+        if secret_ev:
+            return _SEV_HIGH, secret_ev
+        if "<configuration" in text and (
+                "connectionStrings" in text or
+                "appSettings" in text or "system.web" in text):
+            return _SEV_MED, "ملف إعدادات IIS/ASP.NET بتوقيعه"
+        return None
+    if kind == "htaccess":
+        if secret_ev:
+            return _SEV_MED, secret_ev
+        if re.search(r"^(?:RewriteEngine|RewriteRule|Require\s|"
+                     r"Deny from|Allow from|AuthType|php_value|"
+                     r"php_flag|SetEnv|Options\s)", text, re.M):
+            return _SEV_LOW, "قواعد .htaccess بتوجيهاتها القياسية"
+        return None
+    if kind == "metadata":
+        try:
+            data = json.loads(text)
+        except Exception:
+            data = None
+        if isinstance(data, dict):
+            if "packages" in data:
+                return _SEV_INFO, "بيانات حزم Composer (composer.lock)"
+            if "name" in data and ("require" in data or
+                                   "autoload" in data):
+                return _SEV_INFO, ("بيانات مشروع Composer "
+                                   "(composer.json)")
+            if "name" in data and ("scripts" in data or
+                                   "dependencies" in data or
+                                   "devDependencies" in data):
+                return _SEV_INFO, "بيانات مشروع Node (package.json)"
+        return None
+    if kind == "actuator":
+        if secret_ev:
+            return _SEV_HIGH, secret_ev
+        if '"propertySources"' in text:
+            return _SEV_HIGH, ("نقطة Actuator /env — مصادر "
+                               "خصائص البيئة ظاهرة")
+        if '"configurationProperties"' in text or \
+                '"contexts"' in text:
+            return _SEV_MED, "نقطة Actuator /configprops ظاهرة"
+        return None
+    if kind == "elmah":
+        if "ELMAH" in text or "Error Log for" in text:
+            return _SEV_MED, "صفحة سجلّ أخطاء ELMAH بتوقيعها"
+        return None
+    if kind == "trace_axd":
+        if "Application Trace" in text:
+            return _SEV_MED, "صفحة تتبّع ASP.NET بتوقيعها"
+        return None
+    if kind == "adminer":
+        if "Adminer" in text:
+            return _SEV_MED, "صفحة دخول Adminer ظاهرة"
+        return None
+    if kind == "phpmyadmin":
+        if "phpMyAdmin" in text:
+            return _SEV_MED, "صفحة دخول phpMyAdmin ظاهرة"
+        return None
+    if kind == "pprof":
+        if "/debug/pprof/" in text and "goroutine" in text.lower():
+            return _SEV_MED, "فهرس pprof بقوائم ملفات التصحيح"
+        return None
+    if kind == "api_docs":
+        if ('"swagger"' in text or '"openapi"' in text) and \
+                '"paths"' in text:
+            return _SEV_LOW, "مخطط OpenAPI/Swagger كامل بمساراته"
+        return None
+    if kind == "config_file":
+        if secret_ev:
+            return _SEV_HIGH, secret_ev
+        try:
+            data = json.loads(text)
+        except Exception:
+            data = None
+        if isinstance(data, dict) and len(data) >= 2:
+            keys = {str(k).lower() for k in data}
+            if any(any(tok in key for tok in
+                       _EXPOSED_CONFIG_KEY_TOKENS)
+                   for key in keys):
+                return _SEV_LOW, ("ملف إعدادات JSON بمفاتيح "
+                                  "إعدادات ظاهرة")
+        yaml_lines = re.findall(
+            r"^[A-Za-z_][\w.\-]*\s*:\s*\S+", text, re.M)
+        if len(yaml_lines) >= 3:
+            return _SEV_LOW, "ملف إعدادات YAML ببنيته (مفاتيح: قيم)"
+        return None
+    if kind == "dockerfile":
+        if secret_ev:
+            return _SEV_MED, secret_ev
+        if re.search(r"^FROM\s+\S+", text, re.M) or \
+                "WORKDIR" in text or "ENTRYPOINT" in text:
+            return _SEV_LOW, "تعليمات بناء Docker ظاهرة"
+        return None
+    if kind == "tar":
+        if raw[257:262] == b"ustar":
+            return _SEV_HIGH, "بصمة أرشيف tar (ustar) في البايتات"
+        return None
     return None
+
+
+_EXPOSED_CONFIG_KEY_TOKENS = (
+    "database", "db", "password", "secret", "token", "api",
+    "config", "settings", "host", "port", "user", "auth",
+    "mail", "redis", "mysql", "postgres", "env", "debug",
+    "key", "credential", "connection", "dsn")
 
 
 def _exposed_fetch(url):
@@ -5781,17 +6088,19 @@ def exposed_evaluate(path, kind, resp, baseline):
             "fix": _EXPOSED_FIX_DEFAULT}
 
 
-def exposed_card_lookup(text, fetch=None):
-    """Exposed sensitive-files card: ~24 known exposure paths on
-    one host, soft-404-baseline compared, signature-confirmed,
-    secrets masked, nothing stored."""
+def exposed_collect(text, fetch=None):
+    """Structured exposed-files scan — the data behind
+    exposed_card_lookup: {ok, host, base, baseline_status,
+    findings, failed} on success; {ok: False, text} carrying the
+    card's exact early-exit message otherwise."""
     fetch = fetch or _exposed_fetch
     raw = (text or "").strip()
     if raw.startswith(("http://", "https://")):
         parsed = urllib.parse.urlparse(raw[:600])
         if not parsed.hostname:
-            return ("❌ أرسل رابطاً صحيحاً أو اسم نطاق "
-                    "(مثال: example.com).")
+            return {"ok": False,
+                    "text": ("❌ أرسل رابطاً صحيحاً أو اسم نطاق "
+                             "(مثال: example.com).")}
         host_part = parsed.hostname
         netloc = parsed.netloc
         schemes = [parsed.scheme]
@@ -5799,7 +6108,7 @@ def exposed_card_lookup(text, fetch=None):
         try:
             host_part = validate_host(raw)
         except ValueError as exc:
-            return f"❌ {exc}"
+            return {"ok": False, "text": f"❌ {exc}"}
         netloc = host_part
         schemes = ["https", "http"]
     token = uuid.uuid4().hex[:12]
@@ -5815,8 +6124,9 @@ def exposed_card_lookup(text, fetch=None):
         used_base = candidate
         break
     if baseline is None:
-        return ("❌ تعذّبت زيارة الموقع الآن — لا فحص ولا "
-                "تخمين؛ أعد المحاولة لاحقاً.")
+        return {"ok": False,
+                "text": ("❌ تعذّبت زيارة الموقع الآن — لا فحص "
+                         "ولا تخمين؛ أعد المحاولة لاحقاً.")}
     final_netloc = urllib.parse.urlparse(
         baseline.get("final_url") or "").netloc
     netlocs = {n for n in (netloc, final_netloc) if n}
@@ -5833,19 +6143,36 @@ def exposed_card_lookup(text, fetch=None):
         found = exposed_evaluate(path, kind, resp, base_info)
         if found:
             findings.append(found)
+    return {"ok": True, "host": host_part, "base": used_base,
+            "baseline_status": base_info["status"],
+            "findings": findings, "failed": failed}
+
+
+def exposed_card_lookup(text, fetch=None):
+    """Exposed sensitive-files card: 48 known exposure paths on
+    one host, soft-404-baseline compared, signature-confirmed,
+    secrets masked, nothing stored."""
+    res = exposed_collect(text, fetch=fetch)
+    if not res["ok"]:
+        return res["text"]
+    host_part = res["host"]
+    used_base = res["base"]
+    base_status = res["baseline_status"]
+    findings = res["findings"]
+    failed = res["failed"]
     confirmed = [f for f in findings if f["verdict"] == "confirmed"]
     suspected = [f for f in findings if f["verdict"] == "suspected"]
     confirmed.sort(key=lambda f: _SEV_RANK[f["severity"]])
     lines = [f"🧾 كشف الملفات الحساسة المكشوفة — {host_part}"]
     lines.append(f"  القاعدة: {used_base}")
     lines.append(f"  المسارات المفحوصة: {len(_EXPOSED_PATHS)}")
-    if base_info["status"] == 200:
+    if base_status == 200:
         lines.append("  خطّ الأساس: الموقع يردّ 200 على المسارات "
                      "الوهمية أيضاً (soft-404) — طُبّقت مقارنة "
                      "المحتوى حرفياً.")
     else:
         lines.append(f"  خطّ الأساس: الموقع يردّ "
-                     f"{base_info['status']} على مسار وهمي "
+                     f"{base_status} على مسار وهمي "
                      "(لا soft-404).")
     if failed:
         lines.append(f"  تعذّر فحص {failed} مساراً (أخطاء نقل) — "
@@ -6036,26 +6363,29 @@ def _archive_fmt_date(ts):
     return ts or "?"
 
 
-def archive_card_lookup(text, cdx_fetch=None, avail_fetch=None,
-                        cap_fetch=None):
-    """Archive leak card: secrets found in the domain's archived
-    JS/JSON/.env files (Wayback Machine), masked, nothing
-    stored; archive-down is an explicit honest error."""
+def archive_collect(text, cdx_fetch=None, avail_fetch=None,
+                    cap_fetch=None):
+    """Structured archive scan — the data behind
+    archive_card_lookup: {ok, domain, selected, scanned, failed,
+    findings} on success; {ok: False, text} carrying the card's
+    exact early-exit message otherwise."""
     raw = (text or "").strip()
     if raw.startswith(("http://", "https://")):
         raw = urllib.parse.urlparse(raw).hostname or ""
     try:
         domain = validate_host(raw)
     except ValueError as exc:
-        return f"❌ {exc}"
+        return {"ok": False, "text": f"❌ {exc}"}
     cdx_fetch = cdx_fetch or _archive_cdx_fetch
     avail_fetch = avail_fetch or _archive_avail_fetch
     cap_fetch = cap_fetch or _archive_capture_fetch
     try:
         rows = cdx_fetch(domain)
     except Exception:
-        return ("❌ تعذّر الوصول إلى الأرشيف (web.archive.org) "
-                "الآن — لا فحص ولا تخمين؛ أعد المحاولة لاحقاً.")
+        return {"ok": False,
+                "text": ("❌ تعذّر الوصول إلى الأرشيف "
+                         "(web.archive.org) الآن — لا فحص ولا "
+                         "تخمين؛ أعد المحاولة لاحقاً.")}
     selected = archive_select(rows)
     findings, scanned, failed = [], 0, 0
     for item in selected:
@@ -6081,6 +6411,26 @@ def archive_card_lookup(text, cdx_fetch=None, avail_fetch=None,
                 "line": found["line"],
                 "original": item["original"], "ts": ts})
     findings.sort(key=lambda f: _SEV_RANK[f["severity"]])
+    return {"ok": True, "domain": domain, "selected": selected,
+            "scanned": scanned, "failed": failed,
+            "findings": findings}
+
+
+def archive_card_lookup(text, cdx_fetch=None, avail_fetch=None,
+                        cap_fetch=None):
+    """Archive leak card: secrets found in the domain's archived
+    JS/JSON/.env files (Wayback Machine), masked, nothing
+    stored; archive-down is an explicit honest error."""
+    res = archive_collect(text, cdx_fetch=cdx_fetch,
+                          avail_fetch=avail_fetch,
+                          cap_fetch=cap_fetch)
+    if not res["ok"]:
+        return res["text"]
+    domain = res["domain"]
+    selected = res["selected"]
+    scanned = res["scanned"]
+    failed = res["failed"]
+    findings = res["findings"]
     lines = [f"🕰️ كشف تسرّب الأرشيف — {domain}"]
     lines.append("  المصدر: أرشيف الإنترنت (web.archive.org) "
                  "عبر فهرس CDX")
@@ -6520,28 +6870,33 @@ def _headers_fetch(url, origin=None):
                 "final_url": resp.geturl(), "headers": headers}
 
 
-def headers_card_lookup(text):
-    """Deep headers card: real response analysis (CSP directive
-    by directive, three benign CORS Origin probes, HSTS and the
-    standard header set, cookie-flag audit) + A+..F grade."""
+def headers_collect(text, fetch=None):
+    """Structured headers scan — the data behind
+    headers_card_lookup: {ok, host, final_url, status, result}
+    on success; {ok: False, text} carrying the card's exact
+    early-exit message otherwise."""
+    fetch = fetch or _headers_fetch
     raw = (text or "").strip()
     if raw.startswith(("http://", "https://")):
         url = raw[:600]
         host_part = urllib.parse.urlparse(url).hostname or ""
         if not host_part:
-            return "❌ أرسل رابطاً صحيحاً أو اسم نطاق (مثال: example.com)."
+            return {"ok": False,
+                    "text": "❌ أرسل رابطاً صحيحاً أو اسم نطاق "
+                            "(مثال: example.com)."}
     else:
         try:
             host_part = validate_host(raw)
         except ValueError as exc:
-            return f"❌ {exc}"
+            return {"ok": False, "text": f"❌ {exc}"}
         url = "https://" + host_part
     try:
-        base_fetch = _headers_fetch(url)
+        base_fetch = fetch(url)
     except Exception as exc:
-        return ("❌ تعذّبت زيارة الصفحة الآن "
-                f"({type(exc).__name__}) — لا بطاقة ولا تخمين؛ "
-                "أعد المحاولة لاحقاً.")
+        return {"ok": False,
+                "text": ("❌ تعذّبت زيارة الصفحة الآن "
+                         f"({type(exc).__name__}) — لا بطاقة ولا "
+                         "تخمين؛ أعد المحاولة لاحقاً.")}
     final_url = base_fetch["final_url"]
     scheme = urllib.parse.urlparse(final_url).scheme
     base = {"final_url": final_url, "scheme": scheme,
@@ -6555,7 +6910,7 @@ def headers_card_lookup(text):
     probes = []
     for kind, origin in probe_origins:
         try:
-            got = _headers_fetch(final_url, origin=origin)
+            got = fetch(final_url, origin=origin)
             hdrs = got["headers"]
             acao = (hdrs.get("access-control-allow-origin")
                     or [None])[0]
@@ -6569,6 +6924,21 @@ def headers_card_lookup(text):
                            "acao": None, "acac": None,
                            "error": type(exc).__name__})
     result = headers_analyze(base, probes)
+    return {"ok": True, "host": host_part, "final_url": final_url,
+            "status": base_fetch["status"], "result": result}
+
+
+def headers_card_lookup(text):
+    """Deep headers card: real response analysis (CSP directive
+    by directive, three benign CORS Origin probes, HSTS and the
+    standard header set, cookie-flag audit) + A+..F grade."""
+    res = headers_collect(text)
+    if not res["ok"]:
+        return res["text"]
+    host_part = res["host"]
+    final_url = res["final_url"]
+    base = {"status": res["status"]}
+    result = res["result"]
     lines = [f"🛡️ بطاقة الترويسات وCORS/CSP العميقة — {host_part}"]
     lines.append(f"  الصفحة: {final_url}"[:200])
     lines.append(f"  حالة HTTP: {base['status']}")
@@ -6591,6 +6961,673 @@ def headers_card_lookup(text):
                  "«تعذّر الفحص» ولا يُخمَّن، والدرجة بقواعد سقف "
                  "معلنة في الشيفرة (الأدنى يغلب، والمجهول لا "
                  "يُعاقَب ولا يُكافَأ).")
+    return "\n".join(lines)
+
+
+# ---- Unified exposure report (bot v12.14): ONE domain -> the
+# ---- whole leak/exposure family composed into a single scored
+# ---- report. Hosts: the domain itself plus up to 8 subdomains
+# ---- discovered in crt.sh certificate-transparency logs.
+# ---- Per host: secrets scan (v12.8), exposed files (v12.12),
+# ---- headers/CORS/CSP (v12.10). Main host additionally:
+# ---- GitHub public leaks (v12.9), archive leaks (v12.13), TLS
+# ---- deep measurement (v12.6), tech fingerprint (v12.6) and
+# ---- the email audit (v12.5). Every component runs for real;
+# ---- a component that fails is NAMED in the report and
+# ---- excluded from the score — never zero-filled, never
+# ---- hidden. The score's rules are published in
+# ---- exposure_score() and restated in the report footer.
+
+_EXPOSURE_MAX_SUBS = 8
+_EXPOSURE_TIME_BUDGET = 540      # soft seconds budget, checked
+                                 # between components
+_EXPOSURE_DEDUCT = {_SEV_HIGH: 10, _SEV_MED: 5, _SEV_LOW: 2,
+                    _SEV_INFO: 0}
+_EXPOSURE_CATEGORY_CAPS = {"secrets": 40, "exposed": 40,
+                           "headers": 30, "ghleaks": 20,
+                           "archive": 20, "tls": 20, "email": 20}
+_EXPOSURE_CATEGORY_LABELS = {
+    "secrets": "كشف المفاتيح", "exposed": "الملفات المكشوفة",
+    "headers": "الترويسات وCORS/CSP", "ghleaks": "تسرّبات GitHub",
+    "archive": "تسرّب الأرشيف", "tls": "قياس TLS",
+    "email": "تدقيق البريد", "tech": "بصمة التقنيات",
+    "discovery": "اكتشاف النطاقات الفرعية"}
+_EXPOSURE_HOST_PRIORITY = (
+    "www", "api", "app", "portal", "admin", "mail", "auth",
+    "sso", "login", "dashboard", "dev", "staging", "stage",
+    "test", "shop", "store", "blog", "cdn", "static", "assets",
+    "support", "help", "docs", "vpn", "remote", "webmail")
+
+
+def _crtsh_entries(domain):
+    """Raw crt.sh JSON entries for %.domain -> list, or None
+    when the query failed (failure is never dressed as 'no
+    subdomains')."""
+    try:
+        data = _bot_get_json(
+            f"https://crt.sh/?q=%25.{domain}&output=json",
+            timeout=25)
+    except Exception:
+        return None
+    return data if isinstance(data, list) else None
+
+
+def exposure_select_hosts(domain, entries):
+    """Deterministic host selection -> (hosts, wildcard):
+    the domain itself first, then up to _EXPOSURE_MAX_SUBS
+    subdomains — priority-label names first (in the published
+    priority order), then most-seen in certificates, then
+    alphabetical. Wildcard certificates set the flag (their
+    names still count as discovered names)."""
+    counts = {}
+    wildcard = False
+    for entry in entries or []:
+        names = []
+        name_value = entry.get("name_value") or ""
+        names.extend(str(name_value).splitlines())
+        if entry.get("common_name"):
+            names.append(str(entry["common_name"]))
+        for name in names:
+            name = name.strip().lower().rstrip(".")
+            if name.startswith("*."):
+                wildcard = True
+                name = name[2:]
+            if not name or name == domain:
+                continue
+            if not name.endswith("." + domain):
+                continue
+            try:
+                validate_host(name)
+            except ValueError:
+                continue
+            counts[name] = counts.get(name, 0) + 1
+
+    def sort_key(item):
+        name, count = item
+        label = name[: -(len(domain) + 1)].split(".")[-1]
+        prio = (_EXPOSURE_HOST_PRIORITY.index(label)
+                if label in _EXPOSURE_HOST_PRIORITY
+                else len(_EXPOSURE_HOST_PRIORITY))
+        return (prio, -count, name)
+
+    subs = [name for name, _ in
+            sorted(counts.items(), key=sort_key)]
+    return [domain] + subs[:_EXPOSURE_MAX_SUBS], wildcard
+
+
+def exposure_score(findings):
+    """Published scoring rules: start at 100; each finding
+    deducts by severity (🔴 10, 🟠 5, 🟡 2, 🔵 0) with
+    per-category caps across the whole report (secrets 40,
+    exposed 40, headers 30, ghleaks 20, archive 20, tls 20,
+    email 20); the floor is 0. Failed components contribute
+    nothing — they are excluded by construction and named in
+    the report. Returns (score, {category: raw_deduction})."""
+    per_cat = {}
+    for item in findings:
+        per_cat[item["category"]] = (
+            per_cat.get(item["category"], 0) +
+            _EXPOSURE_DEDUCT[item["severity"]])
+    total = 0
+    for cat, raw in per_cat.items():
+        total += min(raw, _EXPOSURE_CATEGORY_CAPS.get(cat, 20))
+    return max(0, 100 - total), per_cat
+
+
+def _exposure_band(score):
+    if score >= 90:
+        return "انكشاف منخفض"
+    if score >= 70:
+        return "انكشاف متوسط"
+    if score >= 40:
+        return "انكشاف مرتفع"
+    return "انكشاف حرج"
+
+
+def tls_exposure_findings(probe):
+    """Composition-only derivation of scored findings from a
+    tls_probe() result -> list, or None when the default
+    handshake failed (nothing measured — the component is
+    reported as failed, never scored). HSTS is deliberately
+    NOT taken here: the headers category owns it, so the same
+    gap is never deducted twice."""
+    default = (probe or {}).get("default") or {}
+    if not default.get("ok"):
+        return None
+    findings = []
+
+    def add(sev, text, fix):
+        findings.append({"severity": sev, "text": text,
+                         "fix": fix})
+
+    cert = probe.get("cert")
+    verify = probe.get("verify") or {}
+    protos = probe.get("protocols") or {}
+    if cert is None:
+        add(_SEV_LOW, "تعذّرت قراءة تفاصيل الشهادة من المصافحة",
+            "تحقّق أن الخادم يقدّم سلسلة شهادات كاملة في "
+            "المصافحة.")
+    else:
+        if cert.get("expired"):
+            add(_SEV_HIGH, "شهادة TLS منتهية الصلاحية",
+                "جدّد الشهادة فوراً من جهة الإصدار وأعد نشرها.")
+        if cert.get("not_yet_valid"):
+            add(_SEV_HIGH, "شهادة TLS لم تبدأ صلاحيتها بعد",
+                "صحّح ساعة الخادم أو أعد إصدار الشهادة.")
+        if cert.get("name_mismatch"):
+            add(_SEV_MED, "اسم الشهادة لا يطابق اسم المضيف",
+                "أصدر شهادة باسم المضيف الصحيح أو أضفه إلى "
+                "أسماء SAN.")
+        if cert.get("self_signed"):
+            add(_SEV_MED, "الشهادة موقّعة ذاتياً (لا ثقة عامة)",
+                "استخدم شهادة من جهة إصدار عامة موثوقة.")
+        bits = cert.get("key_bits")
+        if cert.get("key_type") == "RSA" and bits:
+            if bits < 1024:
+                add(_SEV_MED, f"مفتاح RSA ضعيف جداً ({bits} بت)",
+                    "أعد إصدار الشهادة بمفتاح RSA لا يقل عن "
+                    "2048 بت.")
+            elif bits < 2048:
+                add(_SEV_LOW, f"مفتاح RSA أصغر من 2048 بت "
+                              f"({bits} بت)",
+                    "أعد إصدار الشهادة بمفتاح RSA لا يقل عن "
+                    "2048 بت.")
+        if cert.get("key_type") == "EC" and bits and bits < 256:
+            add(_SEV_LOW, f"مفتاح EC صغير ({bits} بت)",
+                "أعد إصدار الشهادة بمفتاح EC لا يقل عن 256 بت.")
+    if verify.get("ok") is False and not (
+            cert and (cert.get("self_signed") or
+                      cert.get("expired") or
+                      cert.get("name_mismatch"))):
+        add(_SEV_LOW, "سلسلة الثقة رفضها متجر ثقة النظام",
+            "راجع اكتمال سلسلة الشهادات الوسيطة على الخادم.")
+    if protos.get("TLS 1.0", {}).get("status") == "enabled":
+        add(_SEV_MED, "TLS 1.0 القديم ما زال مفعّلاً",
+            "عطّل TLS 1.0 — بروتوكول قديم بثغرات معروفة.")
+    if protos.get("TLS 1.1", {}).get("status") == "enabled":
+        add(_SEV_LOW, "TLS 1.1 القديم ما زال مفعّلاً",
+            "عطّل TLS 1.1 واقتصر على TLS 1.2 فأحدث.")
+    cipher = (default.get("cipher") or "").upper()
+    if any(tok in cipher for tok in _TLS_WEAK_CIPHER_TOKENS):
+        add(_SEV_MED, "التشفير المتفاوَض ضعيف: "
+                      f"{default.get('cipher')}",
+            "عطّل التشفيرات الضعيفة (RC4/3DES/NULL/EXPORT) "
+            "في إعدادات الخادم.")
+    if protos.get("TLS 1.3", {}).get("status") == "rejected":
+        add(_SEV_LOW, "TLS 1.3 غير معروض",
+            "فعّل TLS 1.3 إن أمكن — أسرع وأسلم.")
+    return findings
+
+
+def email_exposure_findings(audit):
+    """Composition-only derivation from email_audit_data() ->
+    (findings, notes), or None when the audit's own DNS
+    sources failed wholesale (component failed — named, never
+    scored). A domain that receives no mail scores clean:
+    mail hardening does not apply to it in practice."""
+    if audit.get("mx_failed") and audit.get("txt_failed"):
+        return None
+    findings, notes = [], []
+
+    def add(sev, text, fix):
+        findings.append({"severity": sev, "text": text,
+                         "fix": fix})
+
+    has_mx = bool(audit.get("mx"))
+    if not has_mx and not audit.get("mx_failed"):
+        return findings, notes
+    spf = audit.get("spf") or {}
+    if spf.get("state") == "unknown":
+        notes.append("SPF: تعذّر التحقق (فشل مصدر DNS)")
+    elif spf.get("state") == "absent":
+        add(_SEV_MED, "سجلّ SPF غائب — انتحال بريد النطاق مفتوح",
+            "انشر سجلّ SPF بإنهاء -all يحدّد خوادم إرسالك فقط.")
+    elif spf.get("verdict") == "dangerous":
+        add(_SEV_HIGH, "SPF خطير: ‎+all‎ يسمح لأي خادم في "
+                       "العالم بالإرسال باسم النطاق",
+            "غيّر إنهاء SPF إلى -all فوراً — ‎+all‎ يلغي "
+            "الحماية كلياً.")
+    elif spf.get("verdict") == "softfail":
+        add(_SEV_LOW, "SPF لين الإنهاء (~all)",
+            "شدّد إنهاء SPF من ~all إلى -all.")
+    elif spf.get("verdict") == "weak":
+        add(_SEV_LOW, "SPF ضعيف الإنهاء (بلا -all/~all)",
+            "أضف إنهاءً صريحاً صارماً (-all) إلى سجلّ SPF.")
+    dmarc = audit.get("dmarc") or {}
+    if dmarc.get("state") == "unknown":
+        notes.append("DMARC: تعذّر التحقق (فشل مصدر DNS)")
+    elif dmarc.get("state") == "absent":
+        add(_SEV_MED, "سجلّ DMARC غائب — لا حماية من انتحال "
+                      "النطاق",
+            "انشر سجلّ DMARC بسياسة quarantine أو reject.")
+    elif dmarc.get("policy") == "none":
+        add(_SEV_LOW, "سياسة DMARC هي none (مراقبة فقط)",
+            "ارفع سياسة DMARC تدريجياً إلى quarantine ثم "
+            "reject.")
+    dkim = audit.get("dkim") or {}
+    if dkim.get("failed"):
+        notes.append("DKIM: تعذّرت استعلامات بعض المحددات")
+    elif not dkim.get("found"):
+        add(_SEV_LOW, "لم يُعثر على مفاتيح DKIM بالمحددات "
+                      "الشائعة",
+            "فعّل توقيع DKIM لدى مزوّد بريدك وانشر مفاتيحه "
+            "العامة.")
+    if audit.get("mta_sts") is False:
+        add(_SEV_LOW, "MTA-STS غير منشورة",
+            "انشر سياسة MTA-STS لفرض تشفير نقل البريد.")
+    if audit.get("tls_rpt") is False:
+        add(_SEV_LOW, "TLS-RPT غير منشورة",
+            "انشر سجلّ TLS-RPT لتلقّي تقارير فشل تشفير "
+            "البريد.")
+    return findings, notes
+
+
+def exposure_build(domain, deps=None):
+    """Run the whole family for one domain -> structured
+    report data. deps (tests/proofs) may override any fetcher:
+    crtsh_entries, secrets_fetch, exposed_fetch, headers_fetch,
+    gh_sg_fetch, gh_grep_fetch, archive_cdx_fetch,
+    archive_avail_fetch, archive_cap_fetch, tls_probe,
+    tech_fetch, email_data, clock, budget."""
+    deps = deps or {}
+    clock = deps.get("clock", time.time)
+    budget = deps.get("budget", _EXPOSURE_TIME_BUDGET)
+    started = clock()
+    components = []
+    findings = []
+    infos = []
+
+    def note_component(category, host, ok, error=None,
+                       notes=()):
+        components.append({
+            "category": category,
+            "label": _EXPOSURE_CATEGORY_LABELS[category],
+            "host": host, "ok": ok, "error": error,
+            "notes": list(notes)})
+
+    def over_budget():
+        return clock() - started > budget
+
+    budget_error = (f"تجاوز حدّ وقت التقرير ({budget} ثانية)")
+
+    # ---------- host discovery ----------
+    entries = None
+    discovery_failed = False
+    crtsh = deps.get("crtsh_entries", _crtsh_entries)
+    try:
+        entries = crtsh(domain)
+    except Exception:
+        entries = None
+    if entries is None:
+        discovery_failed = True
+        hosts, wildcard = [domain], False
+        note_component("discovery", domain, False,
+                       "تعذّر الاستعلام من crt.sh")
+    else:
+        hosts, wildcard = exposure_select_hosts(domain, entries)
+        note_component("discovery", domain, True)
+
+    def add_finding(category, host, severity, title, source,
+                    evidence, fix):
+        findings.append({
+            "category": category, "host": host,
+            "severity": severity, "title": title,
+            "source": source, "evidence": evidence or "",
+            "fix": fix or ""})
+
+    # ---------- per-host components ----------
+    for host in hosts:
+        # secrets (v12.8)
+        if over_budget():
+            note_component("secrets", host, False, budget_error)
+        else:
+            try:
+                res = secrets_collect(
+                    host, fetch=deps.get("secrets_fetch"))
+            except Exception as exc:
+                res = {"ok": False,
+                       "error": type(exc).__name__}
+            if not res.get("ok"):
+                note_component("secrets", host, False,
+                               "تعذّب جلب الصفحة الرئيسية")
+            else:
+                notes = []
+                if res["failed"]:
+                    notes.append(
+                        f"تعذّر جلب {res['failed']} ملف JS — "
+                        "نتيجة هذا المكوّن جزئية")
+                note_component("secrets", host, True,
+                               notes=notes)
+                for item in res["findings"]:
+                    add_finding(
+                        "secrets", host, item["severity"],
+                        item["type"],
+                        f"{item['source']} — السطر {item['line']}",
+                        item["masked"], item["fix"])
+        # exposed files (v12.12)
+        if over_budget():
+            note_component("exposed", host, False, budget_error)
+        else:
+            try:
+                res = exposed_collect(
+                    host, fetch=deps.get("exposed_fetch"))
+            except Exception as exc:
+                res = {"ok": False,
+                       "error": type(exc).__name__}
+            if not res.get("ok"):
+                note_component("exposed", host, False,
+                               "تعذّب قياس خطّ أساس المضيف")
+            else:
+                notes = []
+                if res["failed"]:
+                    notes.append(
+                        f"تعذّر فحص {res['failed']} مساراً — "
+                        "نتيجة هذا المكوّن جزئية")
+                note_component("exposed", host, True,
+                               notes=notes)
+                for item in res["findings"]:
+                    title = item["label"]
+                    if item["verdict"] == "suspected":
+                        title = "يُشتبه: " + title
+                    add_finding(
+                        "exposed", host, item["severity"],
+                        title, item["path"], item["evidence"],
+                        item["fix"])
+        # headers / CORS / CSP (v12.10)
+        if over_budget():
+            note_component("headers", host, False, budget_error)
+        else:
+            try:
+                res = headers_collect(
+                    host, fetch=deps.get("headers_fetch"))
+            except Exception as exc:
+                res = {"ok": False,
+                       "error": type(exc).__name__}
+            if not res.get("ok"):
+                note_component("headers", host, False,
+                               "تعذّبت زيارة الصفحة")
+            else:
+                notes = [check["text"]
+                         for check in res["result"]["findings"]
+                         if check["severity"] == "⚠️"]
+                note_component("headers", host, True,
+                               notes=notes)
+                for check in res["result"]["findings"]:
+                    if check["severity"] in (
+                            _SEV_HIGH, _SEV_MED, _SEV_LOW):
+                        add_finding(
+                            "headers", host, check["severity"],
+                            check["text"],
+                            "ردّ الصفحة الحقيقي ومجسّات CORS",
+                            "", check["fix"])
+
+    # ---------- main-host-only components ----------
+    host = domain
+    # GitHub public leaks (v12.9)
+    if over_budget():
+        note_component("ghleaks", host, False, budget_error)
+    else:
+        try:
+            gh_findings, gh_sources = ghleaks_collect(
+                domain, sg_fetch=deps.get("gh_sg_fetch"),
+                grep_fetch=deps.get("gh_grep_fetch"))
+        except Exception:
+            gh_findings, gh_sources = [], {}
+        if not any((gh_sources or {}).values()):
+            note_component("ghleaks", host, False,
+                           "تعذّر الوصول إلى فهارس الكود العامة")
+        else:
+            notes = [f"المصدر {name} تعذّر — نتيجة هذا المكوّن "
+                     "جزئية"
+                     for name, ok in gh_sources.items() if not ok]
+            note_component("ghleaks", host, True, notes=notes)
+            plain_count = 0
+            for item in gh_findings:
+                if item["type"]:
+                    where = f"{item['repo']} — {item['path']}"
+                    if item["line"]:
+                        where += f" — السطر {item['line']}"
+                    add_finding(
+                        "ghleaks", host, item["severity"],
+                        item["type"], where, item["masked"],
+                        item["fix"])
+                else:
+                    plain_count += 1
+            if plain_count:
+                infos.append(
+                    f"🔎 {plain_count} ذِكراً للنطاق في كود عام "
+                    "بلا نمط سرّي مطابق (تفاصيلها في بطاقة "
+                    "/ghleaks)")
+    # archive leaks (v12.13)
+    if over_budget():
+        note_component("archive", host, False, budget_error)
+    else:
+        try:
+            res = archive_collect(
+                domain,
+                cdx_fetch=deps.get("archive_cdx_fetch"),
+                avail_fetch=deps.get("archive_avail_fetch"),
+                cap_fetch=deps.get("archive_cap_fetch"))
+        except Exception as exc:
+            res = {"ok": False, "error": type(exc).__name__}
+        if not res.get("ok"):
+            note_component("archive", host, False,
+                           "تعذّر الوصول إلى أرشيف الإنترنت")
+        else:
+            notes = []
+            if res["failed"]:
+                notes.append(
+                    f"تعذّر جلب {res['failed']} نسخة مؤرشفة — "
+                    "نتيجة هذا المكوّن جزئية")
+            if not res["selected"]:
+                notes.append("لم يُعثر في الفهرس على ملفات "
+                             "مؤرشفة مطابقة ضمن حدود البحث")
+            note_component("archive", host, True, notes=notes)
+            for item in res["findings"]:
+                add_finding(
+                    "archive", host, item["severity"],
+                    item["type"],
+                    f"{item['original']} — نسخة "
+                    f"{_archive_fmt_date(item['ts'])} — "
+                    f"السطر {item['line']}",
+                    item["masked"], item["fix"])
+    # TLS deep measurement (v12.6)
+    if over_budget():
+        note_component("tls", host, False, budget_error)
+    else:
+        tls_fn = deps.get("tls_probe", tls_probe)
+        try:
+            probe = tls_fn(host)
+            tls_found = tls_exposure_findings(probe)
+        except Exception:
+            tls_found = None
+        if tls_found is None:
+            note_component("tls", host, False,
+                           "تعذّب قياس TLS (المصافحة الأساسية)")
+        else:
+            note_component("tls", host, True)
+            for item in tls_found:
+                add_finding("tls", host, item["severity"],
+                            item["text"], "مصافحات TLS مقاسة",
+                            "", item["fix"])
+    # tech fingerprint (v12.6)
+    if over_budget():
+        note_component("tech", host, False, budget_error)
+    else:
+        tech_fn = deps.get("tech_fetch", _tech_fetch)
+        try:
+            fetched = tech_fn("https://" + host)
+            detected = tech_detect(fetched)
+        except Exception:
+            detected = None
+        if detected is None:
+            note_component("tech", host, False,
+                           "تعذّبت زيارة الصفحة")
+        else:
+            note_component("tech", host, True)
+            for item in detected:
+                infos.append(
+                    f"👆 {item['name']}: {item['detail']} "
+                    f"[{item['evidence']}]")
+    # email audit (v12.5)
+    if over_budget():
+        note_component("email", host, False, budget_error)
+    else:
+        email_fn = deps.get("email_data", email_audit_data)
+        try:
+            audit = email_fn(domain)
+            derived = email_exposure_findings(audit)
+        except Exception:
+            derived = None
+        if derived is None:
+            note_component("email", host, False,
+                           "تعذّرت استعلامات DNS للبريد")
+        else:
+            mail_found, mail_notes = derived
+            note_component("email", host, True,
+                           notes=mail_notes)
+            for item in mail_found:
+                add_finding("email", host, item["severity"],
+                            item["text"], "سجلات DNS العامة",
+                            "", item["fix"])
+
+    # ---------- aggregation ----------
+    seen = set()
+    unique = []
+    for item in findings:
+        key = (item["category"], item["host"], item["title"],
+               item["evidence"])
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(item)
+    findings = unique
+    findings.sort(key=lambda f: (
+        _SEV_RANK[f["severity"]],
+        _EXPOSURE_CATEGORY_LABELS[f["category"]], f["host"],
+        f["title"]))
+    failed_components = [c for c in components if not c["ok"]]
+    partial = bool(failed_components)
+    score, per_cat = exposure_score(findings)
+    clean_hosts = []
+    for host in hosts:
+        host_comps = [c for c in components
+                      if c["host"] == host and c["category"] in
+                      ("secrets", "exposed", "headers")]
+        if len(host_comps) == 3 and all(
+                c["ok"] for c in host_comps) and not any(
+                f["host"] == host and f["category"] in
+                ("secrets", "exposed", "headers") and
+                f["severity"] in (_SEV_HIGH, _SEV_MED, _SEV_LOW)
+                for f in findings):
+            clean_hosts.append(host)
+    return {"domain": domain, "hosts": hosts,
+            "wildcard": wildcard,
+            "discovery_failed": discovery_failed,
+            "components": components,
+            "failed_components": failed_components,
+            "findings": findings, "infos": infos,
+            "clean_hosts": clean_hosts, "score": score,
+            "per_category": per_cat, "partial": partial,
+            "elapsed": int(clock() - started)}
+
+
+def exposure_report(text, deps=None):
+    """Unified exposure report card: the whole leak/exposure
+    family over one domain and its certificate-transparency
+    subdomains, one score, severity-ordered, honest about
+    every failure by name."""
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urllib.parse.urlparse(raw).hostname or ""
+    try:
+        domain = validate_host(raw)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    data = exposure_build(domain, deps=deps)
+    lines = [f"🛡️ تقرير الانكشاف الشامل — {domain}"]
+    lines.append(f"  المضيفات المفحوصة: {len(data['hosts'])} — "
+                 + "، ".join(data["hosts"]))
+    if data["wildcard"]:
+        lines.append("  ⚠️ توجد شهادة Wildcard (*."
+                     f"{domain}) — قد توجد نطاقات فرعية غير "
+                     "مكتشفة من السجلّات.")
+    done = sum(1 for c in data["components"] if c["ok"])
+    lines.append(f"  المكوّنات: اكتمل {done} من "
+                 f"{len(data['components'])}")
+    lines.append(f"  زمن التنفيذ: {data['elapsed']} ثانية")
+    score_line = (f"  درجة الانكشاف: {data['score']}/100 — "
+                  f"{_exposure_band(data['score'])}")
+    if data["partial"]:
+        score_line += " (من المكوّنات المكتملة فقط)"
+    lines.append(score_line)
+    scored = [f for f in data["findings"]
+              if f["severity"] in (_SEV_HIGH, _SEV_MED,
+                                   _SEV_LOW)]
+    info_findings = [f for f in data["findings"]
+                     if f["severity"] == _SEV_INFO]
+    if not scored and not info_findings:
+        lines.append("\n✅ لا نتائج انكشاف في المكوّنات "
+                     "المكتملة.")
+    for sev in (_SEV_HIGH, _SEV_MED, _SEV_LOW):
+        group = [f for f in scored if f["severity"] == sev]
+        if not group:
+            continue
+        lines.append(f"\n{sev} — {len(group)} نتيجة:")
+        for item in group:
+            lines.append(
+                f"\n{item['severity']} — {item['title']} "
+                f"[{_EXPOSURE_CATEGORY_LABELS[item['category']]}]")
+            lines.append(f"  المضيف: {item['host']} · "
+                         f"المصدر: {item['source']}")
+            if item["evidence"]:
+                lines.append(f"  الدليل (مقنّع): "
+                             f"{item['evidence']}")
+            if item["fix"]:
+                lines.append(f"  الإصلاح: {item['fix']}")
+    if info_findings or data["infos"]:
+        lines.append(f"\n{_SEV_INFO} — معلومات:")
+        for item in info_findings:
+            lines.append(
+                f"  • {item['title']} — {item['host']} · "
+                f"{item['source']}: {item['evidence']}")
+        for info in data["infos"]:
+            lines.append(f"  • {info}")
+    if data["clean_hosts"]:
+        lines.append("\n✅ مضيفات نظيفة (مكوّناتها الثلاثة "
+                     "اكتملت بلا نتائج):")
+        for host in data["clean_hosts"]:
+            lines.append(f"  • {host}")
+    notes = [(c, n) for c in data["components"]
+             for n in c["notes"]]
+    if notes:
+        lines.append("\n⚠️ ملاحظات جزئية (معلنة، لا تُخفى):")
+        for comp, note in notes:
+            lines.append(f"  • {comp['label']} — "
+                         f"{comp['host']}: {note}")
+    if data["failed_components"]:
+        lines.append("\n❌ مكوّنات تعذّرت — مستبعدة من الدرجة "
+                     "ومذكورة باسمها:")
+        for comp in data["failed_components"]:
+            lines.append(f"  • {comp['label']} — "
+                         f"{comp['host']}: {comp['error']}")
+    lines.append(
+        "\nملاحظة: درجة الانكشاف بقواعد معلنة: تبدأ من 100، "
+        "وكل نتيجة 🔴 تخصم 10 و🟠 تخصم 5 و🟡 تخصم 2 "
+        "(المعلوماتية 🔵 لا تخصم)، بسقوف لكل فئة على مستوى "
+        "التقرير كله (المفاتيح 40، الملفات المكشوفة 40، "
+        "الترويسات 30، تسرّبات GitHub 20، الأرشيف 20، "
+        "TLS 20، البريد 20)، والمكوّنات المتعذّرة مستبعدة "
+        "من الدرجة ومذكورة باسمها — الدرجة حينها «من "
+        "المكوّنات المكتملة فقط». الحدود: حتى 9 مضيفات "
+        "(الرئيسي + 8 فرعية من سجلّات الشهادات crt.sh)، "
+        "لكل مضيف حتى 15 ملف JS و48 مسار انكشاف و3 مجسّات "
+        "CORS، وحتى 25 ملفاً مؤرشفاً للنطاق الرئيسي (فهرس "
+        "CDX بطيء بطبيعته وقد يضيف دقيقة أو أكثر)، وحدّ "
+        "زمني إجمالي ~9 دقائق تُستبعد بعده المكوّنات "
+        "المتبقية باسمها. كل رقم في هذا التقرير من تشغيل "
+        "فعلي لمكوّنات البوت لحظة الطلب، والقيم السرّية "
+        "مقنّعة (أول 4 + آخر 4) ولا تُخزَّن ولا تُجرَّب.")
     return "\n".join(lines)
 
 
@@ -7312,7 +8349,7 @@ GHLEAKS_PROMPT = ("🔎 تسرّبات GitHub العامة: أرسل اسم ال
                   "تُعرض أبداً.")
 EXPOSED_PROMPT = ("🧾 كشف الملفات الحساسة المكشوفة: أرسل اسم "
                   "النطاق أو رابط الصفحة (مثال: example.com) "
-                  "وسأجسّ 24 مسار انكشاف معروفاً على المضيف: "
+                  "وسأجسّ 48 مسار انكشاف معروفاً على المضيف: "
                   "ملفات .env و.git ونسخاً احتياطية (zip وSQL) "
                   "ونسخ إعدادات PHP وphpinfo وملفات سجلّات "
                   "وبيانات اعتماد — أقيس أولاً خطّ أساس "
@@ -7329,6 +8366,16 @@ ARCHIVE_PROMPT = ("🕰️ كشف تسرّب الأرشيف: أرسل اسم ا�
                   "التسرّب.\nكشف فقط: القيم تظهر مقنّعة ولا "
                   "تُخزَّن ولا تُجرَّب، وأي سرّ مؤرشف يجب "
                   "تدويره فوراً.")
+EXPOSURE_PROMPT = ("🛡️ تقرير الانكشاف الشامل: أرسل اسم النطاق "
+                   "(مثال: example.com) وسأبني تقرير انكشاف واحداً "
+                   "من عائلة كشف التسرّب كلها: أكتشف النطاقات "
+                   "الفرعية من سجلّات الشهادات، وأفحص على كل "
+                   "مضيف المفاتيح المكشوفة والملفات الحساسة "
+                   "والترويسات وCORS/CSP، وعلى الرئيسي أيضاً "
+                   "تسرّبات GitHub والأرشيف وTLS والبريد — "
+                   "بدرجة انكشاف /100 بقواعد معلنة ونتائج مرتبة "
+                   "بالخطورة. قد يستغرق دقائق على النطاقات "
+                   "الكبيرة (فهرس الأرشيف بطيء بطبيعته).")
 JWT_PROMPT = ("🎫 محلّل JWT: الصق رمز JWT وسأفكّ ترميزه وأدقّقه "
               "محلياً بالكامل: الخوارزمية والانتهاء وحقول حساسة "
               "الأسماء.\n⚠️ الصق فقط رموز اختبار تخصّك أنت — لا "
@@ -7399,6 +8446,10 @@ def handle_message(msg):
     if text.startswith("/archive"):
         STATE[chat_id] = {"step": "archive_await_domain"}
         send(chat_id, ARCHIVE_PROMPT)
+        return
+    if text.startswith("/exposure"):
+        STATE[chat_id] = {"step": "exposure_await_domain"}
+        send(chat_id, EXPOSURE_PROMPT)
         return
     if text.startswith("/headers"):
         STATE[chat_id] = {"step": "headers_await_target"}
@@ -7772,6 +8823,17 @@ def handle_message(msg):
             card = archive_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال البحث: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "exposure_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🛡️ جارٍ بناء تقرير الانكشاف الشامل — "
+                      "اكتشاف النطاقات الفرعية وتشغيل عائلة "
+                      "كشف التسرّب كلها؛ قد يستغرق دقائق…")
+        try:
+            card = exposure_report(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التقرير: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "headers_await_target":
@@ -8203,6 +9265,9 @@ def handle_callback(cb):
     elif data == "archive_leaks":
         STATE[chat_id] = {"step": "archive_await_domain"}
         send(chat_id, ARCHIVE_PROMPT)
+    elif data == "exposure_report":
+        STATE[chat_id] = {"step": "exposure_await_domain"}
+        send(chat_id, EXPOSURE_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
