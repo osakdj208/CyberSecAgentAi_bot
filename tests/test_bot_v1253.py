@@ -291,7 +291,7 @@ class TestShieldHandlers(unittest.TestCase):
             "https://evil.example.com/login"))
 
     def test_version_pin(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.53")
+        self.assertEqual(bot.BOT_VERSION, "v12.54")
 
 
 if __name__ == "__main__":
