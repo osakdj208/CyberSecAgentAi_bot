@@ -50,7 +50,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.17"
+BOT_VERSION = "v12.18"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -260,6 +260,18 @@ CATALOG_NOTE = (
     "وسقوف فئات معلنة في متن التقرير نفسه، والنتائج مرتبة "
     "بالخطورة عبر كل المضيفات، وكل مكوّن يتعذّر يُستبعد من "
     "الدرجة ويُذكَر باسمه صراحة ولا يُملأ مكانه بصفر. "
+    "(28) تسرّب الأخطاء: ثلاثة مجسّات GET مهذّبة (الرئيسية "
+    "+ مسار غير موجود عشوائي + معامل مصفوفة ?a[]=1) "
+    "تُنقَّب ردودها الحقيقية عن توقيعات إفصاح معلومات: "
+    "تتبّعات استثناء (Python وPHP وJava و.NET وNode) "
+    "ورسائل أخطاء SQL (MySQL وPostgreSQL وSQL Server "
+    "وOracle) وصفحات تصحيح (Django DEBUG ومصحّح Werkzeug "
+    "وLaravel/Whoops وRails — رصد نصّي فقط، لا تفاعل مع "
+    "أي وحدة تحكّم تصحيح أبداً) ومسارات ملفات داخلية "
+    "مطلقة ولافتات إصدار مفصّلة في أجساد الأخطاء، وكل "
+    "نتيجة بخطورتها وإصلاحها؛ وصفحة خطأ مخصّصة بلا توقيع "
+    "نظيفة كما هي — وقسمها مدمج في تقرير الانكشاف (27) "
+    "للمضيف الرئيسي بسقف فئة 20. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -1414,6 +1426,7 @@ MAIN_KB = kb([
     [("🔑 كشف تسرّب المفاتيح", "secrets_card")],
     [("🔎 تسرّبات GitHub", "gh_leaks")],
     [("🧾 ملفات مكشوفة", "exposed_files")],
+    [("🐛 تسرّب الأخطاء", "errors_card")],
     [("🕰️ تسرّب الأرشيف", "archive_leaks")],
     [("🛡️ تقرير الانكشاف الشامل", "exposure_report")],
     [("🛡️ ترويسات عميقة", "headers_card")],
@@ -5679,6 +5692,344 @@ def secrets_card_lookup(text):
     return "\n".join(lines)
 
 
+# ---- Error-leak card (bot v12.18): three polite GETs — the
+# ---- homepage, a random nonexistent path, and the homepage
+# ---- with an array-style query parameter (?a[]=1) — and every
+# ---- response is mined for information-disclosure signatures:
+# ---- framework stack traces, SQL error strings, debug pages,
+# ---- absolute internal paths and detailed version banners
+# ---- inside error bodies. Debug-page signatures are matched
+# ---- as TEXT ONLY: the bot never interacts with any debugger
+# ---- console, never sends a PIN, never follows a debugger
+# ---- URL. A styled custom error page carrying no signature
+# ---- is clean; the honest zero is «لا تسرّب معلومات ظاهر في
+# ---- ردود الأخطاء». Internal-path and version-banner
+# ---- signatures are only mined from error responses
+# ---- (status >= 400) so ordinary page content cannot
+# ---- false-positive them, and a path that appears inside an
+# ---- already-reported stack trace of the same response is
+# ---- not double-counted.
+
+_ERRORS_MAX_BYTES = 256 * 1024
+
+# (id, arabic label, regex, severity, fix, error_only, is_stack)
+_ERROR_SIGS = [
+    ("django_debug",
+     "صفحة تصحيح Django مفعّلة (DEBUG)",
+     r"You're seeing this error because you have DEBUG|"
+     r"DEBUG = True in your settings|"
+     r"Raised during: .*<h1>|Django Version:\s*\d",
+     _SEV_HIGH,
+     "أغلق DEBUG في الإنتاج (DEBUG=False) وقدّم صفحات خطأ "
+     "عامة، وقيّد الوصول لصفحات التصحيح بالشبكة الداخلية.",
+     False, False),
+    ("werkzeug_debug",
+     "مصحّح Werkzeug ظاهر في الردّ",
+     r"The debugger caught an exception|"
+     r"<title>Werkzeug Debugger|werkzeug\.debugger",
+     _SEV_HIGH,
+     "عطّل مصحّح Werkzeug في الإنتاج تماماً (لا use_debugger) "
+     "— وجوده قد يتيح تنفيذاً عن بُعد إن عُرف رقمه السرّي، "
+     "والبوت يكتفي برصد التوقيع ولا يتفاعل معه أبداً.",
+     False, False),
+    ("python_traceback",
+     "تتبّع استثناء Python (Traceback)",
+     r"Traceback \(most recent call last\)",
+     _SEV_MED,
+     "التقط الاستثناءات على مستوى الإطار وقدّم صفحة خطأ "
+     "عامة للمستخدم، وسجّل التتبّع في سجلّات الخادم فقط.",
+     False, True),
+    ("php_fatal",
+     "خطأ PHP قاتل مع مسار ملف وسطر",
+     r"(?:Fatal error|Parse error|Uncaught (?:Error|Exception|"
+     r"Throwable)):[^\n<]{0,160}?\bin\s+/\S+?\.php\s+on line\s+\d+",
+     _SEV_MED,
+     "اضبط display_errors=Off في الإنتاج وlog_errors=On، "
+     "وقدّم صفحة خطأ عامة بدل رسائل PHP الخام.",
+     False, True),
+    ("php_warning",
+     "تحذير PHP مع مسار ملف وسطر",
+     r"(?:PHP )?(?:Warning|Notice|Deprecated):[^\n<]{0,160}?"
+     r"\bin\s+/\S+?\.php\s+on line\s+\d+",
+     _SEV_LOW,
+     "اضبط display_errors=Off في الإنتاج؛ التحذيرات تكشف "
+     "مسارات الملفات وبنية التطبيق.",
+     False, True),
+    ("java_stack",
+     "تتبّع استثناء Java",
+     r"java\.lang\.[\w.]*Exception|"
+     r"(?:javax|jakarta)\.servlet\.ServletException|"
+     r"\bat\s+(?:com|org|java|javax)\.[\w.$]+\([\w.$]+\.java:\d+\)",
+     _SEV_MED,
+     "عرّف صفحات خطأ عامة في web.xml/الإطار، ولا تدع حاوية "
+     "التطبيق تطبع التتبّع للمستخدم.",
+     False, True),
+    ("dotnet_error",
+     "صفحة خطأ .NET/ASP.NET مفصّلة",
+     r"Server Error in '/' Application|"
+     r"System\.(?:Web|Data)\.[\w.]*Exception|"
+     r"Microsoft \.NET Framework Version:\d|"
+     r"ASP\.NET Version:\d",
+     _SEV_MED,
+     "اضبط customErrors إلى On/RemoteOnly وdebug=false في "
+     "الإنتاج، وأخفِ ترويسات الإصدار.",
+     False, True),
+    ("node_stack",
+     "تتبّع استثناء Node.js",
+     r"node:internal/|"
+     r"\bat\s+(?:Object|Module|process)\.[\w$<>]*\s*\([^)\n]*\.js:\d+:\d+\)",
+     _SEV_LOW,
+     "عالج الأخطاء بمعالج مركزي يردّ برسالة عامة، ولا تطبع "
+     "تتبّع الاستدعاء في الردود.",
+     False, True),
+    ("laravel_debug",
+     "صفحة تصحيح Laravel/Whoops",
+     r"Whoops, looks like something went wrong|"
+     r"spatie/ignition|Ignition \| Laravel",
+     _SEV_MED,
+     "اضبط APP_DEBUG=false في الإنتاج؛ صفحة Whoops/Ignition "
+     "تكشف الكود والبيئة والمتغيرات.",
+     False, False),
+    ("rails_debug",
+     "صفحة استثناء Rails التطويرية",
+     r"Action Controller: Exception caught",
+     _SEV_LOW,
+     "شغّل Rails ببيئة production (RAILS_ENV=production) "
+     "حتى لا تظهر صفحات الاستثناء التطويرية.",
+     False, False),
+    ("sql_mysql",
+     "رسالة خطأ SQL مكشوفة (MySQL/MariaDB)",
+     r"You have an error in your SQL syntax|"
+     r"mysql_(?:fetch|query|connect)\(|"
+     r"check the manual that corresponds to your "
+     r"(?:MySQL|MariaDB) server version",
+     _SEV_MED,
+     "لا تعرض رسائل قاعدة البيانات للمستخدم أبداً: التقطها "
+     "وسجّلها داخلياً وردّ برسالة عامة، وراجع الاستعلامات "
+     "المعدّة (prepared statements).",
+     False, False),
+    ("sql_postgres",
+     "رسالة خطأ SQL مكشوفة (PostgreSQL)",
+     r"pg_query\(\):|PSQLException|"
+     r"ERROR:\s+syntax error at or near|"
+     r"PostgreSQL query failed",
+     _SEV_MED,
+     "لا تعرض رسائل قاعدة البيانات للمستخدم أبداً: التقطها "
+     "وسجّلها داخلياً وردّ برسالة عامة، وراجع الاستعلامات "
+     "المعدّة (prepared statements).",
+     False, False),
+    ("sql_mssql",
+     "رسالة خطأ SQL مكشوفة (SQL Server)",
+     r"Microsoft OLE DB Provider for (?:ODBC Drivers|SQL Server)|"
+     r"Unclosed quotation mark after the character string|"
+     r"System\.Data\.SqlClient\.SqlException",
+     _SEV_MED,
+     "لا تعرض رسائل قاعدة البيانات للمستخدم أبداً: التقطها "
+     "وسجّلها داخلياً وردّ برسالة عامة، وراجع الاستعلامات "
+     "المعدّة (prepared statements).",
+     False, False),
+    ("sql_oracle",
+     "رسالة خطأ SQL مكشوفة (Oracle)",
+     r"ORA-\d{5}|oci_execute\(\)|Oracle error",
+     _SEV_MED,
+     "لا تعرض رسائل قاعدة البيانات للمستخدم أبداً: التقطها "
+     "وسجّلها داخلياً وردّ برسالة عامة، وراجع الاستعلامات "
+     "المعدّة (prepared statements).",
+     False, False),
+    ("internal_path",
+     "مسار ملف داخلي مطلق في ردّ خطأ",
+     r"(?<![\w./-])/(?:home|root|srv|var/www|usr/local|opt)/"
+     r"[\w.\-/]{2,}|"
+     r"[A-Za-z]:\\(?:inetpub|xampp|wamp|wwwroot)\\[\w.\\ \-]*",
+     _SEV_LOW,
+     "أخفِ المسارات المطلقة من ردود الأخطاء؛ تكشف بنية "
+     "الخادم وتسهّل هجمات لاحقة (LFI/رفع ملفات).",
+     True, False),
+    ("version_banner",
+     "لافتة إصدار مفصّلة في صفحة خطأ",
+     r"\b(?:Apache|nginx|Microsoft-IIS|PHP|Tomcat|Jetty|"
+     r"OpenResty)/\d+\.\d+(?:\.\d+)?",
+     _SEV_LOW,
+     "أخفِ أرقام الإصدارات من صفحات الخطأ والترويسات "
+     "(ServerTokens Prod / server_tokens off) حتى لا "
+     "تُستهدف ثغرات إصدار بعينه.",
+     True, False),
+]
+_ERROR_SIGS_COMPILED = [
+    (sid, label, re.compile(pat), sev, fix, eonly, stack)
+    for sid, label, pat, sev, fix, eonly, stack in _ERROR_SIGS]
+_ERROR_PROBE_HOME = "الصفحة الرئيسية"
+_ERROR_PROBE_404 = "مسار غير موجود (عشوائي)"
+_ERROR_PROBE_ARRAY = "معامل مصفوفة ?a[]=1"
+
+
+def _errors_fetch(url):
+    """One polite GET for the error-leak card ->
+    {final_url, status, headers, body}; HTTP error statuses
+    are RETURNED (their bodies are the point), transport
+    failures raise."""
+    req = urllib.request.Request(
+        url, headers={"User-Agent": _BROWSER_UA,
+                      "Accept": "text/html,*/*"})
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            raw = resp.read(_ERRORS_MAX_BYTES + 1)
+            return {"final_url": resp.geturl(),
+                    "status": resp.status,
+                    "headers": {k.lower(): v for k, v in
+                                resp.headers.items()},
+                    "body": raw[:_ERRORS_MAX_BYTES].decode(
+                        "utf-8", "replace")}
+    except urllib.error.HTTPError as exc:
+        try:
+            raw = exc.read(_ERRORS_MAX_BYTES + 1)
+        except Exception:
+            raw = b""
+        headers = {}
+        if exc.headers is not None:
+            headers = {k.lower(): v for k, v in
+                       exc.headers.items()}
+        return {"final_url": exc.geturl() or url,
+                "status": exc.code, "headers": headers,
+                "body": raw[:_ERRORS_MAX_BYTES].decode(
+                    "utf-8", "replace")}
+
+
+def errors_scan_response(body, status):
+    """Mine ONE response for disclosure signatures ->
+    [{id, type, severity, evidence, fix}]. A path inside an
+    already-matched stack trace of this same response is
+    not double-reported."""
+    body = body or ""
+    hits = {}
+    for sid, label, rx, sev, fix, eonly, stack in \
+            _ERROR_SIGS_COMPILED:
+        if eonly and (status is None or status < 400):
+            continue
+        m = rx.search(body)
+        if m:
+            evidence = re.sub(r"\s+", " ", m.group(0)).strip()
+            hits[sid] = {"id": sid, "type": label,
+                         "severity": sev,
+                         "evidence": evidence[:90],
+                         "fix": fix, "stack": stack}
+    if "internal_path" in hits and any(
+            h["stack"] for h in hits.values()):
+        del hits["internal_path"]
+    return list(hits.values())
+
+
+def errors_collect(text, fetch=None):
+    """Three polite probes mined for disclosure signatures.
+    Returns a dict; ok=False only when NOT ONE probe could
+    be fetched (nothing honest to report)."""
+    fetch = fetch or _errors_fetch
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        url = raw[:600]
+        host = urllib.parse.urlparse(url).hostname or ""
+        if not host:
+            return {"ok": False,
+                    "text": "أرسل رابطاً صحيحاً أو اسم نطاق "
+                            "(مثال: example.com)"}
+        parsed = urllib.parse.urlparse(url)
+        base = f"{parsed.scheme}://{parsed.netloc}"
+    else:
+        try:
+            host = validate_host(raw)
+        except ValueError as exc:
+            return {"ok": False, "text": str(exc)}
+        base = "https://" + host
+    token = "haris-404-" + uuid.uuid4().hex[:10]
+    spec = [(_ERROR_PROBE_HOME, base + "/"),
+            (_ERROR_PROBE_404, base + "/" + token),
+            (_ERROR_PROBE_ARRAY, base + "/?a[]=1")]
+    probes = []
+    findings = []
+    seen = set()
+    home_body = None
+    spa = False
+    answered = 0
+    for label, purl in spec:
+        try:
+            resp = fetch(purl)
+        except Exception:
+            probes.append({"label": label, "status": None})
+            continue
+        answered += 1
+        status = resp.get("status")
+        body = resp.get("body") or ""
+        probes.append({"label": label, "status": status})
+        if label == _ERROR_PROBE_HOME:
+            home_body = body
+        elif (home_body is not None and status == 200
+                and body == home_body):
+            spa = True
+        for hit in errors_scan_response(body, status):
+            if hit["id"] in seen:
+                continue
+            seen.add(hit["id"])
+            hit = dict(hit)
+            hit["source"] = label
+            findings.append(hit)
+    if not answered:
+        return {"ok": False,
+                "text": "تعذّرت زيارة الموقع نفسه — تأكّد من "
+                        "الاسم وحاول لاحقاً"}
+    findings.sort(key=lambda f: _SEV_RANK.get(f["severity"], 9))
+    return {"ok": True, "host": host, "base": base,
+            "probes": probes, "findings": findings,
+            "spa": spa}
+
+
+def errors_card_lookup(text):
+    """Instant error-leak card: three polite probes, real
+    responses, signature-level findings only."""
+    res = errors_collect(text)
+    if not res["ok"]:
+        return f"❌ {res['text']}."
+    host = res["host"]
+    lines = [f"🐛 تسرّب الأخطاء — {host}",
+             f"الموقع: {res['base']}",
+             "المجسّات المرسلة: 3 طلبات GET مهذّبة (الرئيسية "
+             "+ مسار غير موجود + معامل مصفوفة):"]
+    for probe in res["probes"]:
+        st = probe["status"]
+        lines.append(
+            f"• {probe['label']}: "
+            + (f"HTTP {st}" if st is not None
+               else "تعذّر الجلب"))
+    if res["spa"]:
+        lines.append("ℹ️ الموقع يردّ بصفحته الرئيسية نفسها "
+                     "لأي مسار (سلوك تطبيقات SPA) — وقّع ما "
+                     "فيها مرة واحدة فقط.")
+    findings = res["findings"]
+    if findings:
+        lines.append(f"\n⚠️ النتائج: {len(findings)}")
+        for item in findings:
+            lines.append(
+                f"\n{item['severity']} {item['type']}\n"
+                f"المصدر: مجسّ «{item['source']}»\n"
+                f"الدليل (مقتطف من الردّ نفسه): "
+                f"{item['evidence']}\n"
+                f"الإصلاح: {item['fix']}")
+    else:
+        lines.append("\n✅ لا تسرّب معلومات ظاهر في ردود "
+                     "الأخطاء: لا تتبّعات استثناء ولا رسائل "
+                     "قواعد بيانات ولا صفحات تصحيح ولا مسارات "
+                     "داخلية ولا لافتات إصدار في الردود الثلاثة.")
+    lines.append(
+        "\nℹ️ كيف يعمل: البوت يطلب الصفحة الرئيسية ومساراً "
+        "غير موجود عشوائياً والرئيسية بمعامل مصفوفة (?a[]=1)، "
+        "ويقرأ الردود الحقيقية بحثاً عن توقيعات إفصاح معروفة. "
+        "توقيعات صفحات التصحيح تُرصد نصّياً فقط — البوت لا "
+        "يتفاعل مع أي وحدة تحكّم تصحيح ولا يفتحها ولا يجرّب "
+        "أي رقم سرّي. صفحة خطأ مخصّصة أنيقة بلا أي توقيع "
+        "تُقرأ نظيفة كما هي، وغياب النتيجة يغطي هذه المجسّات "
+        "الثلاثة فقط لا كل مداخل الموقع.")
+    return "\n".join(lines)
+
+
 # ---- GitHub public leaks (bot v12.9): search PUBLIC code indexes
 # ---- for the queried domain, bare and paired with secret keywords.
 # ---- Sources are unauthenticated public indexes verified live at
@@ -7744,12 +8095,14 @@ _EXPOSURE_DEDUCT = {_SEV_HIGH: 10, _SEV_MED: 5, _SEV_LOW: 2,
 _EXPOSURE_CATEGORY_CAPS = {"secrets": 40, "exposed": 40,
                            "headers": 30, "ghleaks": 20,
                            "archive": 20, "tls": 20, "email": 20,
-                           "takeover": 30, "reputation": 20}
+                           "takeover": 30, "reputation": 20,
+                           "errors": 20}
 _EXPOSURE_CATEGORY_LABELS = {
     "secrets": "كشف المفاتيح", "exposed": "الملفات المكشوفة",
     "headers": "الترويسات وCORS/CSP", "ghleaks": "تسرّبات GitHub",
     "archive": "تسرّب الأرشيف", "tls": "قياس TLS",
-    "email": "تدقيق البريد", "tech": "بصمة التقنيات",
+    "email": "تدقيق البريد", "errors": "تسرّب الأخطاء",
+    "tech": "بصمة التقنيات",
     "discovery": "اكتشاف النطاقات الفرعية",
     "hostip": "ملكية المضيف وسمعة عنوانه",
     "takeover": "الاستيلاء على النطاقات الفرعية",
@@ -7823,7 +8176,8 @@ def exposure_score(findings):
     deducts by severity (🔴 10, 🟠 5, 🟡 2, 🔵 0) with
     per-category caps across the whole report (secrets 40,
     exposed 40, headers 30, takeover 30, ghleaks 20,
-    archive 20, tls 20, email 20, reputation 20); the floor
+    archive 20, tls 20, email 20, reputation 20, errors 20);
+    the floor
     is 0. Failed components contribute nothing — they are
     excluded by construction and named in the report.
     Returns (score, {category: raw_deduction})."""
@@ -7993,7 +8347,8 @@ def exposure_build(domain, deps=None):
     gh_sg_fetch, gh_grep_fetch, archive_cdx_fetch,
     archive_avail_fetch, archive_cap_fetch, tls_probe,
     tech_fetch, email_data, doh_query, doh_txt, ip_light,
-    takeover_fetch, cert_light, clock, budget."""
+    takeover_fetch, cert_light, errors_fetch, clock,
+    budget."""
     deps = deps or {}
     clock = deps.get("clock", time.time)
     budget = deps.get("budget", _EXPOSURE_TIME_BUDGET)
@@ -8348,6 +8703,40 @@ def exposure_build(domain, deps=None):
                             item["text"], "سجلات DNS العامة",
                             "", item["fix"])
 
+    # error leak (v12.18, main host only)
+    if over_budget():
+        note_component("errors", host, False, budget_error)
+    else:
+        try:
+            eres = errors_collect(
+                host, fetch=deps.get("errors_fetch"))
+        except Exception as exc:
+            eres = {"ok": False,
+                    "text": type(exc).__name__}
+        if not eres.get("ok"):
+            note_component("errors", host, False,
+                           "تعذّبت مجسّات الأخطاء")
+        else:
+            enotes = []
+            failed_probes = [p for p in eres["probes"]
+                             if p["status"] is None]
+            if failed_probes:
+                enotes.append(
+                    f"تعذّر جلب {len(failed_probes)} من "
+                    "المجسّات — نتيجة هذا المكوّن جزئية")
+            if eres["spa"]:
+                enotes.append(
+                    "الموقع يردّ بصفحته الرئيسية لأي مسار "
+                    "(SPA) — وُقّع ما فيها مرة واحدة")
+            note_component("errors", host, True, notes=enotes)
+            for item in eres["findings"]:
+                add_finding(
+                    "errors", host, item["severity"],
+                    item["type"],
+                    f"مجسّ «{item['source']}» — "
+                    f"{eres['base']}",
+                    item["evidence"], item["fix"])
+
     # DNS TXT secrets + certificate expiry (v12.15)
     if over_budget():
         note_component("dnssec", host, False, budget_error)
@@ -8664,7 +9053,8 @@ def exposure_report(text, deps=None):
         "التقرير كله (المفاتيح 40، الملفات المكشوفة 40، "
         "الترويسات 30، الاستيلاء على النطاقات الفرعية 30، "
         "تسرّبات GitHub 20، الأرشيف 20، "
-        "TLS 20، البريد 20، سمعة النطاق 20)، والمكوّنات "
+        "TLS 20، البريد 20، سمعة النطاق 20، تسرّب "
+        "الأخطاء 20)، والمكوّنات "
         "المتعذّرة مستبعدة "
         "من الدرجة ومذكورة باسمها — الدرجة حينها «من "
         "المكوّنات المكتملة فقط». الحدود: حتى 9 مضيفات "
@@ -8693,7 +9083,14 @@ def exposure_report(text, deps=None):
         "ومنذ v12.17 تدخل سكربتات الطرف الثالث التي "
         "تحمّلها صفحات كل مضيف (حتى 8 ملفات خارجية) في "
         "فحص الأسرار، وكل نتيجة خارجية منسوبة لمضيف "
-        "ملفها الخارجي صراحةً. "
+        "ملفها الخارجي صراحةً. ومنذ v12.18 يُضاف قسم "
+        "«تسرّب الأخطاء» للمضيف الرئيسي: ثلاثة مجسّات "
+        "GET مهذّبة (الرئيسية + مسار غير موجود + معامل "
+        "مصفوفة) تُنقَّب ردودها عن توقيعات إفصاح (تتبّعات "
+        "استثناء ورسائل SQL وصفحات تصحيح ومسارات داخلية "
+        "ولافتات إصدار في أجساد الأخطاء) — وتوقيعات "
+        "التصحيح تُرصد نصّياً فقط دون أي تفاعل مع وحدات "
+        "تحكّمها. "
         "كل رقم في هذا التقرير "
         "من تشغيل فعلي لمكوّنات البوت لحظة الطلب، والقيم "
         "السرّية مقنّعة (أول 4 + آخر 4) ولا تُخزَّن ولا "
@@ -9430,6 +9827,21 @@ EXPOSED_PROMPT = ("🧾 كشف الملفات الحساسة المكشوفة: �
                   "إلا بتوقيع محتوى حقيقي، والردّ 200 بلا توقيع "
                   "يُوسم «يُشتبه» بثقة منخفضة.\nكشف فقط: القيم "
                   "تظهر مقنّعة ولا تُخزَّن ولا تُستخدَم.")
+ERRORS_PROMPT = ("🐛 كشف تسرّب الأخطاء: أرسل اسم النطاق أو "
+                 "رابط الصفحة (مثال: example.com) وسأرسل ثلاثة "
+                 "مجسّات GET مهذّبة — الصفحة الرئيسية، ومساراً "
+                 "غير موجود عشوائياً، والرئيسية بمعامل مصفوفة "
+                 "(?a[]=1) — وأنقّب الردود الحقيقية عن توقيعات "
+                 "إفصاح معلومات: تتبّعات استثناء (Python وPHP "
+                 "وJava و.NET وNode)، ورسائل أخطاء SQL بأربع "
+                 "قواعد، وصفحات تصحيح (Django وWerkzeug "
+                 "وLaravel وRails)، ومسارات ملفات داخلية "
+                 "مطلقة، ولافتات إصدار مفصّلة في أجساد "
+                 "الأخطاء — كل نتيجة بتوقيعها وخطورتها "
+                 "وإصلاحها.\nرصد فقط: توقيعات التصحيح تُقرأ "
+                 "نصّياً ولا يتفاعل البوت مع أي وحدة تحكّم "
+                 "تصحيح أبداً، وصفحة خطأ مخصّصة بلا توقيع "
+                 "نظيفة كما هي.")
 ARCHIVE_PROMPT = ("🕰️ كشف تسرّب الأرشيف: أرسل اسم النطاق "
                   "(مثال: example.com) وسأبحث في أرشيف الإنترنت "
                   "(web.archive.org) عن نسخه المؤرشفة من ملفات "
@@ -9445,7 +9857,8 @@ EXPOSURE_PROMPT = ("🛡️ تقرير الانكشاف الشامل: أرسل �
                    "الفرعية من سجلّات الشهادات، وأفحص على كل "
                    "مضيف المفاتيح المكشوفة والملفات الحساسة "
                    "والترويسات وCORS/CSP، وعلى الرئيسي أيضاً "
-                   "تسرّبات GitHub والأرشيف وTLS والبريد — "
+                   "تسرّبات GitHub والأرشيف وTLS والبريد "
+                   "وتسرّب الأخطاء — "
                    "بدرجة انكشاف /100 بقواعد معلنة ونتائج مرتبة "
                    "بالخطورة. قد يستغرق دقائق على النطاقات "
                    "الكبيرة (فهرس الأرشيف بطيء بطبيعته).")
@@ -9515,6 +9928,10 @@ def handle_message(msg):
     if text.startswith("/exposed"):
         STATE[chat_id] = {"step": "exposed_await_target"}
         send(chat_id, EXPOSED_PROMPT)
+        return
+    if text.startswith("/errors"):
+        STATE[chat_id] = {"step": "errors_await_target"}
+        send(chat_id, ERRORS_PROMPT)
         return
     if text.startswith("/archive"):
         STATE[chat_id] = {"step": "archive_await_domain"}
@@ -9884,6 +10301,16 @@ def handle_message(msg):
                       "المضيف…")
         try:
             card = exposed_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "errors_await_target":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ إرسال مجسّات الأخطاء الثلاثة "
+                      "وقراءة الردود…")
+        try:
+            card = errors_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
@@ -10335,6 +10762,9 @@ def handle_callback(cb):
     elif data == "exposed_files":
         STATE[chat_id] = {"step": "exposed_await_target"}
         send(chat_id, EXPOSED_PROMPT)
+    elif data == "errors_card":
+        STATE[chat_id] = {"step": "errors_await_target"}
+        send(chat_id, ERRORS_PROMPT)
     elif data == "archive_leaks":
         STATE[chat_id] = {"step": "archive_await_domain"}
         send(chat_id, ARCHIVE_PROMPT)
