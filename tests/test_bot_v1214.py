@@ -388,6 +388,16 @@ def clean_deps(**over):
             "final_url": url, "status": 200, "headers": {},
             "cookies": "", "body": ""},
         "email_data": lambda domain: dict(CLEAN_AUDIT),
+        # v12.15 sections: fully faked like everything else
+        "doh_query": lambda name, rtype: [],
+        "doh_txt": lambda name: [],
+        "ip_light": lambda ip: {
+            "ip": ip, "ok": True, "owner": "Fixture",
+            "asn": "AS64500", "kind": "استضافة",
+            "hits": [], "checked": [], "agree": None,
+            "error": None},
+        "takeover_fetch": lambda host: None,
+        "cert_light": lambda host: {"days_left": 90},
     }
     deps.update(over)
     return deps
@@ -664,7 +674,7 @@ class ExposureWiringTest(unittest.TestCase):
         self.assertIn("exposure_report", callbacks)
 
     def test_version_bumped(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.14")
+        self.assertEqual(bot.BOT_VERSION, "v12.15")
 
     def test_catalog_item_27(self):
         self.assertIn("(27) تقرير الانكشاف الشامل",
