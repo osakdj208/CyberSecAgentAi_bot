@@ -375,6 +375,9 @@ def clean_deps(**over):
             "body": "<html>clean</html>"},
         "exposed_fetch": lambda url: {
             "final_url": url, "status": 404, "body": b"nope"},
+        "errors_fetch": lambda url: {
+            "final_url": url, "status": 404, "headers": {},
+            "body": "Not Found"},
         "headers_fetch": lambda url, origin=None: {
             "status": 200, "final_url": url,
             "headers": dict(CLEAN_HEADERS)},
@@ -674,7 +677,7 @@ class ExposureWiringTest(unittest.TestCase):
         self.assertIn("exposure_report", callbacks)
 
     def test_version_bumped(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.17")
+        self.assertEqual(bot.BOT_VERSION, "v12.18")
 
     def test_catalog_item_27(self):
         self.assertIn("(27) تقرير الانكشاف الشامل",
