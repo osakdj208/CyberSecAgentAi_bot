@@ -216,9 +216,13 @@ class CardFlowTest(unittest.TestCase):
         with mock.patch.object(bot, "_secrets_fetch", fake_fetch):
             bot.secrets_card_lookup("https://cap.example/")
         js_calls = [c for c in calls if c.endswith(".js")]
-        self.assertEqual(len(js_calls), bot._SECRETS_MAX_FILES)
-        self.assertTrue(all("cap.example" in c for c in js_calls))
-        self.assertFalse(any("evil.other.net" in c for c in calls))
+        same_host = [c for c in js_calls if "cap.example" in c]
+        self.assertEqual(len(same_host), bot._SECRETS_MAX_FILES)
+        # v12.17 widened the scope on purpose: the one
+        # cross-origin script IS fetched now (under the
+        # separate external cap), where v12.8 skipped it.
+        ext = [c for c in js_calls if "evil.other.net" in c]
+        self.assertEqual(ext, ["https://evil.other.net/x.js"])
 
     def test_failed_homepage_is_honest_error(self):
         def boom(url):
@@ -241,7 +245,7 @@ class WiringTest(unittest.TestCase):
         self.assertIn("secrets_card", callbacks)
 
     def test_version_bumped(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.16")
+        self.assertEqual(bot.BOT_VERSION, "v12.17")
 
     def test_command_sets_state(self):
         sent = []
