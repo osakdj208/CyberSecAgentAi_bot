@@ -56,7 +56,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.45"
+BOT_VERSION = "v12.46"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -457,6 +457,19 @@ CATALOG_NOTE = (
     "معلنة لكل نوع (إبطال مفتاح = فوري، إصلاح "
     "إعداد = سريع، محتوى/عمليات = متوسط، تقاعد "
     "بنية = مشروع) وكل خانة موسومة «تقدير». "
+    "(42) مبارزة النطاقات: نطاقان يُقاسان بجمع "
+    "الانكشاف نفسه تسلسلياً (كلٌّ بحدّه الزمني "
+    "المعتاد) ثم مقارنة على المقاس فقط: الدرجتان "
+    "جنباً إلى جنب، وجدول فئات بعدد النتائج "
+    "المسجّلة بالخطورة من بنى الجمعين نفسيهما، "
+    "وفروق حاسمة مولّدة من الأرقام (فئة مكشوفة "
+    "لدى طرف ونظيفة لدى الآخر، أو تفاوت العالية)، "
+    "وحكم يسمّي الأفضل وضعاً على الفئات المقاسة "
+    "فقط — مع تحفّظ البيانات الجزئية متى تعذّر أي "
+    "مكوّن لدى أي طرف، و«تعادل على المقاس» عند "
+    "تساوي الدرجتين. فشل جمع طرف يُبلَّغ كما هو "
+    "ويُعرض قياس الطرف السليم وحده — لا مقارنة "
+    "تُختلق أبداً. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -1839,6 +1852,7 @@ MAIN_KB = kb([
     [("⚰️ المقبرة الرقمية", "graveyard_card")],
     [("🏺 شجرة عائلة النطاق", "tree_card")],
     [("🔮 مواعيد قادمة", "forecast_card")],
+    [("⚔️ مبارزة النطاقات", "duel_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -17921,6 +17935,236 @@ def exposure_fix_plan(findings):
     return rows
 
 
+# ===================== Domain duel (v12.46) =====================
+# /duel — «⚔️ مبارزة النطاقات»: TWO domains, one
+# /exposure collect each (sequentially, each with
+# its own standard soft budget), compared ONLY on
+# what was actually measured: both scores side by
+# side, a per-category table of scored-finding
+# counts by severity from the collects' own
+# structures, decisive-difference lines generated
+# from those counts, and a verdict that names the
+# better-postured domain ONLY on the measured
+# categories — with the partial-data caveat whenever
+# any component failed on either side. A side whose
+# collect fails outright is reported as failed; no
+# comparison is fabricated for it.
+
+_DUEL_SEVS = (_SEV_HIGH, _SEV_MED, _SEV_LOW)
+
+
+def _duel_counts(data):
+    """{category: {severity: count}} over a collect's
+    scored findings (INFO never counts in a duel)."""
+    out = {}
+    for f in (data or {}).get("findings") or []:
+        if f.get("severity") not in _DUEL_SEVS:
+            continue
+        slot = out.setdefault(f["category"], {})
+        slot[f["severity"]] = slot.get(f["severity"], 0) + 1
+    return out
+
+
+def _duel_total(counts_for_category):
+    return sum(counts_for_category.values())
+
+
+def duel_compare(a, b):
+    """Pure comparison of two exposure_build results:
+    {table, differences} — table rows for
+    every category with at least one scored finding
+    on either side, in the published category order;
+    differences are factual lines generated from the
+    counts; verdict names the higher score, or a tie.
+    Partial-data caveats are attached by the caller
+    (they live on the collects, not in the math)."""
+    counts_a = _duel_counts(a)
+    counts_b = _duel_counts(b)
+    table = []
+    for category in _EXPOSURE_CATEGORY_LABELS:
+        ca = counts_a.get(category, {})
+        cb = counts_b.get(category, {})
+        if not ca and not cb:
+            continue
+        table.append({
+            "category": category,
+            "label": _EXPOSURE_CATEGORY_LABELS[category],
+            "a": ca, "b": cb})
+    differences = []
+    for row in table:
+        ta = _duel_total(row["a"])
+        tb = _duel_total(row["b"])
+        label = row["label"]
+        if ta and not tb:
+            differences.append(
+                f"«{label}»: لدى {a['domain']} {ta} "
+                f"نتيجة، و{b['domain']} نظيف فيها")
+        elif tb and not ta:
+            differences.append(
+                f"«{label}»: لدى {b['domain']} {tb} "
+                f"نتيجة، و{a['domain']} نظيف فيها")
+        else:
+            ha = row["a"].get(_SEV_HIGH, 0)
+            hb = row["b"].get(_SEV_HIGH, 0)
+            if ha != hb:
+                differences.append(
+                    f"«{label}»: نتائج عالية الخطورة "
+                    f"{ha} لدى {a['domain']} مقابل "
+                    f"{hb} لدى {b['domain']}")
+    if a["score"] != b["score"]:
+        better = a if a["score"] > b["score"] else b
+        worse = b if better is a else a
+        differences.append(
+            f"الدرجة: {better['domain']} "
+            f"{better['score']}/100 مقابل "
+            f"{worse['domain']} {worse['score']}/100 "
+            f"(فرق {abs(a['score'] - b['score'])} نقطة)")
+    return {"table": table, "differences": differences}
+
+
+def _duel_caveats(a, b):
+    """Partial-data caveat lines: any failed component
+    on either side, named — the verdict then holds
+    ONLY for the completed components."""
+    lines = []
+    for data in (a, b):
+        if data and data.get("failed_components"):
+            names = "، ".join(
+                c["label"] for c in data["failed_components"])
+            lines.append(
+                f"⚠️ لدى {data['domain']} مكوّنات تعذّرت "
+                f"({names}) — الحكم على المكوّنات "
+                "المكتملة فقط.")
+    return lines
+
+
+def duel_collect(domain_a, domain_b, deps=None,
+                 build=None):
+    """Run both collects: {a, b, errors} where a/b
+    are exposure_build results or None, and errors
+    maps 'a'/'b' to the failure message when that
+    side's collect raised. Both sides are attempted
+    independently — one side's failure never blocks
+    the other's measurement."""
+    if build is None:
+        build = exposure_build
+    out = {"a": None, "b": None, "errors": {}}
+    for side, domain in (("a", domain_a), ("b", domain_b)):
+        try:
+            out[side] = build(domain, deps=deps)
+        except Exception as exc:
+            out["errors"][side] = (
+                f"{type(exc).__name__}: {exc}")
+    return out
+
+
+def _duel_side_line(data):
+    line = (f"درجة الانكشاف: {data['score']}/100 — "
+            f"{_exposure_band(data['score'])}")
+    if data.get("partial"):
+        line += " (من المكوّنات المكتملة فقط)"
+    return line
+
+
+def _duel_counts_text(counts_for_category):
+    parts = []
+    for sev in _DUEL_SEVS:
+        n = counts_for_category.get(sev, 0)
+        if n:
+            parts.append(f"{sev}×{n}")
+    return " ".join(parts) if parts else "نظيف"
+
+
+def duel_card_lookup(text_a, text_b, deps=None,
+                     build=None):
+    """Duel card: two collects, one honest comparison.
+    A failed side is reported as failed with its
+    error, the surviving side is summarized on its
+    own, and NO verdict is fabricated."""
+    domains = []
+    for text in (text_a, text_b):
+        raw = (text or "").strip()
+        if raw.startswith(("http://", "https://")):
+            raw = urllib.parse.urlparse(raw).hostname or ""
+        try:
+            domains.append(validate_host(raw))
+        except ValueError as exc:
+            return f"❌ {exc}"
+    domain_a, domain_b = domains
+    res = duel_collect(domain_a, domain_b, deps=deps,
+                       build=build)
+    a, b = res["a"], res["b"]
+    lines = ["⚔️ مبارزة النطاقات",
+             f"🅰️ {domain_a}",
+             f"🅱️ {domain_b}"]
+    if a is None or b is None:
+        lines.append("\n❌ تعذّر إكمال المبارزة — جمع "
+                     "أحد الطرفين فشل، فلا مقارنة "
+                     "تُختلق:")
+        for side, data, domain in (
+                ("a", a, domain_a), ("b", b, domain_b)):
+            if data is None:
+                lines.append(
+                    f"  • {domain}: فشل الجمع — "
+                    f"{res['errors'].get(side, 'خطأ غير معروف')}")
+            else:
+                lines.append(
+                    f"  • {domain}: اكتمل جمعه وحده — "
+                    + _duel_side_line(data))
+                scored = [f for f in data["findings"]
+                          if f["severity"] in _DUEL_SEVS]
+                lines.append(
+                    f"    نتائج مسجّلة في المكوّنات "
+                    f"المكتملة: {len(scored)}")
+        lines.append("\nأعد المحاولة لاحقاً لإتمام "
+                     "المقارنة — النتيجة الأحادية أعلاه "
+                     "قياس حقيقي، لكنها ليست حكم مبارزة.")
+        return "\n".join(lines)
+    lines[1] = f"🅰️ {domain_a} — " + _duel_side_line(a)
+    lines[2] = f"🅱️ {domain_b} — " + _duel_side_line(b)
+    comp = duel_compare(a, b)
+    lines.append("\n📊 مقارنة الفئات (نتائج مسجّلة "
+                 "بالخطورة):")
+    if not comp["table"]:
+        lines.append("  لا نتائج مسجّلة لدى أيٍّ منهما "
+                     "في المكوّنات المكتملة.")
+    for row in comp["table"]:
+        lines.append(
+            f"  • {row['label']}: "
+            f"{domain_a} {_duel_counts_text(row['a'])} "
+            f"— {domain_b} {_duel_counts_text(row['b'])}")
+    lines.append("\n🎯 الفروق الحاسمة:")
+    if comp["differences"]:
+        for diff in comp["differences"]:
+            lines.append(f"  • {diff}")
+    else:
+        lines.append("  لا فروق حاسمة في الفئات "
+                     "المقاسة.")
+    caveats = _duel_caveats(a, b)
+    lines.append("\n🏆 الحكم (على المقاس فقط):")
+    if a["score"] == b["score"]:
+        lines.append(
+            f"🤝 تعادل على المقاس — الدرجتان "
+            f"متساويتان ({a['score']}/100)؛ لا فائز "
+            "يُعلن من فرق غير موجود.")
+    else:
+        better = a if a["score"] > b["score"] else b
+        worse = b if better is a else a
+        lines.append(
+            f"{better['domain']} أفضل وضعاً على "
+            f"المقاس: {better['score']}/100 مقابل "
+            f"{worse['score']}/100.")
+    lines.extend(caveats)
+    lines.append("\nملاحظة الصدق: كل طرف قِيس بجمع "
+                 "الانكشاف نفسه وبحدّه الزمني الليّن "
+                 "المعتاد، والمقارنة على الفئات "
+                 "المقاسة فقط كما هي في بنى الجمعين — "
+                 "لا فئة تُخمَّن ولا فرق يُضخَّم، "
+                 "والمكوّن المتعذّر يُبقي الحكم مشروطاً "
+                 "كما هو موسوم أعلاه.")
+    return "\n".join(lines)
+
+
 UNDEAD_PROMPT = ("🗑️ أرشيف لم يمت: أرسل اسم النطاق "
                  "(مثال: example.com) وسأبحث في أرشيف "
                  "الإنترنت عن روابطه المؤرشفة من "
@@ -17995,6 +18239,20 @@ FORECAST_PROMPT = ("🔮 مواعيد قادمة: أرسل اسم "
                    "تاريخ يُخمَّن: منتج لا يحمله "
                    "المصدر غائب، والمصدر المتعذّر "
                    "مسمّى لا مُصفَّر.")
+DUEL_PROMPT = ("⚔️ مبارزة النطاقات: أرسل النطاق "
+               "الأول (مثال: example.com) — "
+               "وسأطلب الثاني بعده، ثم يُقاس "
+               "كلاهما بجمع الانكشاف الشامل نفسه "
+               "تسلسلياً (قد يستغرق الجمعان حتى "
+               "~18 دقيقة في أسوأ حالة) وتُعرض "
+               "الدرجتان جنباً إلى جنب وجدول "
+               "مقارنة بالفئات وفروق حاسمة مولّدة "
+               "من الأرقام نفسها وحكم على المقاس "
+               "فقط.\nفشل جمع طرف يُقال كما هو "
+               "ولا تُختلق له مقارنة.")
+DUEL_SECOND_PROMPT = ("⚔️ النطاق الأول محفوظ. "
+                      "أرسل الآن النطاق الثاني "
+                      "للمبارزة.")
 APIMAP_PROMPT = ("🗺️ خريطة واجهات API: أرسل اسم النطاق "
                  "أو رابط الصفحة (مثال: example.com) وسأنقّب "
                  "الكود الذي يخدّمه الموقع نفسه علناً — "
@@ -18202,6 +18460,10 @@ def handle_message(msg):
     if text.startswith("/forecast"):
         STATE[chat_id] = {"step": "forecast_await_domain"}
         send(chat_id, FORECAST_PROMPT)
+        return
+    if text.startswith("/duel"):
+        STATE[chat_id] = {"step": "duel_await_first"}
+        send(chat_id, DUEL_PROMPT)
         return
     if text.startswith("/zombie"):
         STATE[chat_id] = {"step": "zombie_await_domain"}
@@ -18713,6 +18975,32 @@ def handle_message(msg):
             card = ghostcerts_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "duel_await_first":
+        raw = (text or "").strip()
+        if raw.startswith(("http://", "https://")):
+            raw = urllib.parse.urlparse(raw).hostname or ""
+        try:
+            first = validate_host(raw)
+        except ValueError as exc:
+            STATE.pop(chat_id, None)
+            send(chat_id, f"❌ {exc}")
+            return
+        STATE[chat_id] = {"step": "duel_await_second",
+                          "duel_a": first}
+        send(chat_id, DUEL_SECOND_PROMPT)
+        return
+    if state and state["step"] == "duel_await_second":
+        first = state.get("duel_a")
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ قياس الطرفين بجمع "
+                      "الانكشاف نفسه تسلسلياً — قد "
+                      "يستغرق دقائق…")
+        try:
+            card = duel_card_lookup(first, text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال المبارزة: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "forecast_await_domain":
@@ -19312,6 +19600,9 @@ def handle_callback(cb):
     elif data == "forecast_card":
         STATE[chat_id] = {"step": "forecast_await_domain"}
         send(chat_id, FORECAST_PROMPT)
+    elif data == "duel_card":
+        STATE[chat_id] = {"step": "duel_await_first"}
+        send(chat_id, DUEL_PROMPT)
     elif data == "zombie_card":
         STATE[chat_id] = {"step": "zombie_await_domain"}
         send(chat_id, ZOMBIE_PROMPT)
