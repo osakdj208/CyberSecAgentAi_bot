@@ -22,6 +22,7 @@ import datetime
 import hashlib
 import hmac
 import html
+import html.parser
 import http.client
 import ipaddress
 import json
@@ -55,7 +56,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.32"
+BOT_VERSION = "v12.33"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1693,6 +1694,7 @@ MAIN_KB = kb([
     [("🗺️ خريطة واجهات API", "apimap_card")],
     [("👯 التوائم المكشوفة", "twins_card")],
     [("🧬 ثغرات معروفة", "cve_card")],
+    [("🛡️ تدقيق CSRF والجلسات", "csrf_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -13915,6 +13917,404 @@ def cve_card_lookup(text):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.33
+# CSRF & session posture audit (bot v12.33): fetches the
+# homepage plus up to 3 further same-host pages that
+# contain forms (discovered from the homepage's own
+# links, bounded), parses every form out of the SERVED
+# HTML with the stdlib html.parser, and reports posture
+# facts only — method, action host, and whether a CSRF
+# token field is visible in the HTML as served. Session
+# interplay: session-looking cookies (names + flags
+# only — cookie values are NEVER read) that carry no
+# SameSite attribute while POST forms exist earn a
+# posture note. NO form is ever submitted and no request
+# body is ever sent anywhere: this is an HTML-level
+# audit, and the card states plainly that a token
+# injected by JavaScript after load would not be
+# visible to it, exactly as it is not visible here.
+
+_CSRF_MAX_FORM_PAGES = 3      # extra form pages beyond home
+_CSRF_MAX_CANDIDATES = 8      # same-host links fetched max
+_CSRF_MAX_FORMS = 20          # forms reported per card
+_CSRF_FETCH_CAP = 262144      # 256 KB read cap per page
+_CSRF_SKIP_EXTS = (".jpg", ".jpeg", ".png", ".gif", ".svg",
+                   ".ico", ".css", ".js", ".mjs", ".pdf",
+                   ".zip", ".gz", ".mp4", ".mp3", ".webp",
+                   ".woff", ".woff2", ".xml", ".txt")
+
+# Documented CSRF-token field names (lowercased). A
+# hidden input counts as a token when its name is in
+# this set, OR contains "csrf"/"xsrf", OR ends with
+# "_token"/"-token", OR is exactly "token".
+_CSRF_TOKEN_NAMES = {
+    "csrf", "_csrf", "csrf_token", "csrftoken", "csrf-token",
+    "csrfkey", "csrf_key", "xsrf", "_xsrf", "xsrf_token",
+    "authenticity_token", "__requestverificationtoken",
+    "csrfmiddlewaretoken", "anticsrf", "__anticsrf",
+    "_token", "token", "nonce", "_nonce", "wp_nonce",
+    "_wpnonce", "form_token", "formtoken", "security_token",
+    "securitytoken", "auth_token", "request_token",
+    "validation_token", "org.apache.struts.taglib.html.token",
+    "struts.token", "__token__", "cctoken",
+}
+
+# Documented session-cookie recognition (names only):
+# an exact-name set, plus any cookie whose name — split
+# on non-alphanumerics — contains a session token.
+_CSRF_SESSION_EXACT = {
+    "phpsessid", "asp.net_sessionid", "jsessionid",
+    "connect.sid", "sessionid", "session_id", "_session_id",
+    "laravel_session", "ci_session", "auth_session",
+    "sessid", "sid", "session", "rack.session",
+    "x-session-id", "sessionkey",
+}
+_CSRF_SESSION_TOKENS = {"session", "sess", "sid"}
+
+
+def _csrf_is_token_name(name):
+    """One hidden input name -> True when it matches the
+    documented CSRF-token name rules above."""
+    n = (name or "").strip().lower()
+    if not n:
+        return False
+    if n in _CSRF_TOKEN_NAMES:
+        return True
+    if "csrf" in n or "xsrf" in n:
+        return True
+    if n.endswith(("_token", "-token")):
+        return True
+    return False
+
+
+def _csrf_is_session_cookie(name):
+    """One cookie NAME (never its value) -> True when it
+    looks like a session cookie by the documented rules."""
+    n = (name or "").strip().lower()
+    if not n:
+        return False
+    if n in _CSRF_SESSION_EXACT:
+        return True
+    parts = [p for p in re.split(r"[^a-z0-9]+", n) if p]
+    return any(p in _CSRF_SESSION_TOKENS for p in parts)
+
+
+class _CsrfPageParser(html.parser.HTMLParser):
+    """Collect forms (method/action/inputs) and anchor
+    hrefs from one served HTML page. Pure parsing — the
+    page is never executed."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.forms = []
+        self.links = []
+        self._form = None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "form":
+            self._form = {
+                "method": (attrs.get("method") or "get")
+                .strip().lower(),
+                "action": (attrs.get("action") or "").strip(),
+                "inputs": []}
+            self.forms.append(self._form)
+        elif tag == "input" and self._form is not None:
+            self._form["inputs"].append({
+                "type": (attrs.get("type") or "text")
+                .strip().lower(),
+                "name": (attrs.get("name") or "").strip()})
+        elif tag == "a" and attrs.get("href"):
+            self.links.append(attrs["href"].strip())
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self._form = None
+
+
+def _csrf_parse_page(body):
+    parser = _CsrfPageParser()
+    try:
+        parser.feed(body or "")
+        parser.close()
+    except Exception:
+        pass
+    return parser.forms, parser.links
+
+
+def _csrf_fetch(url):
+    """One polite GET for the CSRF audit -> {status,
+    final_url, headers, body} with headers
+    {lower-name: [values]} and the body capped at
+    _CSRF_FETCH_CAP. HTTP error pages are audited too —
+    their served HTML is equally real; only transport
+    failures raise."""
+    req = urllib.request.Request(url, headers={
+        "User-Agent": _BROWSER_UA, "Accept": "text/html,*/*"})
+    opener = urllib.request.build_opener(_RedirectLimiter())
+    try:
+        resp = opener.open(req, timeout=12)
+    except urllib.error.HTTPError as exc:
+        resp = exc
+    with resp:
+        raw = resp.read(_CSRF_FETCH_CAP + 1)
+        headers = {}
+        for name, value in resp.headers.items():
+            headers.setdefault(name.lower(), []).append(value)
+        return {"status": getattr(resp, "status", None) or
+                getattr(resp, "code", None),
+                "final_url": resp.geturl(), "headers": headers,
+                "body": raw[:_CSRF_FETCH_CAP].decode(
+                    "utf-8", "replace")}
+
+
+def _csrf_cookie_audit(set_cookie_values):
+    """Set-Cookie header values -> [{name, samesite,
+    secure, httponly, session}] — NAMES AND FLAGS ONLY.
+    Cookie values are split off and discarded here; they
+    never travel further."""
+    out = []
+    for raw in set_cookie_values or []:
+        parts = [p.strip() for p in raw.split(";")]
+        if not parts:
+            continue
+        name = parts[0].split("=", 1)[0].strip()
+        if not name:
+            continue
+        flags = {p.split("=", 1)[0].strip().lower()
+                 for p in parts[1:]}
+        samesite = None
+        for p in parts[1:]:
+            if p.lower().startswith("samesite="):
+                samesite = p.split("=", 1)[1].strip()
+        out.append({"name": name[:60], "samesite": samesite,
+                    "secure": "secure" in flags,
+                    "httponly": "httponly" in flags,
+                    "session": _csrf_is_session_cookie(name)})
+    return out
+
+
+def _csrf_form_verdict(form, page_url, base_netloc):
+    """One parsed form -> a verdict dict: method, action
+    display + host, cross-host flag, visible token name
+    (or None), and the posture class."""
+    action_raw = form["action"]
+    if action_raw:
+        action_url = urllib.parse.urljoin(page_url, action_raw)
+    else:
+        action_url = page_url
+    parsed = urllib.parse.urlparse(action_url)
+    action_host = parsed.netloc or base_netloc
+    token = None
+    for inp in form["inputs"]:
+        if inp["type"] == "hidden" and \
+                _csrf_is_token_name(inp["name"]):
+            token = inp["name"]
+            break
+    method = form["method"] if form["method"] in (
+        "get", "post") else form["method"]
+    if method == "post":
+        kind = "protected" if token else "unprotected"
+    else:
+        kind = "get"
+    return {"page": page_url, "method": method,
+            "action": action_url, "action_host": action_host,
+            "cross_host": bool(parsed.netloc) and
+            parsed.netloc != base_netloc,
+            "token": token, "kind": kind}
+
+
+def csrf_collect(text, fetch=None):
+    """Structured CSRF/session posture audit — the data
+    behind csrf_card_lookup: {ok, host, base, pages,
+    forms, cookies, failed} on success; {ok: False, text}
+    carrying the card's exact early-exit message
+    otherwise."""
+    fetch = fetch or _csrf_fetch
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        url = raw[:600]
+        host_part = urllib.parse.urlparse(url).hostname or ""
+        if not host_part:
+            return {"ok": False,
+                    "text": "❌ أرسل رابطاً صحيحاً أو اسم نطاق "
+                            "(مثال: example.com)."}
+    else:
+        try:
+            host_part = validate_host(raw)
+        except ValueError as exc:
+            return {"ok": False, "text": f"❌ {exc}"}
+        url = "https://" + host_part
+    try:
+        home = fetch(url)
+    except Exception as exc:
+        return {"ok": False,
+                "text": ("❌ تعذّبت زيارة الصفحة الآن "
+                         f"({type(exc).__name__}) — لا بطاقة ولا "
+                         "تخمين؛ أعد المحاولة لاحقاً.")}
+    base = home["final_url"]
+    base_netloc = urllib.parse.urlparse(base).netloc
+    cookies = _csrf_cookie_audit(
+        home["headers"].get("set-cookie"))
+    pages = [{"url": base, "status": home["status"],
+              "forms": []}]
+    home_forms, links = _csrf_parse_page(home["body"])
+    pages[0]["forms"] = home_forms
+    # candidate same-host pages from the homepage's links
+    candidates, seen = [], {base}
+    for href in links:
+        if not href or href.startswith(("#", "mailto:",
+                                         "tel:", "javascript:")):
+            continue
+        full = urllib.parse.urljoin(base, href)
+        parts = urllib.parse.urlparse(full)
+        if parts.scheme not in ("http", "https"):
+            continue
+        if parts.netloc != base_netloc:
+            continue
+        clean = urllib.parse.urlunparse(parts._replace(
+            fragment=""))
+        if clean in seen:
+            continue
+        if parts.path.lower().endswith(_CSRF_SKIP_EXTS):
+            continue
+        seen.add(clean)
+        candidates.append(clean)
+    failed = 0
+    form_pages = 0
+    for cand in candidates[:_CSRF_MAX_CANDIDATES]:
+        if form_pages >= _CSRF_MAX_FORM_PAGES:
+            break
+        try:
+            got = fetch(cand)
+        except Exception:
+            failed += 1
+            continue
+        forms, _links = _csrf_parse_page(got["body"])
+        if not forms:
+            continue
+        form_pages += 1
+        pages.append({"url": got["final_url"],
+                      "status": got["status"],
+                      "forms": forms})
+    verdicts = []
+    for page in pages:
+        for form in page["forms"]:
+            verdicts.append(_csrf_form_verdict(
+                form, page["url"], base_netloc))
+    verdicts = verdicts[:_CSRF_MAX_FORMS]
+    return {"ok": True, "host": host_part, "base": base,
+            "pages": pages, "forms": verdicts,
+            "cookies": cookies, "failed": failed,
+            "candidates_tried": min(len(candidates),
+                                    _CSRF_MAX_CANDIDATES)}
+
+
+def csrf_card_lookup(text, fetch=None):
+    """CSRF & session posture card: forms parsed from the
+    served HTML of the homepage + up to 3 same-host form
+    pages — token visibility, action hosts, and the
+    SameSite/session interplay. Posture only: no form is
+    submitted, nothing is forged."""
+    res = csrf_collect(text, fetch=fetch)
+    if not res["ok"]:
+        return res["text"]
+    host_part = res["host"]
+    forms = res["forms"]
+    lines = [f"🛡️ تدقيق CSRF والجلسات — {host_part}"]
+    lines.append(f"  الصفحة الأساسية: {res['base']}"[:200])
+    lines.append(f"  الصفحات المفحوصة: {len(res['pages'])} "
+                 f"(الرئيسية + صفحات نماذج على المضيف نفسه)")
+    if res["failed"]:
+        lines.append(f"  تعذّر جلب {res['failed']} صفحة مرشّحة "
+                     "— النتيجة جزئية بما أمكن فحصه.")
+    if not forms:
+        lines.append("\n✅ لا نماذج (forms) في الصفحات "
+                     "المفحوصة — لا سطح CSRF ظاهر في HTML "
+                     "المخدوم.")
+    else:
+        posts = [f for f in forms if f["method"] == "post"]
+        lines.append(f"\n📝 النماذج المكتشفة: {len(forms)} "
+                     f"(منها POST: {len(posts)})")
+        for i, f in enumerate(forms, 1):
+            page_path = urllib.parse.urlparse(
+                f["page"]).path or "/"
+            lines.append("")
+            lines.append(f"  نموذج {i} — صفحة {page_path}")
+            lines.append(f"    الطريقة: {f['method'].upper()}"
+                         f" · الوجهة: {f['action']}"[:200])
+            if f["kind"] == "protected":
+                lines.append(
+                    f"    ✅ رمز CSRF ظاهر في HTML: حقل مخفي "
+                    f"«{f['token']}»")
+            elif f["kind"] == "unprotected":
+                lines.append(
+                    "    🟡 لا رمز CSRF ظاهر في النموذج — "
+                    "حقيقة عن HTML المخدوم كما هو (قد يُحقن "
+                    "الرمز بجافاسكربت بعد التحميل فلا يظهر "
+                    "هنا)")
+            else:
+                lines.append(
+                    "    🔵 نموذج GET — رموز CSRF تخصّ عادة "
+                    "طلبات تغيير الحالة (POST) لا GET الآمنة")
+            if f["cross_host"]:
+                lines.append(
+                    f"    🟡 معلومة: وجهة النموذج على مضيف "
+                    f"آخر ({f['action_host']}) — راجع أن "
+                    "الإرسال عبر المضيفات مقصود.")
+    cookies = res["cookies"]
+    session_cookies = [c for c in cookies if c["session"]]
+    lines.append("\n🍪 كوكيز الجلسة (الأسماء والأعلام فقط):")
+    if not cookies:
+        lines.append("  الردّ لم يضع أي كوكيز على الصفحة "
+                     "الرئيسية — لا تدقيق جلسات ينطبق.")
+    elif not session_cookies:
+        lines.append("  لا كوكيز بأسماء جلسة معروفة في ردّ "
+                     "الصفحة الرئيسية.")
+    else:
+        for c in session_cookies:
+            ss = (f"SameSite={c['samesite']}"
+                  if c["samesite"] else "بلا SameSite")
+            lines.append(f"  • «{c['name']}»: {ss}")
+    has_post = any(f["method"] == "post" for f in forms)
+    lacking = [c for c in session_cookies
+               if c["samesite"] is None]
+    if has_post and lacking:
+        names = "، ".join(f"«{c['name']}»" for c in lacking)
+        lines.append(
+            f"\n🟡 ملاحظة وضع: كوكي جلسة بلا SameSite "
+            f"({names}) مع نماذج POST — المتصفحات الحديثة "
+            "تطبّق Lax افتراضياً عند الغياب، لكن الإعلان "
+            "الصريح (SameSite=Lax أو Strict) هو الوضع "
+            "الأسلم والأوضح.")
+    lines.append(
+        "\nملاحظة: تدقيق على مستوى HTML المخدوم فقط — "
+        "النماذج قُرئت من صفحات حقيقية جُلبت بطلبات GET "
+        "مهذّبة، ولم يُرسَل أي نموذج ولم يُزوَّر أي طلب "
+        "ولم تُقرأ قيم أي كوكيز (الأسماء والأعلام فقط). "
+        "«لا رمز ظاهر» حقيقة عن الصفحة كما خُدمت لحظة "
+        "الطلب: رمز يُحقن بجافاسكربت بعد التحميل أو يُدار "
+        "بآلية مزدوجة الإرسال (Double Submit) بقيم لا "
+        "تظهر في HTML لن يظهر هنا — راجع كود التطبيق "
+        "للحكم النهائي. الفحص شمل الرئيسية وحتى "
+        f"{_CSRF_MAX_FORM_PAGES} صفحات نماذج على المضيف "
+        "نفسه اكتُشفت من روابط الرئيسية.")
+    return "\n".join(lines)
+
+
+
+CSRF_PROMPT = ("🛡️ تدقيق CSRF والجلسات: أرسل اسم النطاق "
+               "أو رابط الصفحة (مثال: example.com) وسأقرأ "
+               "النماذج من HTML المخدوم فعلياً — الرئيسية "
+               "وحتى 3 صفحات نماذج على المضيف نفسه — "
+               "وأعرض لكل نموذج: طريقته ووجهته وهل يظهر "
+               "فيه حقل رمز CSRF مخفي باسم معروف، مع "
+               "تدقيق أسماء كوكيز الجلسة وأعلام SameSite "
+               "فقط (القيم لا تُقرأ أبداً).\nتدقيق وضع "
+               "فقط: لا يُرسَل أي نموذج ولا يُزوَّر أي "
+               "طلب، و«لا رمز ظاهر» حقيقة عن HTML كما "
+               "خُدم — رمز يُحقن بجافاسكربت بعد التحميل "
+               "لن يظهر هنا.")
 TLS_PROMPT = ("🏅 بطاقة TLS عميقة: أرسل اسم المضيف (مثال: "
               "example.com) وسأقيس إعداداته العامة: البروتوكولات "
               "المفعّلة 1.0–1.3، التشفير المتفاوَض، تفاصيل الشهادة "
@@ -14247,6 +14647,10 @@ def handle_message(msg):
     if text.startswith("/cve"):
         STATE[chat_id] = {"step": "cve_await_domain"}
         send(chat_id, CVE_PROMPT)
+        return
+    if text.startswith("/csrf"):
+        STATE[chat_id] = {"step": "csrf_await_domain"}
+        send(chat_id, CSRF_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -14714,6 +15118,17 @@ def handle_message(msg):
                       "قواعد الثغرات المعروفة…")
         try:
             card = cve_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "csrf_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ قراءة النماذج من الصفحات "
+                      "المخدومة وتدقيق رموز CSRF وكوكيز "
+                      "الجلسة…")
+        try:
+            card = csrf_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
@@ -15204,6 +15619,9 @@ def handle_callback(cb):
     elif data == "cve_card":
         STATE[chat_id] = {"step": "cve_await_domain"}
         send(chat_id, CVE_PROMPT)
+    elif data == "csrf_card":
+        STATE[chat_id] = {"step": "csrf_await_domain"}
+        send(chat_id, CSRF_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
