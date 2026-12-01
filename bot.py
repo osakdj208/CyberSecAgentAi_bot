@@ -56,7 +56,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.43"
+BOT_VERSION = "v12.44"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -434,6 +434,17 @@ CATALOG_NOTE = (
     "المتعذّرة مذكورة باسمها وأخطائها، وملاحظات الصدق "
     "محفوظة بنصّها — الملف عرضٌ للقياس نفسه لا قياس "
     "جديد، فلا يُجمَّل ولا يُحذف منه تعذّر. "
+    "(40) شجرة عائلة النطاق: صورة نسب كاملة لنطاق "
+    "من جلب crt.sh واحد — كل اسم صدرت له شهادة تحته "
+    "عبر الزمن (حتى 60 اسماً مع إعلان القصّ، الأقدم "
+    "أولاً ومجموعة بسنة أول ظهور) مع أول شهادة وآخر "
+    "شهادة وجهات الإصدار لكل اسم من سجلّات الشفافية "
+    "نفسها، وحالة اليوم لما حتى 25 اسماً بالأقدمية "
+    "بقاعدة حلّ الظلال نفسها (حيّ / شبح / تعذّر "
+    "التحقق) والباقي موسوم «لم يُقَس اليوم»، وترويسة "
+    "ملخص (أسماء عبر الزمن، أحياء اليوم، أشباح، جهات "
+    "إصدار). صورة إحصائية لا فحص، و«أول شهادة» أقدم "
+    "ما في السجلّات العامة لا تاريخ الإنشاء الفعلي. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -1814,6 +1825,7 @@ MAIN_KB = kb([
     [("🌑 ظلال DNS", "shadows_card")],
     [("🗑️ أرشيف لم يمت", "undead_card")],
     [("⚰️ المقبرة الرقمية", "graveyard_card")],
+    [("🏺 شجرة عائلة النطاق", "tree_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -17348,6 +17360,211 @@ PDFREPORT_PROMPT = ("📄 تقرير PDF للعميل: أرسل اسم النط�
                  "المتعذّرة مذكورة باسمها — بلا أي "
                  "تجميل للقياس.\nقد يستغرق دقائق كالتقرير "
                  "النصي نفسه.")
+# ===================== Domain family tree (v12.44) =====================
+# /tree — «🏺 شجرة عائلة النطاق»: a one-shot lineage
+# portrait from ONE crt.sh fetch. Every name ever
+# certificated under the domain (bounded), each with
+# its first-seen and last-seen certificate dates and
+# its issuer(s) from the CT entries themselves, plus
+# today's DNS state for a bounded subset measured with
+# the very same resolution rule the shadow cards use
+# (ghostcerts_resolve from v12.38 — dead requires A,
+# AAAA and CNAME all answered empty; anything else is
+# honestly «تعذّر التحقق» or «لم يُقَس اليوم»). This
+# is a census portrait, not a scan: nothing is probed
+# beyond public CT records and ordinary DNS answers.
+
+_TREE_MAX_NAMES = 60
+_TREE_MAX_RESOLVED = 25
+
+
+def tree_lineage(entries):
+    """{name: {first, last, issuers, certs}} from raw
+    crt.sh entries. first/last are the earliest/latest
+    not_before days among the name's certificates
+    (unparseable dates never guessed — a name whose
+    certs all lack dates gets first/last None); issuers
+    is the set of issuer names on those certs. Name
+    normalization mirrors ghostcerts_census exactly
+    (name_value lines + common_name, wildcard prefix
+    stripped, lowercased). Pure function, no network."""
+    lineage = {}
+    for entry in entries or []:
+        issuer = (str(entry.get("issuer_name") or "")
+                  .strip() or "جهة إصدار غير مذكورة")
+        nb = _cert_day(entry.get("not_before"))
+        raw_names = []
+        name_value = entry.get("name_value") or ""
+        raw_names.extend(str(name_value).splitlines())
+        if entry.get("common_name"):
+            raw_names.append(str(entry["common_name"]))
+        seen_here = set()
+        for name in raw_names:
+            name = name.strip().lower().rstrip(".")
+            if name.startswith("*."):
+                name = name[2:]
+            if not name or name in seen_here:
+                continue
+            seen_here.add(name)
+            slot = lineage.setdefault(
+                name, {"first": None, "last": None,
+                       "issuers": set(), "certs": 0})
+            slot["certs"] += 1
+            slot["issuers"].add(issuer)
+            if nb is not None:
+                if slot["first"] is None or \
+                        nb < slot["first"]:
+                    slot["first"] = nb
+                if slot["last"] is None or \
+                        nb > slot["last"]:
+                    slot["last"] = nb
+    return lineage
+
+
+def tree_collect(text, crtsh_entries=None, doh=None):
+    """Structured family tree — the data behind
+    tree_card_lookup: {ok, domain, total_names, shown,
+    truncated, rows, alive, ghosts, unknown,
+    unmeasured, issuers_total, total_certs} on success;
+    {ok: False, text} otherwise. Rows are ordered
+    oldest bloodline first (first-seen date, then
+    name; dateless names last) and carry a state:
+    alive | ghost | unknown | unmeasured. crt.sh
+    failure is named, never dressed as 'no names'."""
+    if crtsh_entries is None:
+        crtsh_entries = _crtsh_entries
+    if doh is None:
+        doh = _doh_raw
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urllib.parse.urlparse(raw).hostname or ""
+    try:
+        domain = validate_host(raw)
+    except ValueError as exc:
+        return {"ok": False, "text": f"❌ {exc}"}
+    entries = crtsh_entries(domain)
+    if entries is None:
+        return {"ok": False,
+                "text": "❌ تعذّر الاستعلام من crt.sh الآن "
+                        "— لا حكم على الشجرة؛ غياب الردّ "
+                        "ليس غياب أسماء. أعد المحاولة "
+                        "لاحقاً."}
+    lineage = tree_lineage(entries)
+    names = []
+    for name in lineage:
+        if name != domain and \
+                not name.endswith("." + domain):
+            continue
+        try:
+            validate_host(name)
+        except ValueError:
+            continue
+        names.append(name)
+    far = datetime.date.max
+    names.sort(key=lambda n: (lineage[n]["first"] or far, n))
+    total = len(names)
+    shown_names = names[:_TREE_MAX_NAMES]
+    issuers_total = set()
+    for name in names:
+        issuers_total |= lineage[name]["issuers"]
+    rows = []
+    alive = ghosts = unknown = unmeasured = 0
+    for idx, name in enumerate(shown_names):
+        slot = lineage[name]
+        if idx < _TREE_MAX_RESOLVED:
+            state = ghostcerts_resolve(name, doh)
+            if state == "dead":
+                state = "ghost"
+                ghosts += 1
+            elif state == "alive":
+                alive += 1
+            else:
+                unknown += 1
+        else:
+            state = "unmeasured"
+            unmeasured += 1
+        rows.append({
+            "name": name, "first": slot["first"],
+            "last": slot["last"],
+            "issuers": sorted(slot["issuers"]),
+            "certs": slot["certs"], "state": state})
+    return {"ok": True, "domain": domain,
+            "total_names": total, "shown": len(rows),
+            "truncated": total - len(rows), "rows": rows,
+            "alive": alive, "ghosts": ghosts,
+            "unknown": unknown, "unmeasured": unmeasured,
+            "issuers_total": len(issuers_total),
+            "total_certs": len(entries)}
+
+
+_TREE_STATE_WORD = {
+    "alive": "🟢 حيّ اليوم",
+    "ghost": "🪦 شبح — لا يحلّ اليوم",
+    "unknown": "❔ تعذّر التحقق من حلّه اليوم",
+    "unmeasured": "⏳ لم يُقَس اليوم",
+}
+
+
+def tree_card_lookup(text, crtsh_entries=None, doh=None):
+    """Family tree card: the domain's whole
+    certificated lineage as a timeline, oldest
+    bloodlines first, grouped by the year of first
+    appearance, with an honest summary header."""
+    res = tree_collect(text, crtsh_entries=crtsh_entries,
+                       doh=doh)
+    if not res["ok"]:
+        return res["text"]
+    domain = res["domain"]
+    lines = [f"🏺 شجرة عائلة النطاق — {domain}"]
+    if res["total_names"] == 0:
+        lines.append("\n✅ لا أسماء في سجلّات الشفافية "
+                     "العامة (crt.sh) لهذا النطاق — لا "
+                     "شجرة بلا شهادات منشورة.")
+        lines.append("\nملاحظة الصدق: الصورة من سجلّات "
+                     "الشفافية العامة (crt.sh) لحظة "
+                     "الطلب؛ غياب اسم منها لا ينفي وجوده "
+                     "بلا شهادة عامة.")
+        return "\n".join(lines)
+    lines.append(f"  🌳 أسماء ظهرت في الشهادات عبر "
+                 f"الزمن: {res['total_names']} اسماً "
+                 f"({res['total_certs']} شهادة منشورة، "
+                 f"{res['issuers_total']} جهة إصدار)")
+    lines.append(f"  حالة اليوم للمقاس منها: "
+                 f"{res['alive']} حيّ، "
+                 f"{res['ghosts']} شبح، "
+                 f"{res['unknown']} تعذّر التحقق منه، "
+                 f"{res['unmeasured']} لم يُقَس")
+    if res["truncated"]:
+        lines.append(f"  ✂️ الشجرة مقصوصة عند حدّ العرض "
+                     f"({_TREE_MAX_NAMES} اسماً، الأقدم "
+                     f"أولاً) — {res['truncated']} اسماً "
+                     "أحدث لم تُعرض.")
+    current_year = "?"
+    for row in res["rows"]:
+        year = (str(row["first"].year)
+                if row["first"] else "سنة غير مقروءة")
+        if year != current_year:
+            current_year = year
+            lines.append(f"\n📅 ظهرت أول مرة في {year}:")
+        first = row["first"] or "تاريخ غير مقروء"
+        last = row["last"] or "تاريخ غير مقروء"
+        issuers = "، ".join(row["issuers"])
+        lines.append(f"  🌿 {row['name']}")
+        lines.append(f"     أول شهادة {first} · آخر "
+                     f"شهادة {last} · {row['certs']} "
+                     f"شهادة · الجهات: {issuers}")
+        lines.append(f"     {_TREE_STATE_WORD[row['state']]}")
+    lines.append("\nملاحظة الصدق: هذه صورة إحصائية من "
+                 "سجلّات الشفافية العامة (crt.sh) "
+                 "وإجابات DNS لحظة الطلب — ليست فحصاً؛ "
+                 "«أول شهادة» هي أقدم ما في السجلّات "
+                 "العامة لا تاريخ إنشاء الاسم الفعلي، "
+                 "وحالة اليوم قِيسَت لما حتى حدّ "
+                 f"({_TREE_MAX_RESOLVED}) اسماً بالأقدمية "
+                 "والباقي موسوم «لم يُقَس اليوم» كما هو.")
+    return "\n".join(lines)
+
+
 UNDEAD_PROMPT = ("🗑️ أرشيف لم يمت: أرسل اسم النطاق "
                  "(مثال: example.com) وسأبحث في أرشيف "
                  "الإنترنت عن روابطه المؤرشفة من "
@@ -17393,6 +17610,20 @@ GHOSTCERTS_PROMPT = ("🪦 شهادات الشبح: أرسل اسم النطاق
                      "الحقيقي.\nقياس من سجلّات عامة "
                      "وDNS فقط: لا اتصال بأي خادم ولا "
                      "مطالبة بأي اسم.")
+TREE_PROMPT = ("🏺 شجرة عائلة النطاق: أرسل اسم "
+               "النطاق (مثال: example.com) وسأرسم "
+               "شجرة عائلته من سجلّات الشفافية "
+               "العامة (crt.sh) بجلب واحد: كل اسم "
+               "صدرت له شهادة تحت هذا النطاق عبر "
+               "الزمن (حتى 60 اسماً، الأقدم أولاً)، "
+               "مع أول شهادة وآخر شهادة وجهات "
+               "الإصدار لكل اسم، وحالة اليوم لما "
+               "حتى 25 اسماً بالأقدمية (حيّ / شبح لا "
+               "يحلّ / تعذّر التحقق) والباقي موسوم "
+               "«لم يُقَس اليوم».\nصورة إحصائية "
+               "لا فحص: لا اتصال بأي خادم، و«أول "
+               "شهادة» أقدم ما في السجلّات العامة "
+               "لا تاريخ إنشاء الاسم الفعلي.")
 APIMAP_PROMPT = ("🗺️ خريطة واجهات API: أرسل اسم النطاق "
                  "أو رابط الصفحة (مثال: example.com) وسأنقّب "
                  "الكود الذي يخدّمه الموقع نفسه علناً — "
@@ -17592,6 +17823,10 @@ def handle_message(msg):
     if text.startswith("/ghostcerts"):
         STATE[chat_id] = {"step": "ghostcerts_await_domain"}
         send(chat_id, GHOSTCERTS_PROMPT)
+        return
+    if text.startswith("/tree"):
+        STATE[chat_id] = {"step": "tree_await_domain"}
+        send(chat_id, TREE_PROMPT)
         return
     if text.startswith("/zombie"):
         STATE[chat_id] = {"step": "zombie_await_domain"}
@@ -18101,6 +18336,17 @@ def handle_message(msg):
                       "في DNS…")
         try:
             card = ghostcerts_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "tree_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ رسم شجرة العائلة من "
+                      "سجلّات الشفافية وقياس حلّ "
+                      "الأقدم في DNS…")
+        try:
+            card = tree_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
@@ -18674,6 +18920,9 @@ def handle_callback(cb):
     elif data == "ghostcerts_card":
         STATE[chat_id] = {"step": "ghostcerts_await_domain"}
         send(chat_id, GHOSTCERTS_PROMPT)
+    elif data == "tree_card":
+        STATE[chat_id] = {"step": "tree_await_domain"}
+        send(chat_id, TREE_PROMPT)
     elif data == "zombie_card":
         STATE[chat_id] = {"step": "zombie_await_domain"}
         send(chat_id, ZOMBIE_PROMPT)
