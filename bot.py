@@ -46,11 +46,16 @@ ENGINE_URL = os.environ.get("ENGINE_URL", "").rstrip("/")
 ENGINE_TOKEN = os.environ.get("ENGINE_API_TOKEN", "")
 PERMIT_SECRET = os.environ.get("SCAN_APPROVAL_SECRET", "")
 DB_PATH = os.environ.get("BOT_DB_PATH", os.path.join(os.path.dirname(__file__), "bot.db"))
+# v12.28 (D1): when DATABASE_URL is set (owner pastes the Supabase
+# session-pooler string into the service env himself), the storage
+# layer uses Postgres; otherwise the local sqlite file above, exactly
+# as before. The value itself is a secret: never logged anywhere.
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.27"
+BOT_VERSION = "v12.28"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -324,13 +329,207 @@ CATALOG_NOTE = (
     "يُخمَّن. الحكم عند الظهور: ظهرت N مرة + تغيير "
     "فوري في كل مكان؛ وعند الغياب تنبيه أن الغياب من "
     "القاعدة لا يعني القوة. "
+    "(33) الذاكرة الدائمة (D1): طبقة تخزين البوت نفسها "
+    "صارت تعمل بواجهتين بالسلوك ذاته تماماً — قاعدة "
+    "Postgres دائمة (Supabase، باتصال مجمّع الجلسات) حين "
+    "يضبط مالك البوت متغيّر DATABASE_URL في بيئة الخدمة "
+    "بنفسه، أو الملف المحلي المؤقت كما كان قبلاً عند غياب "
+    "المتغيّر أو تعذّر الاتصال (مع تنبيه صريح في السجلّ "
+    "وسطر حالة يراه المشرف في بطاقة تقدّمه). الجداول "
+    "والأعمدة والمعاني مطابقة 1:1 بين الواجهتين، والبيانات "
+    "المحلية القديمة لا تُرحَّل (قاعدة مؤقتة قد تكون فارغة "
+    "أصلاً). كلمة مرور القاعدة لا تعيش إلا داخل قيمة "
+    "المتغيّر التي لصقها المالك بيده، وتدويرها = تحديث "
+    "المتغيّر وإعادة النشر. وهذه هي البنية التي ستُبنى "
+    "عليها لاحقاً أدوات الرادار والدرع ولوحات الشرف — "
+    "ليست جزءاً من هذه النسخة. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
 # ---------------------------------------------------------------- storage
+# v12.28 (D1 — persistent memory): db() is the single entry point every
+# storage call site uses. It returns a connection-like object with the
+# exact interface the call sites were written against (context manager,
+# execute(sql, params) -> cursor with fetchone/fetchall/rowcount, rows
+# readable by column name). Two backends:
+#   * sqlite — the local ephemeral file (DB_PATH). Chosen when
+#     DATABASE_URL is unset, OR when it is set but Postgres cannot be
+#     reached at selection time. Behaviour is byte-for-byte the
+#     pre-v12.28 behaviour (same DDL, same migrations).
+#   * postgres — Supabase Postgres via the session pooler, when
+#     DATABASE_URL is set and reachable. Connections are short-lived:
+#     one per db() block, committed and closed at block exit.
+# Backend selection happens once per process, at the first db() call
+# (main() forces it at boot via storage_init()). A failed Postgres
+# selection falls back to sqlite for the rest of the process with a
+# loud log line — the bot never crashes over storage.
+_STORAGE_STATE = {"backend": None, "fallback_reason": None}
+
+_PG_SCHEMA_VERSION = "1"
+_PG_DDL = (
+    """CREATE TABLE IF NOT EXISTS scan_requests(
+           id TEXT PRIMARY KEY, user_id BIGINT, username TEXT,
+           ip TEXT, auth_ref TEXT, top_ports INTEGER,
+           status TEXT, created_at DOUBLE PRECISION,
+           expires_at DOUBLE PRECISION, result TEXT, error TEXT,
+           proof_file_id TEXT, proof_text TEXT,
+           kind TEXT DEFAULT 'ip', deep INTEGER DEFAULT 0,
+           origin_ip TEXT, store_link TEXT, apk_ref TEXT,
+           ports_profile TEXT DEFAULT 'quick')""",
+    """CREATE TABLE IF NOT EXISTS tg_updates(
+           update_id BIGINT PRIMARY KEY, payload TEXT,
+           processed INTEGER DEFAULT 0, received_at DOUBLE PRECISION)""",
+    """CREATE TABLE IF NOT EXISTS training_progress(
+           user_id BIGINT, game TEXT DEFAULT 'bandit',
+           level INTEGER DEFAULT 0, updated_at DOUBLE PRECISION,
+           PRIMARY KEY (user_id, game))""",
+    """CREATE TABLE IF NOT EXISTS bot_meta(
+           key TEXT PRIMARY KEY, value TEXT)""",
+    "INSERT INTO bot_meta (key, value) VALUES ('schema_version', '"
+    + _PG_SCHEMA_VERSION + "') ON CONFLICT (key) DO NOTHING",
+)
+
+
+def _pg_connect():
+    """One short-lived psycopg (v3) connection to the pooler URL.
+    sslmode comes from the URL itself (the Supabase pooler string
+    carries it); rows come back as dicts, mirroring sqlite3.Row
+    name-based access at every call site."""
+    import psycopg
+    import psycopg.rows
+    return psycopg.connect(DATABASE_URL,
+                           row_factory=psycopg.rows.dict_row,
+                           connect_timeout=10)
+
+
+def _pg_init_schema(conn):
+    """Idempotent DDL: mirrors the sqlite schema 1:1 (same table and
+    column names and semantics) in its final migrated form, plus the
+    bot_meta table holding the schema version. Safe to run on every
+    selection: every statement is IF NOT EXISTS / ON CONFLICT."""
+    for stmt in _PG_DDL:
+        conn.execute(stmt)
+    conn.commit()
+
+
+def _pg_translate(sql):
+    """Translate the closed set of sqlite idioms the call sites use
+    into Postgres. Placeholders ? -> %s (no SQL string in this file
+    carries a literal '?' or '%'); INSERT OR IGNORE and the single
+    INSERT OR REPLACE (training_progress upsert) get their ON
+    CONFLICT forms."""
+    out = sql.strip()
+    if out.startswith("INSERT OR IGNORE INTO"):
+        out = ("INSERT INTO" + out[len("INSERT OR IGNORE INTO"):]
+               + " ON CONFLICT DO NOTHING")
+    elif out.startswith("INSERT OR REPLACE INTO training_progress"):
+        out = ("INSERT INTO training_progress"
+               " (user_id, game, level, updated_at) VALUES (?,?,?,?)"
+               " ON CONFLICT (user_id, game) DO UPDATE SET"
+               " level=EXCLUDED.level, updated_at=EXCLUDED.updated_at")
+    return out.replace("?", "%s")
+
+
+class _PgConn:
+    """Connection-like wrapper handed to call sites when the Postgres
+    backend is active. Opens its psycopg connection lazily on first
+    execute, commits on clean block exit, rolls back on error, and
+    always closes — one short-lived connection per db() block."""
+
+    def __init__(self):
+        self._conn = None
+
+    def _ensure(self):
+        if self._conn is None:
+            self._conn = _pg_connect()
+        return self._conn
+
+    def execute(self, sql, params=()):
+        conn = self._ensure()
+        try:
+            return conn.execute(_pg_translate(sql), tuple(params))
+        except Exception:
+            try:
+                conn.rollback()
+            finally:
+                conn.close()
+                self._conn = None
+            raise
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        conn, self._conn = self._conn, None
+        if conn is not None:
+            try:
+                if exc_type is None:
+                    conn.commit()
+                else:
+                    conn.rollback()
+            finally:
+                conn.close()
+        return False
+
+
+def _storage_select():
+    """Choose the backend once per process. DATABASE_URL unset ->
+    sqlite. Set -> try one Postgres connection + schema init; any
+    failure -> sqlite for the rest of the process, loudly logged."""
+    if _STORAGE_STATE["backend"] is not None:
+        return _STORAGE_STATE["backend"]
+    if not DATABASE_URL:
+        _STORAGE_STATE["backend"] = "sqlite"
+        return "sqlite"
+    try:
+        conn = _pg_connect()
+        try:
+            _pg_init_schema(conn)
+        finally:
+            conn.close()
+    except Exception as exc:
+        _STORAGE_STATE["backend"] = "sqlite"
+        _STORAGE_STATE["fallback_reason"] = type(exc).__name__
+        print("STORAGE WARNING: DATABASE_URL is set but Postgres is "
+              "unreachable (" + type(exc).__name__ + ") — falling back "
+              "to the LOCAL ephemeral sqlite database for this process. "
+              "Stored data will NOT persist across restarts until the "
+              "connection is fixed and the service redeploys.")
+        return "sqlite"
+    _STORAGE_STATE["backend"] = "postgres"
+    print("STORAGE: persistent Postgres backend active (D1).")
+    return "postgres"
+
+
+def storage_status():
+    """(backend, fallback_reason) for the admin-visible status line."""
+    return _storage_select(), _STORAGE_STATE["fallback_reason"]
+
+
+def storage_init():
+    """Force backend selection at boot so a Postgres failure is loud
+    in the deploy log at startup, not discovered on first use."""
+    backend, reason = storage_status()
+    if backend == "postgres":
+        print("Storage backend: postgres (persistent, D1)")
+    elif reason:
+        print("Storage backend: sqlite (local ephemeral) — "
+              "POSTGRES FALLBACK, reason: " + reason)
+    else:
+        print("Storage backend: sqlite (local ephemeral) — "
+              "DATABASE_URL not set")
+    return backend
+
+
 def db():
+    if _storage_select() == "postgres":
+        return _PgConn()
+    return _db_sqlite()
+
+
+def _db_sqlite():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute(
@@ -3023,6 +3222,19 @@ def progress_card_text(user_id):
     lines.append("")
     lines.append("تُبنى هذه البطاقة من سجلات البوت المحفوظة فقط، "
                  "ولا تُقدَّر فيها أي أرقام.")
+    if ADMIN_ID and user_id == ADMIN_ID:
+        backend, reason = storage_status()
+        if backend == "postgres":
+            lines.append("🧠 التخزين (للمشرف): قاعدة Postgres "
+                         "الدائمة (D1) — البيانات تبقى عبر "
+                         "إعادة التشغيل.")
+        elif reason:
+            lines.append("🧠 التخزين (للمشرف): محلي مؤقت — "
+                         "تعذّر الاتصال بـPostgres (" + reason +
+                         ") رغم ضبط DATABASE_URL.")
+        else:
+            lines.append("🧠 التخزين (للمشرف): محلي مؤقت — "
+                         "DATABASE_URL غير مضبوط بعد.")
     return "\n".join(lines)
 
 
@@ -13874,6 +14086,7 @@ def run_webhook_consumer():
 
 
 def main():
+    storage_init()
     if not TOKEN and not HELPER:
         raise SystemExit("Set TELEGRAM_BOT_TOKEN or TELEGRAM_API_HELPER (see .env.example)")
     if not ADMIN_ID:
