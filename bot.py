@@ -50,7 +50,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.20"
+BOT_VERSION = "v12.21"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -285,6 +285,20 @@ CATALOG_NOTE = (
     "النتائج ضمن فئة الأسرار في الدرجة، والوسم المطابق "
     "مقنّع دائماً ولا يظهر كاملاً أبداً، والأسماء البشرية "
     "العادية (api وmail وdev) صامتة بالتصميم. "
+    "(30) كاشف الروابط المشبوهة: لأي رابط يلصقه المستخدم "
+    "— فكّ سلسلة تحويلاته حتى الوجهة النهائية (حتى 8 "
+    "قفزات، ترويسات فقط: البوت لا يفتح الصفحة ولا ينفّذ "
+    "محتواها أبداً)، وتحليل خداع الاسم ساكناً (تشابه مع "
+    "علامات كبرى موثّقة بما فيه التبديلات الرقمية "
+    "والمسافة الكتابية، حروف Punycode ومزج الأبجديات، "
+    "حيلة @ داخل العنوان، عناوين IP حرفية، خدمات "
+    "الاختصار، كلمات طُعم في النطاقات الفرعية، والامتدادات "
+    "الرخيصة مجتمعةً مع علامات أخرى)، وعمر النطاق النهائي "
+    "من RDAP، ومصافحة TLS خفيفة، وسمعة النطاق في قوائم "
+    "الحظر الثلاث (نفس آلية البند 27) — حكم واحد "
+    "(🟢/🟡/🔴) بأسبابه المقاسة سطرًا سطرًا وتذييل صدق "
+    "ثابت: الحكم من علامات قابلة للقياس فقط، والنظيف "
+    "ظاهرياً قد يخفي محتوى ضاراً لا يُرى بلا فتح كامل. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -1442,6 +1456,7 @@ MAIN_KB = kb([
     [("🐛 تسرّب الأخطاء", "errors_card")],
     [("🕰️ تسرّب الأرشيف", "archive_leaks")],
     [("🛡️ تقرير الانكشاف الشامل", "exposure_report")],
+    [("🔗 كاشف الروابط", "link_check")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -10023,6 +10038,624 @@ def jwt_card_lookup(text):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.21
+# Suspicious-link checker (bot v12.21): the user pastes ONE URL; the
+# bot unwraps its HTTP redirect chain (<= 8 hops, HEAD with a GET
+# fallback, headers only — the response body is never read and no
+# page is ever rendered or executed), then judges the FINAL
+# destination with measurable signals only: string-level deception
+# analysis (brand lookalikes, homographs, @ trick, IP literals,
+# shorteners, subdomain bait), the final domain's RDAP age, a light
+# TLS handshake check, and the v12.15 URI-blocklist reputation.
+# Every verdict lists its reasons one by one; a link with no
+# measured flags is «لا علامات خطر ظاهرة», never «آمن» — the card's
+# standing footer says a clean-looking link can still hide harmful
+# content the bot cannot see without fully opening it.
+
+_LINK_MAX_HOPS = 8
+_LINK_MAX_URL = 2000
+
+# Well-known URL shorteners: the real destination is hidden behind
+# the short host until the link is opened.
+_LINK_SHORTENERS = frozenset({
+    "bit.ly", "t.co", "tinyurl.com", "goo.gl", "ow.ly", "is.gd",
+    "buff.ly", "cutt.ly", "rb.gy", "s.id", "tiny.cc", "rebrand.ly",
+    "bl.ink", "short.io", "lnkd.in", "dlvr.it", "qr.ae", "adf.ly",
+    "bit.do", "mcaf.ee", "su.pr", "shorturl.at", "trib.al",
+    "fold.am", "bc.vc", "twitthis.com", "u.to", "j.mp", "q.gs",
+    "po.st", "v.gd", "x.co", "tr.im", "hyperurl.co", "clck.ru",
+    "shorte.st", "yourls.org", "gg.gg", "rbgy.me",
+})
+
+# Cheap/abused TLDs that show up disproportionately in phishing
+# kits. A risky TLD ALONE is an info note, never a verdict input;
+# it only counts combined with another deception signal.
+_LINK_RISKY_TLDS = frozenset({
+    "zip", "mov", "xyz", "top", "click", "link", "buzz", "rest",
+    "fit", "fun", "icu", "best", "today", "live", "site", "online",
+    "store", "shop", "uno", "quest", "cfd", "sbs", "bond", "win",
+    "review", "science", "party", "trade", "date", "faith", "gq",
+    "tk", "ml", "cf", "ga", "work", "men", "loan", "kim",
+})
+
+# Major brands impersonated by phishing, as (keyword, the brand's
+# real registrable domain). A lookalike fires when the keyword
+# shows up in a domain that is NOT the brand's own.
+_LINK_BRANDS = (
+    ("paypal", "paypal.com"), ("apple", "apple.com"),
+    ("icloud", "icloud.com"), ("google", "google.com"),
+    ("gmail", "gmail.com"), ("microsoft", "microsoft.com"),
+    ("outlook", "outlook.com"), ("amazon", "amazon.com"),
+    ("facebook", "facebook.com"), ("instagram", "instagram.com"),
+    ("whatsapp", "whatsapp.com"), ("telegram", "telegram.org"),
+    ("netflix", "netflix.com"), ("binance", "binance.com"),
+    ("coinbase", "coinbase.com"), ("chase", "chase.com"),
+    ("hsbc", "hsbc.com"), ("barclays", "barclays.com"),
+    ("santander", "santander.com"), ("dhl", "dhl.com"),
+    ("fedex", "fedex.com"), ("aramex", "aramex.com"),
+    ("alrajhi", "alrajhibank.com.sa"), ("alinma", "alinma.com"),
+    ("stc", "stc.com.sa"), ("snapchat", "snapchat.com"),
+    ("tiktok", "tiktok.com"), ("linkedin", "linkedin.com"),
+    ("spotify", "spotify.com"), ("adobe", "adobe.com"),
+    ("dropbox", "dropbox.com"), ("ebay", "ebay.com"),
+    ("aliexpress", "aliexpress.com"), ("shein", "shein.com"),
+    ("noon", "noon.com"), ("steam", "steampowered.com"),
+)
+
+# Bait words phishers park in subdomain labels so the eye lands on
+# them instead of the real registrable domain.
+_LINK_SUBDOMAIN_KEYWORDS = frozenset({
+    "login", "signin", "sign-in", "verify", "verification",
+    "secure", "account", "accounts", "update", "confirm",
+    "billing", "wallet", "support", "helpdesk", "auth",
+    "password", "recovery", "unlock", "validate", "security",
+})
+
+# Common two-level public suffixes (a documented short list, the
+# same simplification class as the rest of this bot's stdlib-only
+# tooling): everything left of one of these is the registrable
+# domain's main label.
+_LINK_TWO_LEVEL_SUFFIXES = frozenset({
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "com.sa", "net.sa",
+    "org.sa", "gov.sa", "edu.sa", "com.eg", "net.eg", "org.eg",
+    "com.ae", "net.ae", "gov.ae", "com.qa", "com.kw", "com.om",
+    "com.bh", "com.jo", "com.lb", "co.il", "org.il", "com.au",
+    "net.au", "org.au", "co.nz", "com.br", "com.mx", "com.ar",
+    "co.in", "com.in", "net.in", "org.in", "co.jp", "com.cn",
+    "com.tw", "com.hk", "co.kr", "com.tr", "com.pl", "com.ru",
+    "com.ua", "co.za", "com.ng", "com.pk", "com.bd", "com.my",
+    "com.sg", "com.ph", "com.vn", "co.id", "com.co", "com.pe",
+    "com.ve", "com.cl",
+})
+
+_LINK_LEET = str.maketrans({"0": "o", "1": "l", "3": "e",
+                            "4": "a", "5": "s", "7": "t",
+                            "8": "b", "@": "a", "$": "s",
+                            "!": "i"})
+
+
+def link_registrable(host):
+    """(registrable_domain, main_label, subdomain_labels) for a
+    host, using the documented two-level suffix list. IP literals
+    and single-label hosts return themselves with no subdomains."""
+    host = (host or "").strip().lower().rstrip(".")
+    try:
+        ipaddress.ip_address(host)
+        return host, host, []
+    except ValueError:
+        pass
+    labels = [p for p in host.split(".") if p]
+    if len(labels) <= 2:
+        return host, (labels[0] if labels else host), []
+    last_two = ".".join(labels[-2:])
+    if last_two in _LINK_TWO_LEVEL_SUFFIXES and len(labels) >= 3:
+        return ".".join(labels[-3:]), labels[-3], labels[:-3]
+    return ".".join(labels[-2:]), labels[-2], labels[:-2]
+
+
+def _link_levenshtein(a, b, cap=2):
+    """Bounded Levenshtein distance (early-exit above cap)."""
+    if abs(len(a) - len(b)) > cap:
+        return cap + 1
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        best = i
+        for j, cb in enumerate(b, 1):
+            v = min(prev[j] + 1, cur[j - 1] + 1,
+                    prev[j - 1] + (0 if ca == cb else 1))
+            cur.append(v)
+            best = min(best, v)
+        if best > cap:
+            return cap + 1
+        prev = cur
+    return prev[-1]
+
+
+def _link_label_scripts(label):
+    """The set of writing systems used by one (decoded) label."""
+    scripts = set()
+    for ch in label:
+        o = ord(ch)
+        if ("a" <= ch <= "z") or (0xC0 <= o <= 0x24F):
+            scripts.add("latin")
+        elif 0x400 <= o <= 0x4FF:
+            scripts.add("cyrillic")
+        elif 0x370 <= o <= 0x3FF:
+            scripts.add("greek")
+        elif 0x600 <= o <= 0x6FF or 0x750 <= o <= 0x77F:
+            scripts.add("arabic")
+        elif 0x590 <= o <= 0x5FF:
+            scripts.add("hebrew")
+        elif 0x4E00 <= o <= 0x9FFF:
+            scripts.add("cjk")
+    return scripts
+
+
+def _link_decoded_host(host):
+    """The host with every punycode label IDNA-decoded (labels
+    that fail to decode are kept as-is)."""
+    out = []
+    for label in host.split("."):
+        if label.startswith("xn--"):
+            try:
+                out.append(
+                    label.encode("ascii").decode("idna"))
+                continue
+            except Exception:
+                pass
+        out.append(label)
+    return ".".join(out)
+
+
+def link_url_flags(url):
+    """Pure string-level deception analysis of ONE URL ->
+    [{id, level, text}] with level high|warn|info. No network.
+    Reused by the scam-message analyzer (v12.22) for the hosts
+    of links embedded in pasted text."""
+    flags = []
+
+    def add(fid, level, text):
+        if fid not in {f["id"] for f in flags}:
+            flags.append({"id": fid, "level": level,
+                          "text": text})
+
+    parsed = urllib.parse.urlparse(url or "")
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme and parsed.scheme not in ("http", "https"):
+        add("scheme_odd", "warn",
+            f"بروتوكول غير معتاد للروابط العامة: "
+            f"{parsed.scheme}")
+    if parsed.scheme == "http":
+        add("scheme_http", "warn",
+            "الرابط يعمل بـHTTP غير المشفّر — تُقرأ بياناته "
+            "وتُعدَّل في الطريق")
+    if not host:
+        return flags
+    if "@" in parsed.netloc:
+        add("at_trick", "high",
+            "الرابط يحتوي «@» في عنوانه — كل ما قبلها تمويه "
+            "بصري، والمتصفح يتجاهله ويذهب لما بعدها")
+    is_ip = False
+    try:
+        ipaddress.ip_address(host)
+        is_ip = True
+    except ValueError:
+        pass
+    if is_ip:
+        add("ip_literal", "warn",
+            "الوجهة عنوان IP رقمي مباشرة بلا اسم نطاق — أسلوب "
+            "شائع لإخفاء هوية الموقع")
+        return flags
+    registrable, main_label, subs = link_registrable(host)
+    labels = [p for p in host.split(".") if p]
+    if host in _LINK_SHORTENERS or registrable in _LINK_SHORTENERS:
+        add("shortener", "warn",
+            "رابط مختصر — الوجهة الحقيقية مخفية خلف خدمة "
+            "الاختصار ولا تظهر إلا بالفتح")
+    if any(p.startswith("xn--") for p in labels):
+        decoded = _link_decoded_host(host)
+        add("punycode", "warn",
+            f"الاسم بترميز Punycode ويظهر فعلياً: {decoded}")
+        for label in decoded.split("."):
+            if len(_link_label_scripts(label)) > 1:
+                add("mixed_script", "high",
+                    f"الوسم «{label}» يخلط حروفاً من أكثر من "
+                    "أبجدية — خداع بصري كلاسيكي (حرف شبيه من "
+                    "أبجدية أخرى داخل اسم لاتيني)")
+                break
+    brand_hit = None
+    for keyword, official in _LINK_BRANDS:
+        if registrable == official or \
+                host == official or host.endswith("." + official):
+            brand_hit = None
+            break
+        leet = main_label.translate(_LINK_LEET)
+        if main_label == keyword or keyword in main_label \
+                or leet == keyword or keyword in leet:
+            brand_hit = (keyword, official,
+                         "اسم النطاق نفسه يتضمّن اسم العلامة")
+            break
+        if len(keyword) >= 5 and main_label != keyword:
+            cap = 1 if len(keyword) < 8 else 2
+            if _link_levenshtein(main_label, keyword, cap) <= cap:
+                brand_hit = (keyword, official,
+                             "اسم النطاق قريب كتابياً من اسم "
+                             "العلامة بفارق حرف أو حرفين")
+                break
+        if keyword in subs:
+            brand_hit = (keyword, official,
+                         "اسم العلامة ظاهر كنطاق فرعي بينما "
+                         "النطاق الفعلي مختلف")
+            break
+        sub_join = ".".join(subs)
+        if official in sub_join:
+            brand_hit = (keyword, official,
+                         "نطاق العلامة الكامل مستعرَض داخل "
+                         "النطاقات الفرعية لنطاق آخر")
+            break
+    if brand_hit:
+        add("brand_lookalike", "high",
+            f"تشابه مع علامة «{brand_hit[0]}» (نطاقها الرسمي "
+            f"{brand_hit[1]}) بينما هذا النطاق هو {registrable}"
+            f" — {brand_hit[2]}")
+    bait = []
+    for sub in subs:
+        for token in sub.split("-"):
+            if token in _LINK_SUBDOMAIN_KEYWORDS \
+                    and token not in bait:
+                bait.append(token)
+    if bait and not brand_hit:
+        add("subdomain_bait", "warn",
+            "كلمات طُعم في النطاقات الفرعية ("
+            + "، ".join(bait[:4])
+            + ") تلفت العين بعيداً عن النطاق الفعلي "
+            + registrable)
+    if len(labels) >= 5:
+        add("deep_subdomains", "warn",
+            f"عمق نطاقات فرعية مفرط ({len(labels)} وسوم) — "
+            "يُستخدم لدفن النطاق الحقيقي في آخر السلسلة")
+    tld = labels[-1] if labels else ""
+    if tld in _LINK_RISKY_TLDS:
+        if brand_hit or bait:
+            add("risky_tld_combo", "warn",
+                f"الامتداد .{tld} من الامتدادات الرخيصة الشائعة "
+                "في صفحات التصيّد، ويجتمع هنا مع علامات خداع "
+                "أخرى")
+        else:
+            add("risky_tld", "info",
+                f"الامتداد .{tld} رخيص وشائع في حملات "
+                "التصيّد (معلومة سياق فقط — مواقع شرعية كثيرة "
+                "تستخدمه)")
+    return flags
+
+
+class _LinkNoRedirect(urllib.request.HTTPRedirectHandler):
+    """Redirects are followed MANUALLY, one hop at a time, so
+    the chain can be recorded and capped."""
+
+    def redirect_request(self, req, fp, code, msg, headers,
+                         newurl):
+        return None
+
+
+def _link_fetch_once(opener, url):
+    """One hop: (status, location). HEAD first, GET (headers
+    only, body never read) when the server refuses HEAD.
+    status None means the hop could not be fetched at all."""
+    for method in ("HEAD", "GET"):
+        req = urllib.request.Request(
+            url, method=method,
+            headers={"User-Agent": _BROWSER_UA,
+                     "Accept": "text/html,*/*"})
+        try:
+            with opener.open(req, timeout=10) as resp:
+                return resp.status, resp.headers.get("Location")
+        except urllib.error.HTTPError as exc:
+            location = None
+            if exc.headers is not None:
+                location = exc.headers.get("Location")
+            if exc.code in (405, 501) and method == "HEAD":
+                continue
+            return exc.code, location
+        except Exception:
+            return None, None
+    return None, None
+
+
+def _link_fetch_chain(url):
+    """Follow the redirect chain manually -> {hops: [{url,
+    status}], final_url, exceeded, error}. At most
+    _LINK_MAX_HOPS redirects are followed; beyond that the
+    chain is reported as exceeded, never silently truncated."""
+    opener = urllib.request.build_opener(_LinkNoRedirect)
+    hops = []
+    current = url
+    exceeded = False
+    error = False
+    for _ in range(_LINK_MAX_HOPS + 1):
+        status, location = _link_fetch_once(opener, current)
+        hops.append({"url": current, "status": status})
+        if status is None:
+            error = True
+            break
+        if status in (301, 302, 303, 307, 308) and location:
+            nxt = urllib.parse.urljoin(current, location)
+            if len(hops) > _LINK_MAX_HOPS:
+                exceeded = True
+                break
+            current = nxt
+            continue
+        break
+    return {"hops": hops, "final_url": current,
+            "exceeded": exceeded, "error": error}
+
+
+def _link_tls_lookup(host):
+    """One light TLS measurement for the link card: the default
+    handshake plus a verified one -> {ok, verify}."""
+    try:
+        _tls_handshake(host, 443)
+    except Exception:
+        return {"ok": False, "verify": None}
+    verify = None
+    try:
+        _tls_handshake(host, 443, verify=True)
+        verify = True
+    except ssl.SSLCertVerificationError:
+        verify = False
+    except Exception:
+        verify = None
+    return {"ok": True, "verify": verify}
+
+
+def _link_display_url(url):
+    """A URL safe to print: any password in the userinfo is
+    masked, and the length is capped."""
+    try:
+        p = urllib.parse.urlparse(url)
+        netloc = p.hostname or ""
+        if p.port:
+            netloc += f":{p.port}"
+        if p.username:
+            netloc = (p.username + ":***@" if p.password
+                      else p.username + "@") + netloc
+        shown = urllib.parse.urlunparse(
+            (p.scheme, netloc, p.path, "", p.query, ""))
+    except Exception:
+        shown = url
+    return shown[:160]
+
+
+def link_collect(text, chain_fetch=None, rdap_lookup=None,
+                 blocklists_lookup=None, tls_lookup=None,
+                 now=None):
+    """Full suspicious-link analysis. Returns {ok: False, text}
+    for unusable input, else the measured picture: chain, final
+    URL, deception flags, domain age, TLS, blocklist reputation
+    and the composed verdict with its reasons."""
+    chain_fetch = chain_fetch or _link_fetch_chain
+    rdap_lookup = rdap_lookup or _domain_rdap
+    blocklists_lookup = blocklists_lookup or \
+        domain_blocklists_collect
+    tls_lookup = tls_lookup or _link_tls_lookup
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    raw = (text or "").strip()
+    if not raw or len(raw) > _LINK_MAX_URL:
+        return {"ok": False,
+                "text": "أرسل رابطاً واحداً صحيحاً (http أو "
+                        "https)"}
+    if "://" not in raw:
+        raw = "https://" + raw
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme not in ("http", "https") \
+            or not parsed.hostname:
+        return {"ok": False,
+                "text": "أرسل رابطاً واحداً صحيحاً (http أو "
+                        "https)"}
+    original_url = raw
+    chain = chain_fetch(original_url)
+    final_url = chain["final_url"]
+    final_parsed = urllib.parse.urlparse(final_url)
+    final_host = (final_parsed.hostname or "").lower()
+    registrable, _main, _subs = link_registrable(final_host)
+
+    flags = {}
+    for source_url in (original_url, final_url):
+        for flag in link_url_flags(source_url):
+            flags.setdefault(flag["id"], flag)
+    flags = list(flags.values())
+
+    def add_flag(fid, level, text_):
+        if fid not in {f["id"] for f in flags}:
+            flags.append({"id": fid, "level": level,
+                          "text": text_})
+
+    hops = chain["hops"]
+    redirects = max(0, len(hops) - 1)
+    if chain["exceeded"]:
+        add_flag("chain_too_long", "warn",
+                 f"سلسلة التحويل أطول من حدّ الفحص "
+                 f"({_LINK_MAX_HOPS} قفزات) — التحويلات اللانهائية "
+                 "تقريباً أسلوب إخفاء معروف")
+    elif redirects >= 4:
+        add_flag("chain_long", "warn",
+                 f"سلسلة تحويل طويلة ({redirects} قفزات) قبل "
+                 "الوصول إلى الوجهة")
+    schemes = [urllib.parse.urlparse(h["url"]).scheme
+               for h in hops]
+    if "https" in schemes and "http" in schemes[
+            schemes.index("https"):]:
+        add_flag("chain_downgrade", "warn",
+                 "السلسلة تهبط من HTTPS المشفّر إلى HTTP في "
+                 "إحدى قفزاتها")
+
+    age = {"created": None, "days": None}
+    try:
+        rdap = rdap_lookup(registrable)
+    except Exception:
+        rdap = None
+    if rdap and rdap.get("created"):
+        try:
+            created = datetime.date.fromisoformat(
+                str(rdap["created"])[:10])
+            days = (now.date() - created).days
+            age = {"created": str(rdap["created"])[:10],
+                   "days": days}
+            if days < 30:
+                add_flag("age_new", "high",
+                         f"النطاق حديث جداً — أُنشئ قبل {days} "
+                         "يوماً فقط؛ نطاقات التصيّد تُسجَّل "
+                         "وتُستخدَم في أيامها الأولى")
+            elif days < 180:
+                add_flag("age_young", "warn",
+                         f"النطاق حديث نسبياً — أُنشئ قبل "
+                         f"{days} يوماً")
+        except Exception:
+            age = {"created": None, "days": None}
+
+    tls = None
+    if final_parsed.scheme == "https":
+        try:
+            tls = tls_lookup(final_host)
+        except Exception:
+            tls = {"ok": False, "verify": None}
+        if tls is not None and not tls.get("ok"):
+            add_flag("tls_broken", "warn",
+                     "تعذّرت مصافحة TLS مع الوجهة — شهادتها "
+                     "معدومة أو مكسورة")
+        elif tls is not None and tls.get("verify") is False:
+            add_flag("tls_untrusted", "warn",
+                     "شهادة TLS للوجهة غير موثوقة (سلسلة ثقة "
+                     "مرفوضة أو اسم لا يطابق)")
+
+    blocklists = None
+    try:
+        blocklists = blocklists_lookup(registrable)
+    except Exception:
+        blocklists = None
+    if blocklists:
+        for entry in blocklists.get("results", []):
+            if entry.get("state") == "listed":
+                add_flag(f"listed_{entry['id']}", "high",
+                         f"النطاق مُدرج فعلياً في قائمة "
+                         f"{entry['label']}"
+                         + (f" — {entry['detail']}"
+                            if entry.get("detail") else ""))
+
+    order = {"high": 0, "warn": 1, "info": 2}
+    flags.sort(key=lambda f: order.get(f["level"], 3))
+    if any(f["level"] == "high" for f in flags):
+        verdict = "danger"
+    elif any(f["level"] == "warn" for f in flags):
+        verdict = "caution"
+    else:
+        verdict = "ok"
+    return {"ok": True, "original_url": original_url,
+            "final_url": final_url, "hops": hops,
+            "exceeded": chain["exceeded"],
+            "error": chain["error"],
+            "final_host": final_host,
+            "registrable": registrable, "flags": flags,
+            "age": age, "tls": tls, "blocklists": blocklists,
+            "verdict": verdict}
+
+
+_LINK_VERDICT_LINES = {
+    "danger": "🔴 الحكم: خطر مرجّح — لا تفتح هذا الرابط ولا "
+              "تدخل فيه أي بيانات",
+    "caution": "🟡 الحكم: احذر — علامات اشتباه مقاسة، لا "
+               "تدخل بيانات حساسة عبره",
+    "ok": "🟢 الحكم: لا علامات خطر ظاهرة في البنود المقاسة",
+}
+
+
+def link_card_lookup(text, **deps):
+    """Instant suspicious-link card: chain unwrap + deception
+    analysis + age/TLS/reputation of the final domain."""
+    res = link_collect(text, **deps)
+    if not res["ok"]:
+        return f"❌ {res['text']}."
+    lines = ["🔗 كاشف الروابط المشبوهة",
+             f"الرابط كما أُرسل: "
+             f"{_link_display_url(res['original_url'])}"]
+    hops = res["hops"]
+    if res["error"] and len(hops) <= 1:
+        lines.append("⚠️ تعذّر فتح الرابط نفسه من هنا (قد "
+                     "يكون ميتاً أو يحجب الفاحصات) — الحكم "
+                     "أدناه من التحليل الساكن وعمر النطاق "
+                     "وسمعته فقط.")
+    else:
+        lines.append(f"\n⛓️ سلسلة التحويل: {len(hops)} محطة")
+        for i, hop in enumerate(hops, 1):
+            st = hop["status"]
+            lines.append(
+                f"  {i}. {_link_display_url(hop['url'])}"
+                + (f" — HTTP {st}" if st is not None
+                   else " — تعذّر الجلب"))
+        if res["exceeded"]:
+            lines.append("  … وتستمر السلسلة بعد حدّ الفحص.")
+        lines.append(f"الوجهة النهائية: "
+                     f"{_link_display_url(res['final_url'])}")
+    lines.append(f"النطاق النهائي: {res['registrable']}")
+    age = res["age"]
+    if age.get("created"):
+        lines.append(f"عمر النطاق: أُنشئ في {age['created']} "
+                     f"(منذ ~{age['days']} يوماً) — RDAP")
+    else:
+        lines.append("عمر النطاق: تعذّر تحديده من RDAP الآن "
+                     "— لا حكم على هذا البند")
+    if res["tls"] is not None:
+        tls = res["tls"]
+        if tls.get("ok") and tls.get("verify") is True:
+            lines.append("TLS: مصافحة سليمة وشهادة موثوقة ✅")
+        elif tls.get("ok"):
+            lines.append("TLS: مصافحة تمت، والتحقق الكامل من "
+                         "الشهادة لم يكتمل")
+        else:
+            lines.append("TLS: تعذّرت المصافحة مع الوجهة")
+    blocklists = res["blocklists"]
+    if blocklists:
+        parts = []
+        for entry in blocklists.get("results", []):
+            state = entry.get("state")
+            if state == "listed":
+                parts.append(f"{entry['label']}: مُدرج 🔴")
+            elif state == "clean":
+                parts.append(f"{entry['label']}: غير مدرج")
+            elif state == "refused":
+                parts.append(f"{entry['label']}: تعذّر "
+                             "الاستعلام (رفض القائمة)")
+            else:
+                parts.append(f"{entry['label']}: تعذّر "
+                             "الاستعلام")
+        lines.append("السمعة: " + "؛ ".join(parts))
+    lines.append("")
+    lines.append(_LINK_VERDICT_LINES[res["verdict"]])
+    reasons = [f for f in res["flags"] if f["level"] != "info"]
+    notes = [f for f in res["flags"] if f["level"] == "info"]
+    if reasons:
+        lines.append("الأسباب المقاسة:")
+        for flag in reasons:
+            icon = "🔴" if flag["level"] == "high" else "🟡"
+            lines.append(f"  {icon} {flag['text']}")
+    if notes:
+        lines.append("ملاحظات سياق:")
+        for flag in notes:
+            lines.append(f"  ℹ️ {flag['text']}")
+    if res["verdict"] == "ok":
+        lines.append("فُحص: بنية الرابط والاسم، سلسلة "
+                     "التحويل، عمر النطاق، TLS، وقوائم الحظر "
+                     "الثلاث.")
+    lines.append("\nتنبيه ثابت: الحكم من علامات قابلة للقياس "
+                 "فقط (بنية الرابط وسلسلته وعمر النطاق وسمعته) "
+                 "— لا يفتح البوت الصفحة ولا ينفّذ محتواها، "
+                 "والرابط النظيف ظاهرياً قد يخفي محتوى ضاراً "
+                 "لا يُرى بلا فتح كامل. عند الشك: ادخل الموقع "
+                 "بكتابة عنوانه الرسمي بنفسك لا من الرابط.")
+    return "\n".join(lines)
+
+
 TLS_PROMPT = ("🏅 بطاقة TLS عميقة: أرسل اسم المضيف (مثال: "
               "example.com) وسأقيس إعداداته العامة: البروتوكولات "
               "المفعّلة 1.0–1.3، التشفير المتفاوَض، تفاصيل الشهادة "
@@ -10119,6 +10752,18 @@ EXPOSURE_PROMPT = ("🛡️ تقرير الانكشاف الشامل: أرسل �
                    "بدرجة انكشاف /100 بقواعد معلنة ونتائج مرتبة "
                    "بالخطورة. قد يستغرق دقائق على النطاقات "
                    "الكبيرة (فهرس الأرشيف بطيء بطبيعته).")
+LINK_PROMPT = ("🔗 كاشف الروابط المشبوهة: أرسل رابطاً واحداً "
+               "(مثال: https://example.com/page) وسأفكّ سلسلة "
+               "تحويلاته حتى وجهته النهائية (حتى 8 قفزات، "
+               "ترويسات فقط — لا تُفتح الصفحة ولا يُنفَّذ "
+               "محتواها)، وأحلّل خداع الاسم (تشابه مع علامات "
+               "معروفة، حروف متشابهة بصرياً، حيلة @، عناوين "
+               "IP مباشرة، روابط مختصرة)، وعمر النطاق من "
+               "RDAP، وسلامة TLS، وسمعته في قوائم الحظر — "
+               "ثم حكم واحد بأسبابه سطرًا سطرًا.\nالحكم من "
+               "علامات قابلة للقياس فقط: الرابط النظيف "
+               "ظاهرياً قد يخفي محتوى ضاراً لا يُرى بلا فتح "
+               "كامل.")
 JWT_PROMPT = ("🎫 محلّل JWT: الصق رمز JWT وسأفكّ ترميزه وأدقّقه "
               "محلياً بالكامل: الخوارزمية والانتهاء وحقول حساسة "
               "الأسماء.\n⚠️ الصق فقط رموز اختبار تخصّك أنت — لا "
@@ -10205,6 +10850,10 @@ def handle_message(msg):
     if text.startswith("/pcap"):
         STATE[chat_id] = {"step": "pcap_await_file"}
         send(chat_id, PCAP_PROMPT)
+        return
+    if text.startswith("/link"):
+        STATE[chat_id] = {"step": "link_await_url"}
+        send(chat_id, LINK_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -10568,6 +11217,16 @@ def handle_message(msg):
                       "وقراءة الردود…")
         try:
             card = errors_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "link_await_url":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ فكّ سلسلة التحويل وفحص الوجهة "
+                      "النهائية…")
+        try:
+            card = link_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
@@ -11028,6 +11687,9 @@ def handle_callback(cb):
     elif data == "exposure_report":
         STATE[chat_id] = {"step": "exposure_await_domain"}
         send(chat_id, EXPOSURE_PROMPT)
+    elif data == "link_check":
+        STATE[chat_id] = {"step": "link_await_url"}
+        send(chat_id, LINK_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
