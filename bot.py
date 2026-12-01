@@ -50,7 +50,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.16"
+BOT_VERSION = "v12.17"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -175,7 +175,12 @@ CATALOG_NOTE = (
     "ملفات JS على المضيف نفسه (حتى ~2MB للخريطة) ويُفحص الكود "
     "المصدري المسترجع منها بالعائلات نفسها — وخريطة تحمل "
     "محتوى مصدرياً نتيجة بحدّ ذاتها لأنها تنشر الكود الأصلي "
-    "كاملاً. كشف فقط: البوت لا يجرّب أي مفتاح ولا "
+    "كاملاً. ومنذ v12.17 تُفحص أيضاً حتى 8 سكربتات خارجية "
+    "تحمّلها الصفحة من مضيفات أخرى (وخرائط مصدرها)، ونتائجها "
+    "تحت عنوان «من ملفات خارجية» وكل نتيجة باسم مضيف ملفها — "
+    "إسناداً صادقاً: التسرّب في ملف المزوّد الذي تستدعيه "
+    "الصفحة لا في ملفات الموقع نفسه. كشف فقط: البوت لا "
+    "يجرّب أي مفتاح ولا "
     "يستخدمه ولا يتحقّق من صلاحيته، والقيم لا تظهر إلا مقنّعة "
     "(أول 4 + آخر 4) ولا تُخزَّن ولا تُسجَّل أبداً. "
     "(22) تسرّبات GitHub العامة: بحث في فهارس كود عامة مفتوحة "
@@ -5028,6 +5033,7 @@ def tech_card_lookup(text):
 # ---- time and only the mask ever reaches a card or a test fixture.
 
 _SECRETS_MAX_FILES = 15        # JS files per scan (homepage excluded)
+_SECRETS_MAX_EXTERNAL_FILES = 8  # cross-origin scripts (v12.17)
 _SECRETS_MAX_BYTES = 768000    # ~750 KB read cap per file
 _SECRETS_MAX_SHOWN = 20        # findings rendered per card
 
@@ -5338,11 +5344,12 @@ def _secrets_fetch(url):
 # ---- fetched, its map is fetched too (the sourceMappingURL
 # ---- trailer when present, else <file>.map), parsed as JSON,
 # ---- and every embedded source in sourcesContent is scanned
-# ---- with the same 25 families. Cross-host maps are out of
-# ---- scope here (third-party scripts are v12.17); data-URI
-# ---- trailers are skipped (nothing to fetch). A map that
-# ---- parses and carries sourcesContent is itself a finding:
-# ---- the full source is public.
+# ---- with the same 25 families. In v12.16 maps were
+# ---- same-host only; since v12.17 a scanned external
+# ---- script's map resolves against that script's own host.
+# ---- Data-URI trailers are skipped (nothing to fetch).
+# ---- A map that parses and carries sourcesContent is
+# ---- itself a finding: the full source is public.
 
 _SOURCEMAP_MAX_BYTES = 2 * 1024 * 1024   # ~2 MB read cap per map
 _SOURCEMAP_TRAILER_RE = re.compile(
@@ -5431,6 +5438,15 @@ def _secrets_short_source(url):
     return path if len(path) <= 60 else "…" + path[-57:]
 
 
+def _secrets_ext_source(url):
+    """Display label for a cross-origin script: the external
+    host is part of the label, so every finding names the
+    vendor host that serves the file (v12.17)."""
+    parsed = urllib.parse.urlparse(url)
+    text = (parsed.hostname or "?") + (parsed.path or "/")
+    return text if len(text) <= 60 else "…" + text[-57:]
+
+
 def secrets_collect(text, fetch=None, map_fetch=None):
     """Structured secrets scan — the data behind
     secrets_card_lookup: {ok, host, final_url, files_scanned,
@@ -5472,18 +5488,22 @@ def secrets_collect(text, fetch=None, map_fetch=None):
     srcs = re.findall(r"<script[^>]+src\s*=\s*[\"']([^\"']+)[\"']",
                       home["body"], re.I)
     js_urls = []
+    ext_urls = []
     for src in srcs:
         full = urllib.parse.urljoin(final_url, src.strip())
         parsed = urllib.parse.urlparse(full)
         if parsed.scheme not in ("http", "https"):
             continue
-        if parsed.netloc != base_netloc:
-            continue
-        if full not in js_urls:
-            js_urls.append(full)
+        if parsed.netloc == base_netloc:
+            if full not in js_urls:
+                js_urls.append(full)
+        elif full not in ext_urls:
+            ext_urls.append(full)
     js_urls = js_urls[:_SECRETS_MAX_FILES]
+    ext_urls = ext_urls[:_SECRETS_MAX_EXTERNAL_FILES]
     failed = 0
     files_scanned = 1
+    external_scanned = 0
     js_items = []
     for js_url in js_urls:
         try:
@@ -5494,14 +5514,35 @@ def secrets_collect(text, fetch=None, map_fetch=None):
         files_scanned += 1
         label = _secrets_short_source(js_url)
         sources.append((label, fetched["body"]))
-        js_items.append((label, fetched["body"], js_url))
+        js_items.append((label, fetched["body"], js_url, None))
+    # cross-origin scripts the page loads (v12.17): scanned
+    # identically, but every finding is attributed to the
+    # external host that serves the file.
+    ext_items = []
+    for ext_url in ext_urls:
+        try:
+            fetched = fetch(ext_url)
+        except Exception:
+            failed += 1
+            continue
+        external_scanned += 1
+        ext_items.append((
+            _secrets_ext_source(ext_url), fetched["body"],
+            ext_url,
+            urllib.parse.urlparse(ext_url).hostname or ""))
     findings = []
     for source_label, body in sources:
         findings.extend(secrets_scan_text(body, source_label))
-    # source maps of the same-host JS files (v12.16)
+    for label, body, _url, ext_host in ext_items:
+        for found in secrets_scan_text(body, label):
+            found["external_host"] = ext_host
+            findings.append(found)
+    # source maps of every scanned JS file (v12.16; external
+    # files' maps resolve against their own host, v12.17)
     maps_scanned = 0
-    for _label, js_body, js_url in js_items:
-        map_url = _sourcemap_url(js_url, js_body, base_netloc)
+    for _label, js_body, js_url, ext_host in js_items + ext_items:
+        file_netloc = urllib.parse.urlparse(js_url).netloc
+        map_url = _sourcemap_url(js_url, js_body, file_netloc)
         if not map_url:
             continue
         try:
@@ -5513,7 +5554,8 @@ def secrets_collect(text, fetch=None, map_fetch=None):
             continue
         maps_scanned += 1
         map_sources, map_contents = parsed
-        map_label = _secrets_short_source(map_url)
+        map_label = (_secrets_ext_source(map_url) if ext_host
+                     else _secrets_short_source(map_url))
         map_findings = []
         has_content = False
         for idx, content in enumerate(map_contents):
@@ -5525,11 +5567,13 @@ def secrets_collect(text, fetch=None, map_fetch=None):
                         else f"source[{idx}]")
             src_label = (f"خريطة مصدر: {map_label} ← "
                          f"{_sourcemap_source_label(src_name)}")
-            map_findings.extend(
-                secrets_scan_text(content, src_label))
+            for found in secrets_scan_text(content, src_label):
+                if ext_host:
+                    found["external_host"] = ext_host
+                map_findings.append(found)
         findings.extend(map_findings)
         if has_content:
-            findings.append({
+            expo_finding = {
                 "type": "الكود المصدري الكامل منشور علناً "
                         "(خريطة مصدر)",
                 "severity": (_SEV_HIGH if map_findings
@@ -5542,10 +5586,14 @@ def secrets_collect(text, fetch=None, map_fetch=None):
                        "الأصلي كاملاً (المنطق والتعليقات "
                        "والمسارات الداخلية)، وابنِ نسخ الإنتاج "
                        "بلا خرائط أو بخرائط منفصلة غير منشورة؛ "
-                       "وإن وُجدت أسرار داخلها فدوّرها فوراً."})
+                       "وإن وُجدت أسرار داخلها فدوّرها فوراً."}
+            if ext_host:
+                expo_finding["external_host"] = ext_host
+            findings.append(expo_finding)
     findings.sort(key=lambda item: _SEV_RANK[item["severity"]])
     return {"ok": True, "host": host_part, "final_url": final_url,
             "files_scanned": files_scanned, "failed": failed,
+            "external_scanned": external_scanned,
             "maps_scanned": maps_scanned,
             "findings": findings}
 
@@ -5561,10 +5609,13 @@ def secrets_card_lookup(text):
     files_scanned = res["files_scanned"]
     failed = res["failed"]
     findings = res["findings"]
+    external_scanned = res.get("external_scanned", 0)
     lines = [f"🔑 كشف تسرّب المفاتيح — {host_part}"]
     lines.append(f"  الصفحة: {final_url}"[:200])
-    lines.append(f"  الملفات المفحوصة: {files_scanned} "
-                 f"(الصفحة الرئيسية + {files_scanned - 1} ملف JS)")
+    lines.append(f"  الملفات المفحوصة: "
+                 f"{files_scanned + external_scanned} "
+                 f"(ملفات النطاق {files_scanned} · خارجية "
+                 f"{external_scanned})")
     if res.get("maps_scanned"):
         lines.append(f"  خرائط المصدر المفحوصة: "
                      f"{res['maps_scanned']}")
@@ -5582,30 +5633,49 @@ def secrets_card_lookup(text):
                      f"🔴 عالٍ: {counts[_SEV_HIGH]} · "
                      f"🟠 متوسط: {counts[_SEV_MED]} · "
                      f"🟡 منخفض: {counts[_SEV_LOW]}")
-        for item in findings[:_SECRETS_MAX_SHOWN]:
-            lines.append("")
-            lines.append(f"{item['severity']} — {item['type']}")
-            src_line = f"  المصدر: {item['source']}"
-            if item.get("line"):
-                src_line += f" — السطر {item['line']}"
-            lines.append(src_line)
-            if item.get("masked"):
-                lines.append(f"  القيمة (مقنّعة): "
-                             f"{item['masked']}")
-            lines.append(f"  الإصلاح: {item['fix']}")
-        extra = len(findings) - _SECRETS_MAX_SHOWN
-        if extra > 0:
-            lines.append(f"\n… و{extra} نتيجة إضافية لم تُعرض "
-                         "اختصاراً.")
+        ext_count = sum(1 for f in findings
+                        if f.get("external_host"))
+        if ext_count:
+            lines.append(f"  منها من ملفات خارجية: {ext_count}")
+
+        def _blocks(items):
+            out = []
+            for item in items[:_SECRETS_MAX_SHOWN]:
+                out.append("")
+                out.append(f"{item['severity']} — {item['type']}")
+                src_line = f"  المصدر: {item['source']}"
+                if item.get("line"):
+                    src_line += f" — السطر {item['line']}"
+                out.append(src_line)
+                if item.get("masked"):
+                    out.append(f"  القيمة (مقنّعة): "
+                               f"{item['masked']}")
+                out.append(f"  الإصلاح: {item['fix']}")
+            extra = len(items) - _SECRETS_MAX_SHOWN
+            if extra > 0:
+                out.append(f"\n… و{extra} نتيجة إضافية لم تُعرض "
+                           "اختصاراً.")
+            return out
+
+        internal = [f for f in findings
+                    if not f.get("external_host")]
+        external = [f for f in findings if f.get("external_host")]
+        lines.extend(_blocks(internal))
+        if external:
+            lines.append("\n🧩 من ملفات خارجية — التسرّب في ملف "
+                         "مزوّد تحمّله الصفحة، والمضيف الخارجي "
+                         "مذكور في مصدر كل نتيجة:")
+            lines.extend(_blocks(external))
     lines.append("\nملاحظة: الكشف يعني وجود نمط سرّي مكشوف في "
                  "ملفات عامة فقط — البوت لا يجرّب أي مفتاح ولا "
                  "يستخدمه ولا يتحقّق من صلاحيته، والقيم تظهر "
                  "مقنّعة ولا تُخزَّن ولا تُسجَّل. الفحص شمل الصفحة "
-                 "الرئيسية وملفات JS المرتبطة بها على المضيف نفسه "
-                 "فقط (15 ملفاً كحدّ أقصى) وخرائط مصدرها "
-                 "(حتى ~2MB للخريطة) لحظة الطلب؛ وغياب "
-                 "النتيجة لا يضمن خلوّ بقية الملفات أو الخادم من "
-                 "التسرّب.")
+                 "الرئيسية وملفات JS على المضيف نفسه "
+                 "(15 ملفاً كحدّ أقصى) وخرائط مصدرها "
+                 "(حتى ~2MB للخريطة)، وحتى 8 ملفات JS خارجية "
+                 "تحمّلها الصفحة من مضيفات أخرى لحظة الطلب؛ "
+                 "وغياب النتيجة لا يضمن خلوّ بقية الملفات أو "
+                 "الخادم من التسرّب.")
     return "\n".join(lines)
 
 
@@ -8619,7 +8689,11 @@ def exposure_report(text, deps=None):
         "يُقرأ نظافةً ولا إدراجاً. ومنذ v12.16 تُفحص "
         "أيضاً خرائط مصدر ملفات JS على كل مضيف (الكود "
         "المصدري المسترجع منها بأنماط الأسرار نفسها، "
-        "ووجود خريطة بمحتوى مصدري نتيجة بحدّ ذاته). "
+        "ووجود خريطة بمحتوى مصدري نتيجة بحدّ ذاته)، "
+        "ومنذ v12.17 تدخل سكربتات الطرف الثالث التي "
+        "تحمّلها صفحات كل مضيف (حتى 8 ملفات خارجية) في "
+        "فحص الأسرار، وكل نتيجة خارجية منسوبة لمضيف "
+        "ملفها الخارجي صراحةً. "
         "كل رقم في هذا التقرير "
         "من تشغيل فعلي لمكوّنات البوت لحظة الطلب، والقيم "
         "السرّية مقنّعة (أول 4 + آخر 4) ولا تُخزَّن ولا "
@@ -9313,7 +9387,9 @@ TECH_PROMPT = ("👆 بصمة التقنيات: أرسل اسم النطاق أ�
 SECRETS_PROMPT = ("🔑 كشف تسرّب المفاتيح: أرسل اسم النطاق أو رابط "
                   "الصفحة (مثال: example.com) وسأفحص ملفاتها العامة "
                   "— الصفحة الرئيسية وملفات JS المرتبطة بها على "
-                  "المضيف نفسه فقط وخرائط مصدرها — بحثاً عن أنماط "
+                  "المضيف نفسه وخرائط مصدرها، وحتى 8 سكربتات "
+                  "خارجية تحمّلها الصفحة من مضيفات أخرى (نتائجها "
+                  "منسوبة لمضيفاتها) — بحثاً عن أنماط "
                   "أسرار مكشوفة: "
                   "مفاتيح AWS وStripe وGitHub وGoogle، مفاتيح "
                   "خاصة، روابط قواعد بيانات ببيانات اعتماد، "
