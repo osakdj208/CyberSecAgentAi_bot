@@ -56,7 +56,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.38"
+BOT_VERSION = "v12.39"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -372,6 +372,16 @@ CATALOG_NOTE = (
     "والشهادة ما زالت ضمن صلاحيتها لاسم ميت تُميَّز "
     "🔴 كخطر حقيقي يستحق الإلغاء، وفشل استعلام DNS "
     "«تعذّر تحقق» لا يُحكم به على أي اسم. "
+    "(35) واجهات الزومبي: أجيال واجهات API من "
+    "خريطة الكود المنشور (v12.29) مجمّعة بالعائلة "
+    "والإصدار؛ وحين تتعايش نسختان لعائلة واحدة "
+    "تُجسّ جذور الإصدارات الأقدم فقط (GET واحد لكل "
+    "جذر، حتى 4): جذر يجيب بغير 404/410 «زومبي» "
+    "🟡 — حقيقة صيانة تستحق المراجعة لأن الإصدارات "
+    "القديمة تفوتها إصلاحات الأحدث، لا حكم ثغرة؛ "
+    "و404/410 «ميت فعلاً»، وفشل الاتصال «تعذّر "
+    "قياسه» لا يُحكم به. قسم أيضاً في تقرير "
+    "الانكشاف الشامل للمضيف الرئيسي. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -1749,6 +1759,7 @@ MAIN_KB = kb([
     [("🧬 ثغرات معروفة", "cve_card")],
     [("🛡️ تدقيق CSRF والجلسات", "csrf_card")],
     [("🪦 شهادات الشبح", "ghostcerts_card")],
+    [("🧟 واجهات الزومبي", "zombie_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -8880,7 +8891,8 @@ _EXPOSURE_CATEGORY_CAPS = {"secrets": 40, "exposed": 40,
                            "takeover": 30, "reputation": 20,
                            "errors": 20, "buckets": 20,
                            "apimap": 20, "twins": 20,
-                           "cve": 20, "certnames": 20}
+                           "cve": 20, "certnames": 20,
+                           "zombie": 20}
 _EXPOSURE_CATEGORY_LABELS = {
     "secrets": "كشف المفاتيح", "exposed": "الملفات المكشوفة",
     "headers": "الترويسات وCORS/CSP", "ghleaks": "تسرّبات GitHub",
@@ -8898,6 +8910,7 @@ _EXPOSURE_CATEGORY_LABELS = {
     "dnssec": "أسرار DNS وانتهاء الشهادات",
     "dnsmx": "سجلات MX المعلّقة",
     "certnames": "أسماء داخلية في الشهادات",
+    "zombie": "واجهات الزومبي",
     "reputation": "سمعة النطاق في قوائم الحظر"}
 _EXPOSURE_HOST_PRIORITY = (
     "www", "api", "app", "portal", "admin", "mail", "auth",
@@ -9807,6 +9820,49 @@ def exposure_build(domain, deps=None):
                         "وتفويض مناسبين قبل الاعتماد عليها "
                         "— الوسم تنبيه مراجعة بالاسم فقط، "
                         "لا حكم ثغرة.")
+
+    # zombie APIs (v12.39, main host only): older API
+    # generations discovered by the map whose roots
+    # still answer. Liveness rides LOW — a maintenance
+    # fact, never a vulnerability.
+    if over_budget():
+        note_component("zombie", host, False, budget_error)
+    else:
+        try:
+            zres = zombie_collect(
+                domain,
+                fetch=deps.get("apimap_fetch")
+                or deps.get("secrets_fetch"))
+        except Exception as exc:
+            zres = {"ok": False,
+                    "error": type(exc).__name__}
+        if not zres.get("ok"):
+            note_component("zombie", host, False,
+                           "تعذّبت زيارة الصفحة لخريطة API")
+        else:
+            znotes = []
+            if not zres["multi"]:
+                znotes.append(
+                    "لا أجيال متعددة لواجهات API في "
+                    "الكود المنشور")
+            unknown = [p for p in zres["probes"]
+                       if p["state"] == "unknown"]
+            if unknown:
+                znotes.append(
+                    f"تعذّر قياس {len(unknown)} جذر "
+                    "إصدار قديم — لم يُحكم عليه")
+            note_component("zombie", host, True,
+                           notes=znotes)
+            for p in zres["zombies"]:
+                add_finding(
+                    "zombie", host, _SEV_LOW,
+                    f"واجهة API قديمة ما زالت حية: "
+                    f"{p['root']} (الأحدث v{p['newest']})",
+                    "خريطة API + مجسّ جذر الإصدار",
+                    f"GET {p['root']} أجاب HTTP "
+                    f"{p['status']} بينما الكود المنشور "
+                    f"يستخدم v{p['newest']}",
+                    _ZOMBIE_FIX)
 
     # weak twins (v12.30, main domain): CT siblings with
     # non-production names, header-posture comparison
@@ -15636,6 +15692,172 @@ def ghostcerts_card_lookup(text, crtsh_entries=None,
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.39
+# Zombie APIs (bot v12.39): old API versions that are
+# still alive. Built on the v12.29 API map: endpoints
+# are grouped by FAMILY (the path prefix before the
+# version segment) and VERSION (the v<n> segment).
+# When one family ships >=2 versions in the site's own
+# published code, the bot probes ONLY the version
+# ROOTS of the older versions (one benign GET each,
+# <=4 probes): a root answering anything but 404/410
+# (200/301/401/403 all mean a live surface answers
+# there) is a «zombie» — the old generation still
+# serves while a newer one exists. 404/410 = «ميتة
+# فعلاً», a clean line; a transport failure is
+# «تعذّر القياس», never a verdict. The card and the
+# /exposure section state plainly: an old version
+# still alive is a maintenance fact to review (old
+# generations miss newer fixes and stay forgotten in
+# attack-surface inventories) — not a vulnerability
+# claim. A single-version map is an honest
+# «لا أجيال متعددة مكتشفة».
+
+_ZOMBIE_MAX_PROBES = 4
+_ZOMBIE_FIX = ("قرّر لكل إصدار قديم حيّ: إمّا إيقافه "
+               "نهائياً إن لم يعد له مستهلكون، أو إبقاؤه "
+               "على نفس مستوى إصلاحات الأمان كالأحدث — "
+               "الإصدارات القديمة المنسيّة سطح هجوم "
+               "كلاسيكي لأنها تفوتها الإصلاحات وتغيب عن "
+               "جرد الأصول.")
+
+
+def zombie_versions(endpoints):
+    """API families with their versions, from apimap
+    endpoints -> [{prefix, versions: {n: {root,
+    count}}, newest}] sorted by prefix. Only endpoints
+    carrying a v<n> segment count; the family is the
+    path prefix BEFORE the version segment and the
+    root is prefix + /v<n>/."""
+    families = {}
+    for entry in endpoints or []:
+        path = entry.get("path") or ""
+        segs = [s for s in path.split("/") if s]
+        for idx, seg in enumerate(segs):
+            match = re.fullmatch(r"v(\d+)", seg.lower())
+            if not match:
+                continue
+            version = int(match.group(1))
+            prefix = "/" + "/".join(segs[:idx]) \
+                if idx else ""
+            root = (prefix + f"/v{version}/") or "/"
+            fam = families.setdefault(
+                prefix, {"prefix": prefix, "versions": {}})
+            slot = fam["versions"].setdefault(
+                version, {"root": root, "count": 0})
+            slot["count"] += 1
+            break
+    out = []
+    for prefix in sorted(families):
+        fam = families[prefix]
+        fam["newest"] = max(fam["versions"])
+        out.append(fam)
+    return out
+
+
+def zombie_collect(text, fetch=None):
+    """Structured zombie scan — the data behind
+    zombie_card_lookup and the /exposure section:
+    {ok, host, families, multi, probes, zombies} on
+    success; {ok: False, text} when the API map
+    itself failed (its message, unchanged). Probes
+    ride the secrets fetcher: HTTP errors come back
+    as statuses, transport failures raise."""
+    fetch = fetch or _secrets_fetch
+    amap = apimap_collect(text, fetch=fetch)
+    if not amap["ok"]:
+        return {"ok": False, "text": amap["text"]}
+    families = zombie_versions(amap["endpoints"])
+    multi = [f for f in families
+             if len(f["versions"]) >= 2]
+    origin = urllib.parse.urlparse(amap["final_url"])
+    base = f"{origin.scheme}://{origin.netloc}"
+    probes = []
+    for fam in multi:
+        older = sorted(v for v in fam["versions"]
+                       if v < fam["newest"])
+        for version in older:
+            if len(probes) >= _ZOMBIE_MAX_PROBES:
+                break
+            root = fam["versions"][version]["root"]
+            item = {"prefix": fam["prefix"],
+                    "version": version,
+                    "newest": fam["newest"], "root": root,
+                    "state": "unknown", "status": None}
+            try:
+                got = fetch(base + root)
+                item["status"] = got.get("status")
+                if item["status"] in (404, 410):
+                    item["state"] = "dead"
+                elif item["status"] is not None:
+                    item["state"] = "alive"
+            except Exception:
+                pass
+            probes.append(item)
+        if len(probes) >= _ZOMBIE_MAX_PROBES:
+            break
+    zombies = [p for p in probes if p["state"] == "alive"]
+    return {"ok": True, "host": amap["host"],
+            "families": families, "multi": bool(multi),
+            "probes": probes, "zombies": zombies,
+            "endpoints": len(amap["endpoints"])}
+
+
+def zombie_card_lookup(text, fetch=None):
+    """Zombie APIs card: API generations discovered in
+    the site's own code, with the older generations'
+    roots probed for liveness — a maintenance fact to
+    review, never a vulnerability claim."""
+    res = zombie_collect(text, fetch=fetch)
+    if not res["ok"]:
+        return res["text"]
+    lines = [f"🧟 واجهات الزومبي — {res['host']}"]
+    if not res["families"]:
+        lines.append("\n✅ لا واجهات بإصدارات مرقّمة "
+                     "(v1/v2/…) في الكود المنشور المفحوص "
+                     "— لا أجيال أصلاً فلا زومبي.")
+        return "\n".join(lines)
+    lines.append("  أجيال الواجهات في الكود المنشور:")
+    for fam in res["families"]:
+        label = fam["prefix"] or "(الجذر)"
+        vers = "، ".join(
+            f"v{v} ({fam['versions'][v]['count']} نقطة)"
+            for v in sorted(fam["versions"]))
+        lines.append(f"  • {label}: {vers}")
+    if not res["multi"]:
+        lines.append("\n✅ لا أجيال متعددة مكتشفة — كل "
+                     "عائلة واجهات بإصدار واحد في الكود "
+                     "المنشور، فلا إصدارات قديمة تُجسّ.")
+    else:
+        lines.append("\nمجسّات جذور الإصدارات الأقدم "
+                     "(GET واحد لكل جذر):")
+        for p in res["probes"]:
+            if p["state"] == "alive":
+                lines.append(
+                    f"  🧟 {p['root']} — حيّ (HTTP "
+                    f"{p['status']}) بينما الأحدث "
+                    f"v{p['newest']} موجود في الكود")
+            elif p["state"] == "dead":
+                lines.append(
+                    f"  ✅ {p['root']} — ميت فعلاً (HTTP "
+                    f"{p['status']})")
+            else:
+                lines.append(
+                    f"  ❔ {p['root']} — تعذّر قياسه "
+                    "(فشل الاتصال)؛ لم يُحكم عليه")
+        if not res["zombies"]:
+            lines.append("\n✅ لا زومبي: كل إصدار قديم "
+                         "مكتشف ميت فعلاً أو تعذّر قياسه "
+                         "كما هو مذكور.")
+    lines.append(
+        "\nملاحظة: بقاء إصدار قديم حيّاً حقيقة صيانة "
+        "تستحق مراجعة المالك — الإصدارات القديمة تفوتها "
+        "إصلاحات الأحدث وتغيب عن جرد سطح الهجوم — وليس "
+        "حكم ثغرة: لم يُطلب أي مسار داخل الإصدارات إلا "
+        "جذورها، ولم يُختبَر سلوك أي نقطة نهاية.")
+    return "\n".join(lines)
+
+
 CSRF_PROMPT = ("🛡️ تدقيق CSRF والجلسات: أرسل اسم النطاق "
                "أو رابط الصفحة (مثال: example.com) وسأقرأ "
                "النماذج من HTML المخدوم فعلياً — الرئيسية "
@@ -15793,6 +16015,17 @@ PACKAGES_PROMPT = ("📦 حزم باسم العلامة: أرسل اسم علا�
                    "مراجعتك — الوجود وحده لا يثبت "
                    "الانتحال.\nالقيم السرّية تظهر مقنّعة "
                    "ولا تُخزَّن ولا تُجرَّب.")
+ZOMBIE_PROMPT = ("🧟 واجهات الزومبي: أرسل اسم النطاق "
+                 "أو رابط الصفحة (مثال: example.com) "
+                 "وسأستخرج أجيال واجهات API من الكود "
+                 "المنشور (v1/v2/v3…) مجمّعة بالعائلة، "
+                 "وحين يتعايش جيلان لعائلة واحدة أجسّ "
+                 "جذور الأجيال الأقدم بطلب GET واحد "
+                 "لكل جذر: جذر ما زال يجيب = واجهة "
+                 "زومبي 🧟 تستحق قرار إيقاف أو مواكبة "
+                 "إصلاحات.\nحقيقة صيانة لا حكم ثغرة: "
+                 "لا يُطلب أي مسار داخل الإصدارات إلا "
+                 "جذورها.")
 GHOSTCERTS_PROMPT = ("🪦 شهادات الشبح: أرسل اسم النطاق "
                      "(مثال: example.com) وسأبني إحصاءً "
                      "بجهات إصدار شهاداته من سجلّات "
@@ -16005,6 +16238,10 @@ def handle_message(msg):
     if text.startswith("/ghostcerts"):
         STATE[chat_id] = {"step": "ghostcerts_await_domain"}
         send(chat_id, GHOSTCERTS_PROMPT)
+        return
+    if text.startswith("/zombie"):
+        STATE[chat_id] = {"step": "zombie_await_domain"}
+        send(chat_id, ZOMBIE_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -16494,6 +16731,17 @@ def handle_message(msg):
                       "في DNS…")
         try:
             card = ghostcerts_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "zombie_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ استخراج أجيال الواجهات "
+                      "من الكود المنشور وجسّ جذور "
+                      "الأقدم…")
+        try:
+            card = zombie_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
@@ -16990,6 +17238,9 @@ def handle_callback(cb):
     elif data == "ghostcerts_card":
         STATE[chat_id] = {"step": "ghostcerts_await_domain"}
         send(chat_id, GHOSTCERTS_PROMPT)
+    elif data == "zombie_card":
+        STATE[chat_id] = {"step": "zombie_await_domain"}
+        send(chat_id, ZOMBIE_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
