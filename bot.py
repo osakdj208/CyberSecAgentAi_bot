@@ -50,7 +50,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.21"
+BOT_VERSION = "v12.22"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -299,6 +299,19 @@ CATALOG_NOTE = (
     "(🟢/🟡/🔴) بأسبابه المقاسة سطرًا سطرًا وتذييل صدق "
     "ثابت: الحكم من علامات قابلة للقياس فقط، والنظيف "
     "ظاهرياً قد يخفي محتوى ضاراً لا يُرى بلا فتح كامل. "
+    "(31) محلّل رسائل الاحتيال: تحليل محلي خالص لنصّ "
+    "رسالة يلصقه المستخدم — لا يغادر النصّ جهاز البوت "
+    "ولا يُخزَّن ولا تُفتح أي روابط فيه (تُحلَّل ساكناً "
+    "بآلية البند 30 فقط): عائلات علامات هندسة اجتماعية "
+    "بأوزان معلنة في الشيفرة (طلب رمز/كلمة مرور 4، "
+    "ادّعاء جهة رسمية أو مالية 3، إغراء بجائزة 3، دفع "
+    "عبر قناة شخصية 3، ضغط واستعجال 2، دفع لاتصال برقم "
+    "الرسالة 2، ورابط بخداع بنيوي حتى 4) بمعجمين عربي "
+    "وإنجليزي موثّقين، وكل علامة مقتبسة بنصّها الحرفي "
+    "مع شرحها، ودرجة وحكم (🟢/🟡/🔴)، وكتلة «ماذا "
+    "تفعل» ثابتة، وتذييل صدق: علامات لغوية وسلوكية "
+    "فقط — النظيف ليس ضماناً والموسوم ليس إدانة "
+    "نهائية. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -1457,6 +1470,7 @@ MAIN_KB = kb([
     [("🕰️ تسرّب الأرشيف", "archive_leaks")],
     [("🛡️ تقرير الانكشاف الشامل", "exposure_report")],
     [("🔗 كاشف الروابط", "link_check")],
+    [("💬 محلّل الرسائل", "scam_check")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -10656,6 +10670,276 @@ def link_card_lookup(text, **deps):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.22
+# Scam-message analyzer (bot v12.22): the user pastes the TEXT
+# of a suspicious SMS/WhatsApp/email; the analysis is PURELY
+# LOCAL rule-based social-engineering detection — nothing is
+# sent anywhere and no link is ever fetched (links found in
+# the text get only the v12.21 string-level host analysis).
+# Marker families carry documented weights; every fired
+# marker is quoted verbatim with its explanation, and the
+# card ends with a «ماذا تفعل» action block and the standing
+# honesty footer: linguistic/behavioural signs only — a
+# clean-looking message is not a guarantee and a flagged one
+# is not a final conviction.
+
+_SCAM_MAX_TEXT = 4000
+
+# (family id, Arabic label, weight, [(regex, why), ...]).
+# Arabic patterns match the raw text; English ones are
+# case-insensitive. A family contributes its weight ONCE,
+# however many of its markers fire (up to 3 quotes shown).
+_SCAM_FAMILIES = (
+    ("code_request", "🔑 طلب رمز تحقق أو كلمة مرور", 4, (
+        (r"أرسل\s+(?:لنا\s+|إلينا\s+)?(?:(?:رمز|الكود)"
+         r"(?:\s+(?:التحقق|التأكيد))?|كلمة المرور|"
+         r"الرقم السري)",
+         "يطلب إرسال رمز أو سرّ — الجهات الحقيقية لا تطلب "
+         "الرموز الواصلة إليك أبداً"),
+        (r"(?:رمز|كود)\s+(?:التحقق|التأكيد)",
+         "ذكر «رمز التحقق» في سياق طلب — وقود الاحتيال "
+         "الأول لاختراق الحسابات"),
+        (r"شارك\s+(?:الرمز|الكود|كلمة المرور)",
+         "يطلب مشاركة رمز/كلمة مرور"),
+        (r"أدخل\s+(?:رمز|كلمة المرور|الرقم السري)",
+         "يطلب إدخال رمز أو كلمة مرور عبر الرسالة/الرابط"),
+        (r"send\s+(?:us\s+)?(?:the\s+)?(?:code|otp|"
+         r"password|pin)\b",
+         "يطلب إرسال رمز أو كلمة مرور"),
+        (r"verification\s+code|one[- ]time\s+(?:password|"
+         r"code)|\bOTP\b",
+         "يستدعي رموز التحقق لمرة واحدة — لا تُشارك أبداً"),
+    )),
+    ("authority", "🏦 ادّعاء جهة رسمية أو مالية", 3, (
+        (r"نحن\s+(?:من\s+)?(?:بنك|شركة|إدارة|مؤسسة|فريق)",
+         "الرسالة تدّعي أنها جهة رسمية/مالية — الادّعاء "
+         "نصّي ولا يثبت الهوية"),
+        (r"إدارة\s+(?:الجمارك|الأمن|البنك|الحسابات|"
+         r"الاحتيال|المخاطر)",
+         "ينتحل إدارة رسمية (جمارك/أمن/بنك)"),
+        (r"البنك المركزي|وزارة\s+(?:الداخلية|المالية|"
+         r"الصحة|الاتصالات)|شرطة|الجمارك",
+         "يستدعي سلطة رسمية لبثّ الخوف والطاعة"),
+        (r"بنك\s+(?:اليمن|الكريمي|الأمل|التضامن|سبأ|"
+         r"الأهلي|الراجحي|الإنماء|الرياض|قطر)",
+         "يذكر بنكاً بعينه ليبدو رسمياً"),
+        (r"شركة\s+(?:الشحن|أرامكس|الاتصالات)|خدمة العملاء",
+         "ينتحل شركة شحن/اتصالات أو خدمة عملاء"),
+        (r"(?:this is|we are|from)\s+(?:the\s+)?(?:bank|"
+         r"security department|customer service|customs)",
+         "يدّعي بالإنجليزية أنه بنك/جهة رسمية"),
+    )),
+    ("prize", "🎁 إغراء بجائزة أو مال", 3, (
+        (r"ربحت|فزت\s+ب",
+         "وعد فوري بفوز لم تشارك فيه غالباً"),
+        (r"مبروك",
+         "تهنئة بفوز — فاتحة رسائل الجوائز الوهمية "
+         "الكلاسيكية"),
+        (r"جائزة|جوائز|مكافأة نقدية",
+         "يغري بجائزة/مكافأة"),
+        (r"استلم\s+(?:جائزتك|أرباحك|هديتك|المبلغ)",
+         "يدفعك لـ«استلام» مال غير موجود"),
+        (r"السحب\s+(?:الأسبوعي|الشهري|اليومي)",
+         "يستند إلى «سحب» دوري لا دليل عليه"),
+        (r"you\s+(?:have\s+)?won|congratulations|"
+         r"claim\s+your\s+(?:prize|reward)|\bprize\b|"
+         r"lottery",
+         "وعد فوز/جائزة بالإنجليزية"),
+    )),
+    ("payment_channel", "💸 دفع عبر قناة شخصية", 3, (
+        (r"(?:حوّل|حول|أرسل|ادفع)[^.]{0,30}?(?:حساب\s+"
+         r"شخصي|محفظة|حوالة)",
+         "يطلب مالاً إلى حساب شخصي/محفظة/حوالة — الجهات "
+         "الرسمية لا تتقاضى هكذا"),
+        (r"حساب\s+(?:شخصي|باسم\s+\w+)",
+         "حساب باسم شخص لا باسم جهة"),
+        (r"(?:ادفع|دفع|تسديد|سدّد)\s+رسوم",
+         "يطلب «رسوماً» مقدماً — رسوم الإطلاق خدعة "
+         "الجوائز الأولى"),
+        (r"رسوم\s+(?:الإطلاق|الإفراج|التخليص)",
+         "«رسوم إطلاق/إفراج» — لا توجد في أي إجراء حقيقي"),
+        (r"pay\s+(?:a\s+)?(?:fee|fees|charges?)\s+(?:to|"
+         r"via|through)|personal\s+account|western\s+"
+         r"union|money\s?gram",
+         "يطلب رسوماً عبر قناة شخصية/حوالة"),
+    )),
+    ("urgency", "⏰ ضغط واستعجال وتهديد", 2, (
+        (r"سيتم\s+(?:إيقاف|إغلاق|تعليق|تجميد|حظر|إلغاء)"
+         r"\s+(?:حسابك|بطاقتك|خدمتك|رقمك)",
+         "تهديد بإيقاف الحساب — الاستعجال يمنعك من "
+         "التفكير والتحقق"),
+        (r"خلال\s+\d+\s+(?:ساعة|ساعات|يوم|أيام)",
+         "مهلة قصيرة مصطنعة للضغط"),
+        (r"آخر\s+(?:فرصة|تحذير|إنذار|محاولة)",
+         "«آخر فرصة/تحذير» — ضغط نفسي مقصود"),
+        (r"فوراً|فورا|على الفور|تحذير أخير",
+         "استعجال صريح: «فوراً»"),
+        (r"within\s+\d+\s+hours?|account\s+will\s+be\s+"
+         r"(?:closed|suspended|blocked|frozen)|final\s+"
+         r"(?:notice|warning)|act\s+now|\burgent\b|"
+         r"immediately",
+         "تهديد/استعجال بالإنجليزية"),
+    )),
+    ("phone_lure", "📞 دفع للاتصال برقم في الرسالة", 2, (
+        (r"(?:اتصل|راسل|تواصل|راسلنا|اتصل بنا)[^.]{0,30}?"
+         r"\+?\d[\d\s\-]{7,}\d",
+         "يدفعك للاتصال/المراسلة على رقم من الرسالة نفسها "
+         "— أرقام الجهات الحقيقية من موقعها الرسمي فقط"),
+        (r"واتساب[^.]{0,30}?\+?\d[\d\s\-]{7,}\d",
+         "يحوّل التواصل إلى واتساب رقم غريب — قناة "
+         "الاحتيال المفضلة"),
+    )),
+)
+
+_SCAM_URL_RE = re.compile(
+    r"https?://[^\s<>\"'\)\]\}،]+"
+    r"|(?:bit\.ly|tinyurl\.com|cutt\.ly|rb\.gy|t\.co|"
+    r"is\.gd|shorturl\.at|tiny\.cc)/[^\s<>\"'\)\]\}،]+")
+
+# How v12.21 host-deception flags weigh inside a message.
+_SCAM_LINK_WEIGHTS = {"brand_lookalike": 4, "mixed_script": 4,
+                      "at_trick": 4, "ip_literal": 3,
+                      "punycode": 2, "shortener": 2,
+                      "scheme_http": 1}
+
+_SCAM_ACTIONS = (
+    "لا تضغط أي رابط في الرسالة ولا تفتح أي مرفق.",
+    "لا ترسل أي رمز تحقق أو كلمة مرور أو رقم بطاقة — "
+    "البنوك والجهات الحقيقية لا تطلبها بالرسائل أبداً.",
+    "لا تدفع أي «رسوم» لاستلام جائزة أو إطلاق شحنة.",
+    "تحقّق من قناة رسمية مستقلة: افتح تطبيق الجهة أو "
+    "موقعها بكتابة عنوانه بنفسك، أو اتصل برقمها المنشور "
+    "رسمياً — لا بأرقام الرسالة.",
+    "احذف الرسالة وبلّغ عنها في تطبيق المراسلة/البريد.",
+    "إن كنت قد أرسلت رمزاً أو بيانات أو مالاً: تواصل "
+    "مع بنكك فوراً من رقمه الرسمي وغيّر كلمة مرورك "
+    "وفعّل التحقق بخطوتين.",
+)
+
+
+def scam_analyze(text):
+    """Pure local social-engineering analysis of pasted
+    message text -> {score, verdict, families, urls}.
+    Performs NO network access of any kind: links in the
+    text are analyzed as strings only (v12.21 host flags)."""
+    text = (text or "")[:_SCAM_MAX_TEXT]
+    families = []
+    score = 0
+    for fid, label, weight, patterns in _SCAM_FAMILIES:
+        hits = []
+        for pattern, why in patterns:
+            rx = re.compile(pattern, re.IGNORECASE)
+            for m in rx.finditer(text):
+                quote = re.sub(r"\s+", " ",
+                               m.group(0)).strip()
+                if quote and quote not in {
+                        h["quote"] for h in hits}:
+                    hits.append({"quote": quote[:70],
+                                 "why": why})
+                if len(hits) >= 3:
+                    break
+            if len(hits) >= 3:
+                break
+        if hits:
+            families.append({"id": fid, "label": label,
+                             "weight": weight, "hits": hits})
+            score += weight
+    urls = []
+    seen = set()
+    for m in _SCAM_URL_RE.finditer(text):
+        url = m.group(0).rstrip(".,;:!؟?")
+        if url in seen:
+            continue
+        seen.add(url)
+        full = url if url.startswith(
+            ("http://", "https://")) else "https://" + url
+        flags = [f for f in link_url_flags(full)
+                 if f["id"] in _SCAM_LINK_WEIGHTS]
+        urls.append({"url": url, "flags": flags})
+        if len(urls) >= 5:
+            break
+    link_weight = 0
+    for entry in urls:
+        for flag in entry["flags"]:
+            link_weight = max(
+                link_weight,
+                _SCAM_LINK_WEIGHTS.get(flag["id"], 0))
+    if link_weight:
+        families.append({
+            "id": "link_risk", "label": "🔗 رابط بخداع في "
+                                       "بنيته",
+            "weight": link_weight,
+            "hits": [{"quote": entry["url"][:70],
+                      "why": "؛ ".join(
+                          f["text"] for f in entry["flags"])}
+                     for entry in urls if entry["flags"]]})
+        score += link_weight
+    if score >= 7:
+        verdict = "danger"
+    elif score >= 2:
+        verdict = "caution"
+    else:
+        verdict = "ok"
+    return {"score": score, "verdict": verdict,
+            "families": families, "urls": urls}
+
+
+_SCAM_VERDICT_LINES = {
+    "danger": "🔴 الحكم: احتيال مرجّح — لا تتفاعل مع هذه "
+              "الرسالة إطلاقاً",
+    "caution": "🟡 الحكم: علامات اشتباه — تعامل معها "
+               "كاحتيال حتى تتحقق من قناة رسمية",
+    "ok": "🟢 الحكم: لا علامات احتيال ظاهرة في النص",
+}
+
+
+def scam_card_lookup(text):
+    """Instant scam-message card: local marker analysis,
+    quoted evidence, and what to do. Nothing is sent
+    anywhere; the pasted text is never stored or logged."""
+    raw = (text or "").strip()
+    if len(raw) < 10:
+        return ("❌ أرسل نصّ الرسالة المشبوهة كاملاً "
+                "(١٠ أحرف على الأقل).")
+    res = scam_analyze(raw)
+    lines = ["💬 محلّل رسائل الاحتيال",
+             f"درجة العلامات: {res['score']}",
+             _SCAM_VERDICT_LINES[res["verdict"]]]
+    if res["families"]:
+        lines.append("\nالعلامات المرصودة (بالنصّ كما ورد):")
+        for fam in res["families"]:
+            lines.append(f"\n{fam['label']} "
+                         f"(+{fam['weight']}):")
+            for hit in fam["hits"]:
+                lines.append(f"  • «{hit['quote']}» — "
+                             f"{hit['why']}")
+    if res["urls"]:
+        lines.append("\n🔗 روابط وردت في النص (حُلّلت "
+                     "ساكناً فقط — لم تُفتح):")
+        for entry in res["urls"]:
+            if entry["flags"]:
+                lines.append(f"  • {entry['url'][:80]} — "
+                             "علامات في بنيته (انظر أعلاه)")
+            else:
+                lines.append(f"  • {entry['url'][:80]} — "
+                             "لا علامات خداع في بنية الرابط "
+                             "نفسه")
+    elif res["verdict"] != "ok":
+        lines.append("\n(لا روابط في النص — الخداع كله في "
+                     "الكلام نفسه.)")
+    lines.append("\n✅ ماذا تفعل:")
+    for i, action in enumerate(_SCAM_ACTIONS, 1):
+        lines.append(f"  {i}. {action}")
+    lines.append("\nتنبيه ثابت: تحليل علامات لغوية "
+                 "وسلوكية محلي بالكامل — لم يغادر النصّ "
+                 "جهاز البوت ولم يُخزَّن. رسالة نظيفة "
+                 "العلامات ليست ضمان أمان (قد يكون الخداع "
+                 "في المكالمة أو المرفق)، ورسالة موسومة "
+                 "ليست إدانة نهائية لمرسلها — التحقق من "
+                 "قناة رسمية هو الحكم الأخير دائماً.")
+    return "\n".join(lines)
+
+
 TLS_PROMPT = ("🏅 بطاقة TLS عميقة: أرسل اسم المضيف (مثال: "
               "example.com) وسأقيس إعداداته العامة: البروتوكولات "
               "المفعّلة 1.0–1.3، التشفير المتفاوَض، تفاصيل الشهادة "
@@ -10764,6 +11048,17 @@ LINK_PROMPT = ("🔗 كاشف الروابط المشبوهة: أرسل رابط
                "علامات قابلة للقياس فقط: الرابط النظيف "
                "ظاهرياً قد يخفي محتوى ضاراً لا يُرى بلا فتح "
                "كامل.")
+SCAM_PROMPT = ("💬 محلّل رسائل الاحتيال: أرسل نصّ أي رسالة "
+               "مشبوهة وصلك (SMS أو واتساب أو بريد) وسأحلّل "
+               "هندستها الاجتماعية محلياً بالكامل: ادّعاء "
+               "جهات رسمية، ضغط واستعجال، إغراء بجوائز، طلب "
+               "رموز تحقق أو كلمات مرور، دفع عبر حسابات "
+               "شخصية، وروابط بخداع في بنيتها — كل علامة "
+               "مقتبسة بنصّها مع شرحها، ثم «ماذا تفعل» "
+               "خطوة بخطوة.\nالنصّ لا يغادر جهاز البوت ولا "
+               "يُخزَّن ولا تُفتح روابطه أبداً — تحليل "
+               "علامات فقط، والتحقق من قناة رسمية هو الحكم "
+               "الأخير.")
 JWT_PROMPT = ("🎫 محلّل JWT: الصق رمز JWT وسأفكّ ترميزه وأدقّقه "
               "محلياً بالكامل: الخوارزمية والانتهاء وحقول حساسة "
               "الأسماء.\n⚠️ الصق فقط رموز اختبار تخصّك أنت — لا "
@@ -10854,6 +11149,10 @@ def handle_message(msg):
     if text.startswith("/link"):
         STATE[chat_id] = {"step": "link_await_url"}
         send(chat_id, LINK_PROMPT)
+        return
+    if text.startswith("/scam"):
+        STATE[chat_id] = {"step": "scam_await_text"}
+        send(chat_id, SCAM_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -11229,6 +11528,16 @@ def handle_message(msg):
             card = link_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "scam_await_text":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ تحليل علامات الرسالة "
+                      "محلياً…")
+        try:
+            card = scam_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التحليل: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "archive_await_domain":
@@ -11690,6 +11999,9 @@ def handle_callback(cb):
     elif data == "link_check":
         STATE[chat_id] = {"step": "link_await_url"}
         send(chat_id, LINK_PROMPT)
+    elif data == "scam_check":
+        STATE[chat_id] = {"step": "scam_await_text"}
+        send(chat_id, SCAM_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
