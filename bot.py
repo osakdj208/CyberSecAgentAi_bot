@@ -56,7 +56,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.44"
+BOT_VERSION = "v12.45"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -445,6 +445,18 @@ CATALOG_NOTE = (
     "ملخص (أسماء عبر الزمن، أحياء اليوم، أشباح، جهات "
     "إصدار). صورة إحصائية لا فحص، و«أول شهادة» أقدم "
     "ما في السجلّات العامة لا تاريخ الإنشاء الفعلي. "
+    "(41) مواعيد قادمة + خطة الإصلاح: تقويم مواعيد "
+    "حقيقية فقط لنطاق — انتهاء تسجيله من RDAP "
+    "وانتهاء شهادة كل مضيف بقياس TLS فعلي ونهاية "
+    "دعم المنتجات المكشوفة بإصدارات معلنة من "
+    "endoflife.date — مرتبة بالأقرب مع أيام متبقية "
+    "ووسم «انتهى» والمصادر المتعذّرة مسمّاة؛ "
+    "وتقرير الانكشاف نفسه يُختم بـ«خطة إصلاح "
+    "مرتبة»: نتائجه نفسها معاد ترتيبها (الخطورة "
+    "أولاً ثم الجهد الأقل) بجهد تقديري بقاعدة "
+    "معلنة لكل نوع (إبطال مفتاح = فوري، إصلاح "
+    "إعداد = سريع، محتوى/عمليات = متوسط، تقاعد "
+    "بنية = مشروع) وكل خانة موسومة «تقدير». "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -1826,6 +1838,7 @@ MAIN_KB = kb([
     [("🗑️ أرشيف لم يمت", "undead_card")],
     [("⚰️ المقبرة الرقمية", "graveyard_card")],
     [("🏺 شجرة عائلة النطاق", "tree_card")],
+    [("🔮 مواعيد قادمة", "forecast_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -10592,6 +10605,23 @@ def exposure_report(text, deps=None):
         for comp in data["failed_components"]:
             lines.append(f"  • {comp['label']} — "
                          f"{comp['host']}: {comp['error']}")
+    plan = exposure_fix_plan(data["findings"])
+    if plan:
+        lines.append("\n🧾 خطة الإصلاح المرتبة "
+                     "(الترتيب: الخطورة أولاً، ثم الجهد "
+                     "الأقل — والجهد تقدير بقاعدة معلنة "
+                     "لكل نوع نتيجة، لا قياس لوقت أي "
+                     "فريق):")
+        for i, row in enumerate(plan[:_FIX_PLAN_MAX], 1):
+            lines.append(
+                f"  {i}. {row['severity']} "
+                f"{row['title']} — {row['host']} · "
+                f"الجهد التقديري: {row['effort']} "
+                "(تقدير)")
+        extra = len(plan) - _FIX_PLAN_MAX
+        if extra > 0:
+            lines.append(f"  …و{extra} نتيجة أخرى "
+                         "تُرتَّب بنفس القاعدة.")
     lines.append(
         "\nملاحظة: درجة الانكشاف بقواعد معلنة: تبدأ من 100، "
         "وكل نتيجة 🔴 تخصم 10 و🟠 تخصم 5 و🟡 تخصم 2 "
@@ -17565,6 +17595,332 @@ def tree_card_lookup(text, crtsh_entries=None, doh=None):
     return "\n".join(lines)
 
 
+# ===================== Deadline forecast (v12.45) =====================
+# /forecast — «🔮 مواعيد قادمة»: a deadline calendar
+# for a domain assembled ONLY from real dated
+# artifacts: the domain's own expiry from RDAP (the
+# same lookup the domain card uses), per-host
+# certificate expiries from real TLS measurement
+# (full probe for the main host, one light handshake
+# per subdomain — the same split /exposure uses), and
+# end-of-life dates for fingerprinted products WITH
+# publicly exposed versions, from the endoflife.date
+# public API. A product the API does not carry, or
+# whose cycle cannot be matched, is simply absent —
+# never guessed. Sources that fail are named, never
+# silently zeroed.
+
+_FORECAST_EOL_PRODUCTS = (
+    "php", "wordpress", "jquery", "nginx",
+    "apache-http-server", "nodejs", "drupal",
+    "laravel", "python", "django")
+
+
+def _eol_fetch(product):
+    """endoflife.date cycle list for one product ->
+    list, or None when unreachable/not carried."""
+    try:
+        data = _bot_get_json(
+            f"https://endoflife.date/api/{product}.json",
+            timeout=15)
+    except Exception:
+        return None
+    return data if isinstance(data, list) else None
+
+
+def forecast_products(fetched):
+    """[(product, version)] from the tech fingerprint
+    of one fetched page — only products whose version
+    the page itself publicly exposes, mapped to
+    endoflife.date product slugs. Pure."""
+    pairs = []
+
+    def add(product, version):
+        if product in _FORECAST_EOL_PRODUCTS and \
+                all(p != product for p, _ in pairs):
+            pairs.append((product, version))
+
+    for item in tech_detect(fetched):
+        detail = item.get("detail") or ""
+        m = re.search(r"PHP (\d+\.\d+(?:\.\d+)?)", detail)
+        if m:
+            add("php", m.group(1))
+        m = re.search(r"jQuery (\d+\.\d+(?:\.\d+)?)",
+                      detail)
+        if m:
+            add("jquery", m.group(1))
+        m = re.search(r"WordPress (\d+\.\d+(?:\.\d+)?)",
+                      detail)
+        if m:
+            add("wordpress", m.group(1))
+        m = re.search(r"Drupal (\d+\.\d+(?:\.\d+)?)",
+                      detail)
+        if m:
+            add("drupal", m.group(1))
+        m = re.search(r"nginx/(\d+\.\d+(?:\.\d+)?)",
+                      detail)
+        if m:
+            add("nginx", m.group(1))
+        m = re.search(r"Apache/(\d+\.\d+(?:\.\d+)?)",
+                      detail)
+        if m:
+            add("apache-http-server", m.group(1))
+    return pairs
+
+
+def _eol_match(cycles, version):
+    """The endoflife cycle dict for a version: exact
+    major.minor cycle first, then major-only (jQuery
+    publishes major-only cycles). None when no cycle
+    matches — an unmatched version is absent, never
+    approximated to a neighbour."""
+    parts = str(version).split(".")
+    keys = []
+    if len(parts) >= 2:
+        keys.append(parts[0] + "." + parts[1])
+    keys.append(parts[0])
+    for key in keys:
+        for cycle in cycles or []:
+            if str(cycle.get("cycle")) == key:
+                return cycle
+    return None
+
+
+def _forecast_day(value):
+    """A cert not_after (datetime or date) -> date."""
+    if isinstance(value, datetime.datetime):
+        return value.date()
+    if isinstance(value, datetime.date):
+        return value
+    return None
+
+
+def forecast_collect(text, deps=None, today=None):
+    """Structured deadline calendar — the data behind
+    forecast_card_lookup: {ok, domain, today, items,
+    failed} on success; {ok: False, text} otherwise.
+    Items: {kind, label, date, days, ended} — date is
+    None only for a cycle endoflife.date itself marks
+    EOL with no announced date (eol=true): a real
+    'already ended' fact with no inventable day."""
+    deps = deps or {}
+    rdap = deps.get("rdap", _domain_rdap)
+    crtsh_entries = deps.get("crtsh_entries",
+                             _crtsh_entries)
+    tls_probe_fn = deps.get("tls_probe", tls_probe)
+    cert_light = deps.get("cert_light", _cert_light)
+    tech_fetch = deps.get("tech_fetch", _tech_fetch)
+    eol_fetch = deps.get("eol_fetch", _eol_fetch)
+    if today is None:
+        today = datetime.datetime.now(
+            datetime.timezone.utc).date()
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urllib.parse.urlparse(raw).hostname or ""
+    try:
+        domain = validate_host(raw)
+    except ValueError as exc:
+        return {"ok": False, "text": f"❌ {exc}"}
+    items = []
+    failed = []
+
+    def add_item(kind, label, day):
+        items.append({
+            "kind": kind, "label": label, "date": day,
+            "days": (day - today).days,
+            "ended": day < today})
+
+    info = rdap(domain)
+    if info is None:
+        failed.append("RDAP (تاريخ انتهاء النطاق)")
+    elif info.get("expires"):
+        day = _cert_day(info["expires"])
+        if day is not None:
+            add_item("domain",
+                     f"انتهاء تسجيل النطاق {domain}", day)
+    entries = crtsh_entries(domain)
+    if entries is None:
+        failed.append("crt.sh (اكتشاف المضيفات الفرعية)")
+        hosts = [domain]
+    else:
+        hosts, _wildcard = exposure_select_hosts(
+            domain, entries)
+    for host in hosts:
+        if host == domain:
+            probe = tls_probe_fn(host)
+            cert = (probe or {}).get("cert") or {}
+            day = _forecast_day(cert.get("not_after"))
+            if day is None:
+                failed.append(f"شهادة {host} (قياس TLS)")
+            else:
+                add_item("cert",
+                         f"انتهاء شهادة {host}", day)
+        else:
+            cert = cert_light(host)
+            day = _forecast_day((cert or {}).get(
+                "not_after"))
+            if day is None:
+                failed.append(
+                    f"شهادة {host} (مصافحة خفيفة)")
+            else:
+                add_item("cert",
+                         f"انتهاء شهادة {host}", day)
+    try:
+        fetched = tech_fetch("https://" + domain)
+    except Exception:
+        fetched = None
+        failed.append("بصمة التقنيات (مواعيد نهاية الدعم)")
+    if fetched is not None:
+        for product, version in forecast_products(fetched):
+            cycles = eol_fetch(product)
+            if cycles is None:
+                failed.append(f"endoflife.date ({product})")
+                continue
+            cycle = _eol_match(cycles, version)
+            if cycle is None:
+                continue
+            eol = cycle.get("eol")
+            label = (f"نهاية دعم {product} {version} "
+                     f"(دورة {cycle.get('cycle')})")
+            if isinstance(eol, str):
+                day = _cert_day(eol)
+                if day is not None:
+                    add_item("eol", label, day)
+            elif eol is True:
+                items.append({
+                    "kind": "eol",
+                    "label": label +
+                    " — انتهى الدعم (بلا تاريخ معلن)",
+                    "date": None, "days": None,
+                    "ended": True})
+            # eol False -> still supported: no deadline.
+    items.sort(key=lambda it: (
+        it["date"] is not None, it["date"] or today))
+    return {"ok": True, "domain": domain, "today": today,
+            "items": items, "failed": failed}
+
+
+def forecast_card_lookup(text, deps=None, today=None):
+    """Deadline calendar card: every dated artifact
+    for the domain, nearest first, days-left computed
+    against the run date, past dates flagged «انتهى»,
+    unreachable sources named."""
+    res = forecast_collect(text, deps=deps, today=today)
+    if not res["ok"]:
+        return res["text"]
+    domain = res["domain"]
+    lines = [f"🔮 مواعيد قادمة — {domain}",
+             f"  اليوم: {res['today']}"]
+    if not res["items"]:
+        lines.append("\n📭 لا مواعيد معروفة: لم يُعثر "
+                     "على تواريخ انتهاء أو نهاية دعم "
+                     "قابلة للقراءة من المصادر العامة "
+                     "لهذا النطاق في هذه الزيارة.")
+    else:
+        lines.append(f"\n📅 {len(res['items'])} موعداً "
+                     "مرتباً بالأقرب:")
+        for it in res["items"]:
+            if it["date"] is None:
+                lines.append(f"  ⛔ {it['label']}")
+            elif it["ended"]:
+                lines.append(
+                    f"  ⛔ {it['date']} — انتهى منذ "
+                    f"{-it['days']} يوماً: {it['label']}")
+            elif it["days"] == 0:
+                lines.append(
+                    f"  🔴 {it['date']} — اليوم: "
+                    f"{it['label']}")
+            else:
+                lines.append(
+                    f"  ⏰ {it['date']} — بعد "
+                    f"{it['days']} يوماً: {it['label']}")
+    if res["failed"]:
+        lines.append("\n⚠️ مصادر تعذّرت (لم تُخمَّن "
+                     "تواريخها):")
+        for name in res["failed"]:
+            lines.append(f"  • {name}")
+    lines.append("\nملاحظة الصدق: كل تاريخ هنا من "
+                 "مصدره العام لحظة الطلب (RDAP لتسجيل "
+                 "النطاق، قياس TLS فعلي للشهادات، "
+                 "وendoflife.date لنهاية الدعم) — لا "
+                 "تاريخ يُخمَّن: منتج لا يحمله المصدر أو "
+                 "إصدار لا تُطابق دورته غائب بصمت، "
+                 "والمصدر المتعذّر مسمّى أعلاه لا "
+                 "مُصفَّر.")
+    return "\n".join(lines)
+
+
+# ===================== Fix plan (v12.45) =====================
+# «🧾 خطة الإصلاح المرتبة»: a closing section of the
+# /exposure report that re-orders the report's OWN
+# scored findings (severity desc, then effort asc).
+# Effort is a RULE-BASED ESTIMATE per finding category
+# from this documented table — labelled «تقدير» on
+# every row, never a measurement of anyone's team:
+#   فوري  — revoke/rotate a leaked key or purge a
+#           secret-bearing hostname: minutes, no
+#           deployment judgement call.
+#   سريع  — a configuration fix: close an exposed
+#           file/bucket, claim or remove a dangling
+#           record, set a header, renew/automate a
+#           certificate, fix a DNS record.
+#   متوسط — a content/process fix across systems:
+#           mail authentication, archive removal
+#           requests, rotating what GitHub indexed,
+#           patching a known CVE, delisting.
+#   مشروع — retirement work: killing a twin or a
+#           zombie API generation, cleaning internal
+#           names out of certificates — planning,
+#           coordination, a project.
+# Unknown categories default to «متوسط».
+
+_FIX_EFFORT_BY_CATEGORY = {
+    "secrets": "فوري", "hostnames": "فوري",
+    "exposed": "سريع", "buckets": "سريع",
+    "takeover": "سريع", "shadows": "سريع",
+    "headers": "سريع", "tls": "سريع",
+    "dnssec": "سريع", "dnsmx": "سريع",
+    "errors": "سريع",
+    "email": "متوسط", "archive": "متوسط",
+    "undead": "متوسط", "ghleaks": "متوسط",
+    "cve": "متوسط", "reputation": "متوسط",
+    "apimap": "متوسط",
+    "twins": "مشروع", "zombie": "مشروع",
+    "certnames": "مشروع",
+}
+_FIX_EFFORT_DEFAULT = "متوسط"
+_FIX_EFFORT_ORDER = {"فوري": 0, "سريع": 1, "متوسط": 2,
+                     "مشروع": 3}
+_FIX_PLAN_MAX = 30
+
+
+def exposure_fix_plan(findings):
+    """The scored findings (HIGH/MED/LOW only — INFO
+    never enters a fix plan) re-ordered by (severity
+    desc, effort asc, original order). Findings are
+    never altered: each row is a fresh dict carrying
+    the original fields plus the 'effort' estimate.
+    Pure function."""
+    rows = []
+    for idx, f in enumerate(findings or []):
+        if f.get("severity") not in (_SEV_HIGH, _SEV_MED,
+                                     _SEV_LOW):
+            continue
+        effort = _FIX_EFFORT_BY_CATEGORY.get(
+            f.get("category"), _FIX_EFFORT_DEFAULT)
+        rows.append({
+            "severity": f["severity"],
+            "title": f["title"], "host": f["host"],
+            "category": f["category"],
+            "effort": effort, "_idx": idx})
+    rows.sort(key=lambda r: (
+        _SEV_RANK[r["severity"]],
+        _FIX_EFFORT_ORDER[r["effort"]], r["_idx"]))
+    for r in rows:
+        r.pop("_idx", None)
+    return rows
+
+
 UNDEAD_PROMPT = ("🗑️ أرشيف لم يمت: أرسل اسم النطاق "
                  "(مثال: example.com) وسأبحث في أرشيف "
                  "الإنترنت عن روابطه المؤرشفة من "
@@ -17624,6 +17980,21 @@ TREE_PROMPT = ("🏺 شجرة عائلة النطاق: أرسل اسم "
                "لا فحص: لا اتصال بأي خادم، و«أول "
                "شهادة» أقدم ما في السجلّات العامة "
                "لا تاريخ إنشاء الاسم الفعلي.")
+FORECAST_PROMPT = ("🔮 مواعيد قادمة: أرسل اسم "
+                   "النطاق (مثال: example.com) "
+                   "وسأجمع مواعيده الحقيقية في "
+                   "تقويم واحد مرتب بالأقرب: "
+                   "انتهاء تسجيل النطاق من RDAP، "
+                   "وانتهاء شهادة كل مضيف بقياس "
+                   "TLS فعلي (الرئيسي بقياس كامل "
+                   "والفرعية بمصافحة خفيفة)، "
+                   "ونهاية دعم المنتجات المكشوفة "
+                   "بإصدارات معلنة علناً من "
+                   "endoflife.date — مع عدد الأيام "
+                   "المتبقية ووسم ما انتهى.\nلا "
+                   "تاريخ يُخمَّن: منتج لا يحمله "
+                   "المصدر غائب، والمصدر المتعذّر "
+                   "مسمّى لا مُصفَّر.")
 APIMAP_PROMPT = ("🗺️ خريطة واجهات API: أرسل اسم النطاق "
                  "أو رابط الصفحة (مثال: example.com) وسأنقّب "
                  "الكود الذي يخدّمه الموقع نفسه علناً — "
@@ -17827,6 +18198,10 @@ def handle_message(msg):
     if text.startswith("/tree"):
         STATE[chat_id] = {"step": "tree_await_domain"}
         send(chat_id, TREE_PROMPT)
+        return
+    if text.startswith("/forecast"):
+        STATE[chat_id] = {"step": "forecast_await_domain"}
+        send(chat_id, FORECAST_PROMPT)
         return
     if text.startswith("/zombie"):
         STATE[chat_id] = {"step": "zombie_await_domain"}
@@ -18336,6 +18711,17 @@ def handle_message(msg):
                       "في DNS…")
         try:
             card = ghostcerts_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "forecast_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ جمع المواعيد الحقيقية: "
+                      "تسجيل النطاق وشهادات المضيفات "
+                      "ومواعيد نهاية الدعم…")
+        try:
+            card = forecast_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
@@ -18923,6 +19309,9 @@ def handle_callback(cb):
     elif data == "tree_card":
         STATE[chat_id] = {"step": "tree_await_domain"}
         send(chat_id, TREE_PROMPT)
+    elif data == "forecast_card":
+        STATE[chat_id] = {"step": "forecast_await_domain"}
+        send(chat_id, FORECAST_PROMPT)
     elif data == "zombie_card":
         STATE[chat_id] = {"step": "zombie_await_domain"}
         send(chat_id, ZOMBIE_PROMPT)
