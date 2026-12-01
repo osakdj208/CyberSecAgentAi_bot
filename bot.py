@@ -56,7 +56,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.36"
+BOT_VERSION = "v12.37"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -886,6 +886,22 @@ def run_approved_origin_scan(req):
     }, permit=permit, timeout=1500 if deep else 900)
 
 
+def _attach_gated_trio(result, target):
+    """v12.37: the gated trio rides the admin-approved
+    flows only — his signed approval is the
+    authorization. Best-effort but honest: a failure
+    attaches an explicit not-ok marker so the report
+    says the trio could not run instead of silently
+    omitting it; a non-dict engine result is left
+    untouched."""
+    if not isinstance(result, dict):
+        return
+    try:
+        result["gated_trio"] = gated_trio_collect(target)
+    except Exception:
+        result["gated_trio"] = {"ok": False, "host": target}
+
+
 def run_approved_web_scan(req):
     ips = resolve_host_ips(req["ip"])
     permit = create_web_permit(req["ip"], ips, req["id"],
@@ -893,7 +909,7 @@ def run_approved_web_scan(req):
     deep = bool(req.get("deep"))
     cookie = AUTH_SECRETS.pop(req["id"], None)  # one-shot: dropped at use
     pass_pair = PASS_SECRETS.pop(req["id"], None)
-    return engine_call("POST", "/scans/web", body={
+    result = engine_call("POST", "/scans/web", body={
         "target_host": req["ip"],
         "authorization_reference": req["auth_ref"],
         "confirm_authorized": True,
@@ -902,6 +918,8 @@ def run_approved_web_scan(req):
         "pass_header_name": pass_pair[0] if pass_pair else None,
         "pass_header_value": pass_pair[1] if pass_pair else None,
     }, permit=permit, timeout=1500 if deep else 900)
+    _attach_gated_trio(result, req["ip"])
+    return result
 
 
 def create_full_permit(host: str, ips, request_id: str, expires_ms: int) -> str:
@@ -924,13 +942,15 @@ def run_approved_full_scan(req):
     permit = create_full_permit(req["ip"], ips, req["id"],
                                 int(time.time() * 1000) + PERMIT_TTL_MS)
     pass_pair = PASS_SECRETS.pop(req["id"], None)  # one-shot, as web/origin
-    return engine_call("POST", "/scans/full", body={
+    result = engine_call("POST", "/scans/full", body={
         "target_host": req["ip"],
         "authorization_reference": req["auth_ref"],
         "confirm_authorized": True,
         "pass_header_name": pass_pair[0] if pass_pair else None,
         "pass_header_value": pass_pair[1] if pass_pair else None,
     }, permit=permit, timeout=1800)
+    _attach_gated_trio(result, req["ip"])
+    return result
 
 
 def parse_store_link(text):
@@ -1253,6 +1273,10 @@ def format_web_report(req, result, origin_ip=None) -> str:
     if origin_ip:
         lines.append("ملاحظة: طبقات الويب أعلاه كما يخدمها الخادم الأصلي مباشرة؛ "
                      "ولفحص منافذ وخدمات نفس الخادم استخدم «طلب فحص جديد» على عنوان الأصل.")
+    trio_section = format_gated_trio_section(
+        result.get("gated_trio"))
+    if trio_section:
+        lines.append(trio_section)
     lines.append("\nالحدود: كشف فقط بقوالب مقيدة (بلا استغلال ولا وسوم اقتحامية)، "
                  "ونتائج الماسح تقارير أولية يراجعها الأدمن قبل أي إجراء.")
     return "\n".join(lines)
@@ -1514,6 +1538,10 @@ def format_full_report(req, result) -> str:
     else:
         bounds_txt = ("حتى 10 مضيفين تُقاس طبقاتهم، 3 منهم بفحص Nuclei "
                       "كامل، و4 عناوين بفحص منافذ")
+    trio_section = format_gated_trio_section(
+        result.get("gated_trio"))
+    if trio_section:
+        lines.append(trio_section)
     lines.append("\nالحدود: اكتشاف ساكن (شهادات + كلمات شائعة محلولة فعلياً)، "
                  f"حدود معلنة: {bounds_txt} — والمتجاوز يُعلن متخطّى لا يُحذف "
                  "بصمت. تدقيق DNS العميق يجرّب نقل المنطقة من خوادم أسماء "
@@ -14975,6 +15003,346 @@ def internal_cert_names(entries):
             if name and _is_internal_name(name):
                 names.add(name)
     return sorted(names)
+
+
+# ---------------------------------------------------------------- v12.37
+# The gated trio (bot v12.37): three ACTIVE checks
+# that run ONLY inside the admin-approved assessment
+# flows — his signed approval is the authorization,
+# so they are deliberately NOT ungated buttons: the
+# public cards stay measurement-only. (1) GraphQL
+# introspection: a standard introspection POST; a
+# full __schema answer is reported as counts only
+# (types/queries/mutations) — the schema itself is
+# never dumped into the report. (2) Open redirect:
+# redirect-shaped parameters found on the homepage's
+# own links are re-requested with the value replaced
+# by a marker URL on example.com, following NOTHING —
+# only the Location header is judged. (3) Credentialed
+# CORS deepening: beyond the /headers card's simple
+# GET reflection, the gated flow also probes the
+# first API endpoint the API map found and sends an
+# OPTIONS preflight; 🔴 only when an arbitrary origin
+# is reflected together with Allow-Credentials: true
+# (headers only — no cookie is ever sent or read).
+# CACHE POISONING IS DELIBERATELY NOT IMPLEMENTED:
+# the only conclusive detection writes an
+# attacker-chosen marker response into a shared
+# cache and proves it by having a second, clean
+# request served that response — i.e. the check
+# itself would store content that third parties may
+# then receive. Reflection-only variants prove
+# nothing (a reflected header is not a poisoned
+# cache). A detection that must harm to prove itself
+# is not a measurement; documented drop, per the
+# group's honesty doctrine.
+
+_GRAPHQL_INTROSPECTION = {
+    "query": "query HarisIntrospection { __schema { "
+             "queryType { name } mutationType { name } "
+             "types { name } } }"}
+_REDIRECT_PARAMS = {
+    "url", "next", "redirect", "redirect_url",
+    "redirect_uri", "return", "returnurl", "return_url",
+    "target", "dest", "destination", "continue", "goto",
+    "link", "u", "out", "to"}
+_REDIRECT_MARKER = "https://example.com/haris-marker"
+_TRIO_ORIGIN = "https://evil.haris-probe.example"
+_TRIO_MAX_REDIRECT = 5
+
+
+class _TrioNoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers,
+                         newurl):
+        return None
+
+
+def _trio_request(url, method="GET", data=None,
+                  headers=None):
+    """One bounded request that NEVER follows redirects
+    -> {status, headers (lower->[values]), body,
+    final_url} or None on transport failure."""
+    req = urllib.request.Request(url, data=data,
+                                 method=method)
+    req.add_header("User-Agent", _BROWSER_UA)
+    for key, value in (headers or {}).items():
+        req.add_header(key, value)
+    opener = urllib.request.build_opener(_TrioNoRedirect)
+
+    def read_out(resp):
+        body = resp.read(262144)
+        hdrs = {}
+        for key, value in resp.headers.items():
+            hdrs.setdefault(key.lower(), []).append(value)
+        return {"status": resp.status, "headers": hdrs,
+                "body": body, "final_url": resp.geturl()}
+
+    try:
+        with opener.open(req, timeout=12) as resp:
+            return read_out(resp)
+    except urllib.error.HTTPError as err:
+        try:
+            return read_out(err)
+        except Exception:
+            return None
+    except Exception:
+        return None
+
+
+def _trio_graphql(base, api_paths, post):
+    """Introspection probe -> {state: open/refused/
+    absent, ...}. Counts only; schema never stored."""
+    candidates = []
+    for path in api_paths or []:
+        if "graphql" in path and path not in candidates:
+            candidates.append(path)
+    if "/graphql" not in candidates:
+        candidates.append("/graphql")
+    answered = False
+    for path in candidates[:2]:
+        resp = post(base + path)
+        if resp is None:
+            continue
+        if resp["status"] != 404:
+            answered = True
+        try:
+            data = json.loads(resp["body"])
+        except Exception:
+            data = None
+        schema = None
+        if isinstance(data, dict):
+            inner = data.get("data")
+            if isinstance(inner, dict):
+                schema = inner.get("__schema")
+        if isinstance(schema, dict):
+            types = schema.get("types") or []
+            return {"state": "open", "path": path,
+                    "types": len(types),
+                    "query": bool(schema.get("queryType")),
+                    "mutation": bool(
+                        schema.get("mutationType"))}
+    return {"state": "refused" if answered else "absent",
+            "tried": candidates[:2]}
+
+
+def _trio_redirect_candidates(home_url, links):
+    """(param, url-with-marker) pairs from the
+    homepage's own same-host links, <= the cap."""
+    out = []
+    home_host = urllib.parse.urlparse(home_url).netloc
+    for link in links or []:
+        absolute = urllib.parse.urljoin(home_url, link)
+        parts = urllib.parse.urlparse(absolute)
+        if parts.netloc != home_host or not parts.query:
+            continue
+        pairs = urllib.parse.parse_qsl(parts.query,
+                                       keep_blank_values=True)
+        for key, _value in pairs:
+            if key.lower() not in _REDIRECT_PARAMS:
+                continue
+            new_pairs = [(k, _REDIRECT_MARKER if k == key
+                          else v) for k, v in pairs]
+            new_url = urllib.parse.urlunparse(parts._replace(
+                query=urllib.parse.urlencode(new_pairs)))
+            out.append((key, new_url))
+            if len(out) >= _TRIO_MAX_REDIRECT:
+                return out
+    return out
+
+
+def _trio_open_redirect(candidates, fetch):
+    """Judge ONLY the Location header; never follow."""
+    for param, url in candidates:
+        resp = fetch(url)
+        if not resp or resp["status"] not in (301, 302, 303,
+                                              307, 308):
+            continue
+        location = (resp["headers"].get("location")
+                    or [""])[0]
+        if urllib.parse.urlparse(location).hostname == \
+                "example.com":
+            return {"param": param, "location": location}
+    return None
+
+
+def _trio_cors_verdict(resp):
+    if not resp:
+        return None
+    acao = (resp["headers"].get(
+        "access-control-allow-origin") or [""])[0].strip()
+    acac = (resp["headers"].get(
+        "access-control-allow-credentials")
+        or [""])[0].strip().lower()
+    if acao == _TRIO_ORIGIN and acac == "true":
+        return "critical"
+    if acao == _TRIO_ORIGIN:
+        return "reflected"
+    if acao == "*" and acac == "true":
+        return "wildcard_credentials"
+    return None
+
+
+def _trio_cors(url, fetch, options):
+    """GET-with-Origin + OPTIONS preflight on one URL
+    -> worst verdict found (or None)."""
+    verdicts = []
+    got = fetch(url, headers={"Origin": _TRIO_ORIGIN})
+    verdicts.append(_trio_cors_verdict(got))
+    pre = options(url, headers={
+        "Origin": _TRIO_ORIGIN,
+        "Access-Control-Request-Method": "GET"})
+    verdicts.append(_trio_cors_verdict(pre))
+    for worst in ("critical", "reflected",
+                  "wildcard_credentials"):
+        if worst in verdicts:
+            return worst
+    return None
+
+
+def gated_trio_collect(host, request=None, page_fetch=None):
+    """The gated trio against one approved target ->
+    {graphql, redirect, redirect_checked, cors:
+    [{where, verdict}], home_ok}. All transports
+    injectable; failures land as honest states, never
+    exceptions."""
+    request = request or _trio_request
+    page_fetch = page_fetch or _secrets_fetch
+
+    def get(url, headers=None):
+        return request(url, headers=headers)
+
+    def post(url):
+        return request(
+            url, method="POST",
+            data=json.dumps(
+                _GRAPHQL_INTROSPECTION).encode(),
+            headers={"Content-Type": "application/json"})
+
+    def options(url, headers=None):
+        return request(url, method="OPTIONS",
+                       headers=headers)
+
+    base = None
+    home = None
+    for scheme in ("https", "http"):
+        candidate = f"{scheme}://{host}"
+        home = get(candidate + "/")
+        if home is not None:
+            base = candidate
+            break
+    if base is None:
+        return {"ok": False, "host": host}
+    # API map for a discovered graphql path / API
+    # endpoint (existing v12.29 collect, page fetches
+    # only — it never requests the endpoints itself).
+    api_paths = []
+    try:
+        api = apimap_collect(host, fetch=page_fetch)
+        if api.get("ok"):
+            api_paths = [item["path"]
+                         for item in api["endpoints"]]
+    except Exception:
+        api_paths = []
+    graphql = _trio_graphql(base, api_paths, post)
+    # redirect candidates from the homepage's links
+    candidates = []
+    try:
+        page = page_fetch(base + "/")
+        body = page.get("body") or ""
+        if isinstance(body, bytes):
+            body = body.decode("utf-8", "replace")
+        _forms, links = _csrf_parse_page(body)
+        candidates = _trio_redirect_candidates(
+            page.get("final_url") or (base + "/"), links)
+    except Exception:
+        candidates = []
+    redirect = _trio_open_redirect(candidates, get)
+    # credentialed CORS: homepage + first API endpoint
+    cors_targets = [("الصفحة الرئيسية", base + "/")]
+    if api_paths:
+        cors_targets.append(
+            ("نقطة API من الخريطة", base + api_paths[0]))
+    cors = []
+    for where, url in cors_targets:
+        verdict = _trio_cors(url, get, options)
+        if verdict:
+            cors.append({"where": where, "verdict": verdict,
+                         "url": url})
+    return {"ok": True, "host": host, "base": base,
+            "graphql": graphql, "redirect": redirect,
+            "redirect_checked": len(candidates),
+            "cors": cors}
+
+
+def format_gated_trio_section(trio):
+    """The trio's report section (gated outputs only).
+    Empty string when there is nothing to render."""
+    if not trio:
+        return ""
+    lines = ["\n🎯 ثلاثي البوابة — فحوص نشطة داخل "
+             "التقييم المعتمد فقط (ليست أزراراً عامة):"]
+    if not trio.get("ok"):
+        lines.append("  تعذّر تنفيذ الثلاثي على هذا "
+                     "الهدف (المضيف لم يُجب).")
+        return "\n".join(lines)
+    gql = trio["graphql"]
+    if gql["state"] == "open":
+        lines.append(
+            f"  🟠 GraphQL: الاستبطان مفتوح عند "
+            f"{gql['path']} — المخطط الكامل متاح لأي "
+            f"زائر ({gql['types']} نوعاً"
+            + ("، استعلامات" if gql["query"] else "")
+            + (" وطفرات" if gql["mutation"] else "")
+            + "). أغلق introspection في الإنتاج أو "
+              "قيّده بالمصادقة.")
+    elif gql["state"] == "refused":
+        lines.append("  ✅ GraphQL: النقطة موجودة لكن "
+                     "الاستبطان مرفوض/مقيد.")
+    else:
+        lines.append("  ✅ GraphQL: لا نقطة GraphQL "
+                     "مجيبة على المسارات المفحوصة.")
+    redir = trio["redirect"]
+    if redir:
+        lines.append(
+            f"  🟠 إعادة توجيه مفتوحة محتملة: المعامل "
+            f"«{redir['param']}» يوجّه إلى نطاق خارجي "
+            f"({redir['location']}) — حُكم على ترويسة "
+            "Location فقط ولم تُتبَع الإعادة.")
+    else:
+        lines.append(
+            f"  ✅ إعادة التوجيه: لا توجيه خارجي في "
+            f"{trio['redirect_checked']} معاملاً "
+            "مشبوه الشكل فُحص من روابط الصفحة.")
+    if trio["cors"]:
+        for item in trio["cors"]:
+            if item["verdict"] == "critical":
+                lines.append(
+                    f"  🔴 CORS باعتماد: {item['where']} "
+                    "تعكس أي Origin مع "
+                    "Access-Control-Allow-Credentials: "
+                    "true — مواقع خبيثة تستطيع قراءة "
+                    "ردود مصادق عليها باسم الزائر.")
+            elif item["verdict"] == "reflected":
+                lines.append(
+                    f"  🟡 CORS: {item['where']} تعكس أي "
+                    "Origin (بلا اعتماد) — راجع قائمة "
+                    "الأصول المسموحة.")
+            else:
+                lines.append(
+                    f"  🟡 CORS: {item['where']} تجمع "
+                    "‎*‎ مع Allow-Credentials — "
+                    "المتصفحات ترفض التركيبة، لكنها "
+                    "إعداد يستحق التصحيح.")
+    else:
+        lines.append("  ✅ CORS العميق: لا انعكاس أصل "
+                     "باعتماد في الأسطح المفحوصة "
+                     "(رئيسية + أول نقطة API + "
+                     "preflight).")
+    lines.append("  ملاحظة: تسميم الكاش ليس ضمن "
+                 "الثلاثي بقرار موثّق — إثباته "
+                 "الحاسم يقتضي تخزين محتوى مختار في "
+                 "كاش مشترك قد يصل لغيرك، فلا يُنفَّذ.")
+    return "\n".join(lines)
 
 
 CSRF_PROMPT = ("🛡️ تدقيق CSRF والجلسات: أرسل اسم النطاق "
