@@ -277,7 +277,7 @@ class ExposureSectionTest(unittest.TestCase):
 
 class WiringTest(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.52")
+        self.assertEqual(bot.BOT_VERSION, "v12.53")
 
     def test_button_and_prompt(self):
         datas = [b["callback_data"]
