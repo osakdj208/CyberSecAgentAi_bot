@@ -55,7 +55,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.29"
+BOT_VERSION = "v12.30"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1688,6 +1688,7 @@ MAIN_KB = kb([
     [("📋 صيد مواقع اللصق", "pastes_card")],
     [("📦 حزم العلامة", "packages_card")],
     [("🗺️ خريطة واجهات API", "apimap_card")],
+    [("👯 التوائم المكشوفة", "twins_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -8436,7 +8437,7 @@ _EXPOSURE_CATEGORY_CAPS = {"secrets": 40, "exposed": 40,
                            "archive": 20, "tls": 20, "email": 20,
                            "takeover": 30, "reputation": 20,
                            "errors": 20, "buckets": 20,
-                           "apimap": 20}
+                           "apimap": 20, "twins": 20}
 _EXPOSURE_CATEGORY_LABELS = {
     "secrets": "كشف المفاتيح", "exposed": "الملفات المكشوفة",
     "headers": "الترويسات وCORS/CSP", "ghleaks": "تسرّبات GitHub",
@@ -8449,6 +8450,7 @@ _EXPOSURE_CATEGORY_LABELS = {
     "takeover": "الاستيلاء على النطاقات الفرعية",
     "buckets": "الدلاء السحابية المكشوفة",
     "apimap": "خريطة واجهات API",
+    "twins": "التوائم المكشوفة",
     "dnssec": "أسرار DNS وانتهاء الشهادات",
     "reputation": "سمعة النطاق في قوائم الحظر"}
 _EXPOSURE_HOST_PRIORITY = (
@@ -9297,6 +9299,70 @@ def exposure_build(domain, deps=None):
                         "وتفويض مناسبين قبل الاعتماد عليها "
                         "— الوسم تنبيه مراجعة بالاسم فقط، "
                         "لا حكم ثغرة.")
+
+    # weak twins (v12.30, main domain): CT siblings with
+    # non-production names, header-posture comparison
+    # against the production host. Reuses the entries
+    # already fetched for discovery — no second crt.sh
+    # query. Suite differences ride LOW; auth-signal-only
+    # differences and silent twins ride as INFO/notes.
+    if over_budget():
+        note_component("twins", host, False, budget_error)
+    elif discovery_failed:
+        note_component("twins", host, False,
+                       "تعذّر الاستعلام من crt.sh")
+    else:
+        try:
+            tres = twins_collect(
+                domain,
+                crtsh_entries=lambda d: entries,
+                fetch=deps.get("headers_fetch"))
+        except Exception as exc:
+            tres = {"ok": False,
+                    "error": type(exc).__name__}
+        if not tres.get("ok"):
+            note_component("twins", host, False,
+                           "تعذّبت زيارة المضيف الإنتاجي")
+        else:
+            tnotes = [
+                f"وُجد {tres['twins_total']} توأم بأسماء "
+                "غير إنتاجية في سجلّات الشهادات"]
+            silent = [t for t in tres["twins"]
+                      if not t["reachable"]]
+            for t in silent:
+                tnotes.append(
+                    f"التوأم {t['host']}: موجود في "
+                    "الشهادات، لا يردّ حالياً")
+            note_component("twins", host, True,
+                           notes=tnotes)
+            for t in tres["twins"]:
+                if not t["reachable"] or not t["diffs"]:
+                    continue
+                suite_missing = [d["label"]
+                                 for d in t["diffs"]
+                                 if d["kind"] == "suite"]
+                detail = "؛ ".join(d["text"]
+                                   for d in t["diffs"])
+                if suite_missing:
+                    add_finding(
+                        "twins", host, _SEV_LOW,
+                        f"توأم بحماية أضعف من الإنتاجي: "
+                        f"{t['host']}",
+                        "مقارنة ترويسات الصفحة الرئيسية",
+                        detail,
+                        "راجع نشر هذا التوأم علناً: بيئة "
+                        "غير إنتاجية مكشوفة يجب أن تحمل "
+                        "حماية الإنتاج نفسها على الأقل أو "
+                        "تُقيَّد بمصادقة/شبكة خاصة.")
+                else:
+                    add_finding(
+                        "twins", host, _SEV_INFO,
+                        f"توأم يختلف عن الإنتاجي في إشارات "
+                        f"الباب: {t['host']}",
+                        "مقارنة ترويسات الصفحة الرئيسية",
+                        detail,
+                        "راجع اختلاف إشارات المصادقة/"
+                        "الجلسة بين التوأم والإنتاجي.")
 
     # DNS TXT secrets + certificate expiry (v12.15)
     if over_budget():
@@ -12883,6 +12949,247 @@ def apimap_card_lookup(text):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.30
+# Weak twins (bot v12.30): sibling hosts whose names mark
+# them as non-production (dev/staging/test/…) discovered
+# from certificate transparency — the same crt.sh
+# collection the exposure report uses. For each twin
+# (<=8) the bot fetches its homepage HEADERS ONLY (the
+# /headers fetcher, one polite GET) and compares the
+# protection suite the headers card audits (CSP, HSTS,
+# X-Frame-Options, X-Content-Type-Options,
+# Referrer-Policy, Permissions-Policy, COOP, CORP) plus
+# two auth-ish signals (WWW-Authenticate presence,
+# Set-Cookie presence) against the production host (the
+# domain itself). Verdicts are comparative facts to
+# review — «التوأم X بلا CSP بينما الإنتاجي يفرضها» —
+# never a breach claim. A twin that does not answer is
+# listed as «موجود في الشهادات، لا يردّ». The marker
+# set is documented here and in the README: a name is a
+# twin when ANY of its labels (relative to the domain)
+# is a marker, or its first label carries a marker as a
+# hyphen-separated part (dev-api, api-dev, admin-dev).
+
+_TWINS_MARKERS = ("dev", "dev1", "dev2", "staging",
+                  "stage", "test", "testing", "beta",
+                  "alpha", "qa", "uat", "demo", "preview",
+                  "sandbox", "old", "backup")
+_TWINS_MAX = 8
+_TWINS_SUITE = (
+    ("content-security-policy", "CSP"),
+    ("strict-transport-security", "HSTS"),
+    ("x-frame-options", "X-Frame-Options"),
+    ("x-content-type-options", "X-Content-Type-Options"),
+    ("referrer-policy", "Referrer-Policy"),
+    ("permissions-policy", "Permissions-Policy"),
+    ("cross-origin-opener-policy", "COOP"),
+    ("cross-origin-resource-policy", "CORP"))
+
+
+def _twins_marker(name, domain):
+    """The twin marker a name carries -> marker string or
+    None. Any relative label equal to a marker counts;
+    the first label also counts when a hyphen part is a
+    marker (dev-api / api-dev)."""
+    if name == domain or not name.endswith("." + domain):
+        return None
+    rel = name[: -(len(domain) + 1)]
+    labels = rel.split(".")
+    for label in labels:
+        if label in _TWINS_MARKERS:
+            return label
+    for part in labels[0].split("-"):
+        if part in _TWINS_MARKERS:
+            return part
+    return None
+
+
+def twins_derive(domain, entries):
+    """(twins, production) from raw crt.sh entries:
+    twins = [{host, marker}] sorted by name; production
+    = the domain plus every non-twin discovered name."""
+    names = set()
+    for entry in entries or []:
+        raw_names = []
+        name_value = entry.get("name_value") or ""
+        raw_names.extend(str(name_value).splitlines())
+        if entry.get("common_name"):
+            raw_names.append(str(entry["common_name"]))
+        for name in raw_names:
+            name = name.strip().lower().rstrip(".")
+            if name.startswith("*."):
+                name = name[2:]
+            if not name:
+                continue
+            if name != domain and \
+                    not name.endswith("." + domain):
+                continue
+            try:
+                validate_host(name)
+            except ValueError:
+                continue
+            names.add(name)
+    twins = []
+    production = []
+    for name in sorted(names):
+        marker = _twins_marker(name, domain)
+        if marker:
+            twins.append({"host": name, "marker": marker})
+        else:
+            production.append(name)
+    if domain not in production:
+        production.insert(0, domain)
+    return twins, production
+
+
+def twins_compare(prod_headers, twin_headers):
+    """Comparative differences between the production
+    host's headers and a twin's -> list of Arabic fact
+    strings. Only PRESENCE is compared (the headers
+    card owns value-level grading); the suite is the
+    one the headers card audits, plus the two auth-ish
+    signals."""
+    diffs = []
+    for key, label in _TWINS_SUITE:
+        prod_has = bool(prod_headers.get(key))
+        twin_has = bool(twin_headers.get(key))
+        if prod_has and not twin_has:
+            diffs.append({"kind": "suite", "label": label,
+                          "text": f"بلا {label} بينما "
+                                  "الإنتاجي يفرضها"})
+        elif twin_has and not prod_has:
+            diffs.append({"kind": "suite", "label": label,
+                          "text": f"يفرض {label} بينما "
+                                  "الإنتاجي لا يفرضها"})
+    prod_auth = bool(prod_headers.get("www-authenticate"))
+    twin_auth = bool(twin_headers.get("www-authenticate"))
+    if prod_auth and not twin_auth:
+        diffs.append({"kind": "auth", "label": "مصادقة",
+                      "text": "الإنتاجي يطلب مصادقة عند "
+                              "الباب (WWW-Authenticate) "
+                              "والتوأم لا يطلبها"})
+    elif twin_auth and not prod_auth:
+        diffs.append({"kind": "auth", "label": "مصادقة",
+                      "text": "التوأم يطلب مصادقة عند "
+                              "الباب (WWW-Authenticate) "
+                              "والإنتاجي لا يطلبها"})
+    prod_cookie = bool(prod_headers.get("set-cookie"))
+    twin_cookie = bool(twin_headers.get("set-cookie"))
+    if prod_cookie != twin_cookie:
+        diffs.append({"kind": "auth", "label": "كوكيز",
+                      "text": "يختلف عن الإنتاجي في إرسال "
+                              "كوكيز جلسة (Set-Cookie) على "
+                              "الصفحة الرئيسية"})
+    return diffs
+
+
+def twins_collect(text, crtsh_entries=None, fetch=None):
+    """Structured twins scan — the data behind
+    twins_card_lookup: {ok, domain, twins, prod_suite}
+    on success; {ok: False, text} otherwise. crtsh
+    failure is named, never dressed as 'no twins'; a
+    production host that does not answer ends the
+    comparison honestly (nothing to compare against)."""
+    fetch = fetch or _headers_fetch
+    if crtsh_entries is None:
+        crtsh_entries = _crtsh_entries
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urllib.parse.urlparse(raw).hostname or ""
+    try:
+        domain = validate_host(raw)
+    except ValueError as exc:
+        return {"ok": False, "text": f"❌ {exc}"}
+    entries = crtsh_entries(domain)
+    if entries is None:
+        return {"ok": False,
+                "text": "❌ تعذّر الاستعلام من crt.sh الآن "
+                        "— لا حكم على التوائم؛ غياب الردّ "
+                        "ليس غياب توائم. أعد المحاولة لاحقاً."}
+    twins, _production = twins_derive(domain, entries)
+    try:
+        prod = fetch("https://" + domain)
+    except Exception as exc:
+        return {"ok": False,
+                "text": ("❌ تعذّبت زيارة المضيف الإنتاجي "
+                         f"({domain}) الآن "
+                         f"({type(exc).__name__}) — لا "
+                         "مقارنة بلا خطّ أساس؛ أعد المحاولة "
+                         "لاحقاً.")}
+    prod_headers = prod["headers"]
+    prod_suite = sum(1 for key, _label in _TWINS_SUITE
+                     if prod_headers.get(key))
+    results = []
+    for twin in twins[:_TWINS_MAX]:
+        item = {"host": twin["host"], "marker": twin["marker"],
+                "reachable": False, "status": None,
+                "diffs": []}
+        try:
+            got = fetch("https://" + twin["host"])
+            item["reachable"] = True
+            item["status"] = got["status"]
+            item["diffs"] = twins_compare(prod_headers,
+                                          got["headers"])
+        except Exception:
+            pass
+        results.append(item)
+    return {"ok": True, "domain": domain, "twins": results,
+            "twins_total": len(twins), "prod_suite": prod_suite,
+            "prod_status": prod["status"]}
+
+
+def twins_card_lookup(text):
+    """Weak-twins card: CT-discovered non-production
+    siblings, header-posture comparison against the
+    production host — comparative facts, never a
+    breach claim."""
+    res = twins_collect(text)
+    if not res["ok"]:
+        return res["text"]
+    domain = res["domain"]
+    lines = [f"👯 التوائم المكشوفة — {domain}"]
+    lines.append(f"  الإنتاجي ({domain}): يفرض "
+                 f"{res['prod_suite']} من "
+                 f"{len(_TWINS_SUITE)} ترويسات الحماية "
+                 f"المدقّقة (حالة HTTP {res['prod_status']})")
+    if not res["twins"]:
+        lines.append("\n✅ لا توائم بأسماء غير إنتاجية في "
+                     "سجلّات الشهادات العامة ضمن مجموعة "
+                     "العلامات الموثّقة (dev/staging/test/"
+                     "beta/qa/uat/demo/sandbox… ). غيابها "
+                     "من السجلّات لا ينفي وجود مضيفات لم "
+                     "تصدر لها شهادات عامة.")
+    for item in res["twins"]:
+        lines.append("")
+        lines.append(f"👯 {item['host']} "
+                     f"(علامة: {item['marker']})")
+        if not item["reachable"]:
+            lines.append("  موجود في الشهادات، لا يردّ "
+                         "حالياً — لا مقارنة ممكنة.")
+            continue
+        lines.append(f"  يردّ (حالة HTTP {item['status']})")
+        if not item["diffs"]:
+            lines.append("  ✅ نفس حضور ترويسات الحماية "
+                         "المدقّقة وإشارات الباب كالإنتاجي "
+                         "على الصفحة الرئيسية.")
+        for diff in item["diffs"]:
+            lines.append(f"  ⚠️ {diff['text']}")
+    if res["twins_total"] > len(res["twins"]):
+        lines.append(f"\n  …و{res['twins_total'] - len(res['twins'])} "
+                     "توأم آخر فوق حدّ الفحص "
+                     f"({_TWINS_MAX}) — لم يُفحص.")
+    lines.append(
+        "\nملاحظة: المقارنة حضورُ ترويسات فقط على الصفحة "
+        "الرئيسية لحظة الطلب (قيم الترويسات ودرجاتها في "
+        "بطاقة الترويسات العميقة)، والفروق حقائق مقارنة "
+        "تستحق مراجعة المالك — توأم أضعف حماية ليس "
+        "اختراقاً ولا دليل وصول، لكن بيئات التطوير "
+        "والاختبار المنشورة علناً بسطح أوسع من الإنتاج "
+        "هدف كلاسيكي. الاكتشاف من سجلّات الشهادات "
+        "العامة فقط.")
+    return "\n".join(lines)
+
+
 TLS_PROMPT = ("🏅 بطاقة TLS عميقة: أرسل اسم المضيف (مثال: "
               "example.com) وسأقيس إعداداته العامة: البروتوكولات "
               "المفعّلة 1.0–1.3، التشفير المتفاوَض، تفاصيل الشهادة "
@@ -13037,6 +13344,17 @@ APIMAP_PROMPT = ("🗺️ خريطة واجهات API: أرسل اسم النط�
                  "فقط: لا يُطلب أيٌّ من نقاط النهاية "
                  "المكتشفة ولا يُختبَر سلوكها، والوسم "
                  "تنبيه مراجعة لا حكم ثغرة.")
+TWINS_PROMPT = ("👯 التوائم المكشوفة: أرسل اسم النطاق "
+                "(مثال: example.com) وسأبحث في سجلّات "
+                "الشهادات العامة عن مضيفات شقيقة بأسماء "
+                "غير إنتاجية (dev وstaging وtest وbeta "
+                "وqa وuat وdemo وsandbox…)، وأقارن حضور "
+                "ترويسات الحماية على صفحاتها الرئيسية "
+                "بمضيفك الإنتاجي — فروق مقارنة موثّقة "
+                "سطرًا سطرًا (بلا CSP بينما الإنتاجي "
+                "يفرضها…).\nالفروق حقائق تستحق مراجعتك "
+                "لا حكم اختراق، والتوأم الذي لا يردّ "
+                "يُذكر كما هو.")
 PASTES_PROMPT = ("📋 صيد مواقع اللصق: أرسل نطاقاً أو "
                  "كلمة بحث (مثال: example.com) وسأبحث في "
                  "مصادر اللصق العامة عن ذِكر له وأسرار "
@@ -13183,6 +13501,10 @@ def handle_message(msg):
     if text.startswith("/apimap"):
         STATE[chat_id] = {"step": "apimap_await_domain"}
         send(chat_id, APIMAP_PROMPT)
+        return
+    if text.startswith("/twins"):
+        STATE[chat_id] = {"step": "twins_await_domain"}
+        send(chat_id, TWINS_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -13630,6 +13952,16 @@ def handle_message(msg):
                       "مسارات واجهات API…")
         try:
             card = apimap_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "twins_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ البحث في سجلّات الشهادات "
+                      "عن توائم ومقارنة ترويساتها…")
+        try:
+            card = twins_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
@@ -14114,6 +14446,9 @@ def handle_callback(cb):
     elif data == "apimap_card":
         STATE[chat_id] = {"step": "apimap_await_domain"}
         send(chat_id, APIMAP_PROMPT)
+    elif data == "twins_card":
+        STATE[chat_id] = {"step": "twins_await_domain"}
+        send(chat_id, TWINS_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
