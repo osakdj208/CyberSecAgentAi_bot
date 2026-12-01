@@ -5,3 +5,7 @@ telethon==1.36.0
 phonenumbers>=8.13,<9
 androguard==4.1.4
 psycopg[binary]>=3.2
+reportlab>=4.2
+arabic-reshaper>=3.0
+python-bidi>=0.4.2
+pypdf>=4.0
