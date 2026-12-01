@@ -225,7 +225,7 @@ class StorageStateGuard(unittest.TestCase):
 
 class VersionAndCatalogTests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.52")
+        self.assertEqual(bot.BOT_VERSION, "v12.53")
 
     def test_catalog_item_33(self):
         self.assertIn("(33)", bot.CATALOG_NOTE)
@@ -279,10 +279,11 @@ class SelectionTests(StorageStateGuard):
         self.assertGreaterEqual(init_conn.commits, 1)
         creates = [s for s, _ in init_conn.statements
                    if _norm(s).startswith("CREATE TABLE")]
-        # 4 core tables at v12.28; +watches and
-        # +watch_snapshots added by the v12.52 D1 tail
-        # through the same mirrored DDL.
-        self.assertEqual(len(creates), 6)
+        # 4 core tables at v12.28; the D1 tail adds
+        # mirrored tables through the same DDL:
+        # +watches/+watch_snapshots (v12.52),
+        # +shield_reports/+shield_entries (v12.53).
+        self.assertEqual(len(creates), 8)
         self.assertIn("1", server.tables["bot_meta"].values())
 
 
