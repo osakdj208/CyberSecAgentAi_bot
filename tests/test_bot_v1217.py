@@ -166,7 +166,7 @@ class ExternalCardTest(unittest.TestCase):
 
 class WiringTest(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.23")
+        self.assertEqual(bot.BOT_VERSION, "v12.24")
 
     def test_prompt_and_catalog_mention_external(self):
         self.assertIn("خارجية", bot.SECRETS_PROMPT)
