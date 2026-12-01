@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.51"
+BOT_VERSION = "v12.52"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -570,6 +570,19 @@ CATALOG_NOTE = (
     "عاملاً — لا يُلبَس ثوب نتيجة "
     "فارغة أبداً، والصفر الحقيقي من "
     "شودان يُقال كما هو. "
+    "(48) رادار المراقبة: تسجيل حتى 5 نطاقات لكل "
+    "مستخدم في رادار تغيّر دائم عبر طبقة التخزين "
+    "نفسها (يدوم مع D1 حين يعمل) — لقطة أساس فورية "
+    "بجمع الانكشاف نفسه عند التسجيل، وكل فحص لاحق "
+    "لقطة جديدة تُقارن بسابقتها بفروق دقيقة: نتائج "
+    "جديدة ونتائج اختفت وفرق الدرجة، بهوية نتيجة "
+    "ثابتة (الفئة والمضيف والخطورة والعنوان "
+    "والمصدر — نصّ الدليل ليس جزءاً من الهوية). "
+    "الجدولة كسولة بصدق: لا مؤقّت دائم على الخطة "
+    "المجانية، فتُفحص الاستحقاقات (24 ساعة لكل "
+    "نطاق) عند إقلاع الخدمة وعند نشاطها في خيط "
+    "خلفي، والتنبيه عند التغيّر فقط، والفحص "
+    "اليدوي /watchcheck فوري دائماً. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -610,6 +623,14 @@ _PG_DDL = (
            user_id BIGINT, game TEXT DEFAULT 'bandit',
            level INTEGER DEFAULT 0, updated_at DOUBLE PRECISION,
            PRIMARY KEY (user_id, game))""",
+    """CREATE TABLE IF NOT EXISTS watches(
+           user_id BIGINT, domain TEXT,
+           created_ts DOUBLE PRECISION,
+           interval_hours DOUBLE PRECISION DEFAULT 24,
+           PRIMARY KEY (user_id, domain))""",
+    """CREATE TABLE IF NOT EXISTS watch_snapshots(
+           domain TEXT, ts DOUBLE PRECISION,
+           findings_json TEXT, score INTEGER)""",
     """CREATE TABLE IF NOT EXISTS bot_meta(
            key TEXT PRIMARY KEY, value TEXT)""",
     "INSERT INTO bot_meta (key, value) VALUES ('schema_version', '"
@@ -800,6 +821,18 @@ def _db_sqlite():
                user_id INTEGER, game TEXT DEFAULT 'bandit',
                level INTEGER DEFAULT 0, updated_at REAL,
                PRIMARY KEY (user_id, game))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS watches(
+               user_id INTEGER, domain TEXT,
+               created_ts REAL,
+               interval_hours REAL DEFAULT 24,
+               PRIMARY KEY (user_id, domain))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS watch_snapshots(
+               domain TEXT, ts REAL,
+               findings_json TEXT, score INTEGER)"""
     )
     _migrate_training_progress(conn)
     return conn
@@ -1957,6 +1990,7 @@ MAIN_KB = kb([
     [("📋 ملف المهاجم", "dossier_card")],
     [("👁️ عين شودان", "shodan_card")],
     [("🕶️ خدمات الظل", "shadowservices_card")],
+    [("📡 رادار المراقبة", "watch_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -20295,6 +20329,433 @@ JWT_PROMPT = ("🎫 محلّل JWT: الصق رمز JWT وسأفكّ ترميز�
               "ويظهر في الرد مقنّعاً فقط.")
 
 
+# ---------------------------------------------------------------- v12.52
+# «رادار المراقبة» (bot v12.52): change-watching over
+# domains, the first D1-tail feature built on the
+# v12.28 storage adapter — two new tables (watches,
+# watch_snapshots) ride the same db() factory, so
+# they live in Postgres when DATABASE_URL is set
+# and in the local sqlite file otherwise, with
+# identical semantics. A check is the existing
+# exposure collect, nothing new is measured: the
+# collect's findings are canonicalized to their
+# stable identity (category, host, severity, title,
+# source — evidence text is deliberately NOT part
+# of the identity, it can carry volatile detail),
+# stored as a snapshot, and diffed against the
+# previous snapshot of the same domain: added,
+# resolved, score delta. The diff card is the
+# product. Scheduling is honest about the free
+# plan: there is no always-awake cron, so a LAZY
+# scheduler runs due checks (last snapshot older
+# than the watch's stored interval, default 24h)
+# in a background thread on boot and on handled
+# updates, and owners are alerted on CHANGES only.
+# The manual /watchcheck is always immediate.
+# Bounds: at most 5 watches per user.
+
+_WATCH_MAX_PER_USER = 5
+_WATCH_DEFAULT_INTERVAL_H = 24.0
+_WATCH_DIFF_CAP = 15
+
+WATCH_PROMPT = (
+    "📡 رادار المراقبة: أرسل اسم النطاق (مثال: "
+    "example.com) وسأضيفه إلى رادارك وآخذ لقطة أساس "
+    "فورية بتقرير الانكشاف الشامل نفسه، ثم أرصد أي "
+    "تغيّر لاحق: نتائج جديدة، نتائج اختفت، وفرق "
+    "الدرجة.\n"
+    "الفحص التلقائي يجري عند نشاط الخدمة؛ والفحص "
+    "اليدوي بـ /watchcheck فوري دائماً.\n"
+    "الحد: 5 نطاقات لكل مستخدم. أرسل نطاقاً تملكه "
+    "أو لديك تصريح مكتوب لفحصه فقط.")
+
+WATCHCHECK_PROMPT = (
+    "📡 فحص تغيّرات فوري: أرسل اسم نطاق مسجّل في "
+    "رادارك (مثال: example.com) وسأعيد قياسه الآن "
+    "وأقارن النتيجة بآخر لقطة محفوظة.")
+
+
+def _watch_fmt_ts(ts):
+    if not ts:
+        return "—"
+    return datetime.datetime.fromtimestamp(
+        float(ts), datetime.timezone.utc).strftime(
+        "%Y-%m-%d %H:%M UTC")
+
+
+def _watch_finding_key(f):
+    return (f.get("category", ""), f.get("host", ""),
+            f.get("severity", ""), f.get("title", ""),
+            f.get("source", ""))
+
+
+def watch_canonical_findings(build_data):
+    """The collect's findings reduced to their stable
+    identity set, sorted deterministically."""
+    seen = {}
+    for f in build_data.get("findings", []):
+        item = {k: f.get(k, "") for k in
+                ("category", "host", "severity",
+                 "title", "source")}
+        seen[_watch_finding_key(item)] = item
+    return [seen[k] for k in sorted(seen)]
+
+
+def watch_snapshot_store(domain, build_data, now=None):
+    now = time.time() if now is None else now
+    findings = watch_canonical_findings(build_data)
+    snap = {"domain": domain, "ts": now,
+            "score": int(build_data.get("score", 0)),
+            "findings": findings}
+    with db() as c:
+        c.execute(
+            "INSERT INTO watch_snapshots"
+            " (domain, ts, findings_json, score)"
+            " VALUES (?,?,?,?)",
+            (domain, now,
+             json.dumps(findings, ensure_ascii=False,
+                        sort_keys=True),
+             snap["score"]))
+    return snap
+
+
+def watch_snapshots_for(domain, limit=2):
+    """Snapshots of one domain, oldest first, at most
+    `limit` of the most recent."""
+    with db() as c:
+        rows = c.execute(
+            "SELECT ts, findings_json, score FROM"
+            " watch_snapshots WHERE domain=?"
+            " ORDER BY ts DESC LIMIT ?",
+            (domain, int(limit))).fetchall()
+    out = []
+    for r in reversed(rows):
+        out.append({"domain": domain, "ts": r["ts"],
+                    "score": r["score"],
+                    "findings": json.loads(
+                        r["findings_json"])})
+    return out
+
+
+def watch_last_check_ts(domain):
+    with db() as c:
+        row = c.execute(
+            "SELECT MAX(ts) AS m FROM watch_snapshots"
+            " WHERE domain=?", (domain,)).fetchone()
+    return row["m"] if row and row["m"] is not None \
+        else None
+
+
+def watch_diff(prev, new):
+    """Exact set diff between two snapshots. None when
+    there is no previous snapshot (baseline)."""
+    if prev is None:
+        return None
+    old = {_watch_finding_key(f): f
+           for f in prev["findings"]}
+    cur = {_watch_finding_key(f): f
+           for f in new["findings"]}
+    rank = {_SEV_HIGH: 0, _SEV_MED: 1, _SEV_LOW: 2,
+            _SEV_INFO: 3}
+    added = sorted(
+        (cur[k] for k in cur if k not in old),
+        key=lambda f: (rank.get(f["severity"], 4),
+                       f["title"]))
+    resolved = sorted(
+        (old[k] for k in old if k not in cur),
+        key=lambda f: (rank.get(f["severity"], 4),
+                       f["title"]))
+    return {"added": added, "resolved": resolved,
+            "prev_score": prev["score"],
+            "new_score": new["score"],
+            "score_delta": new["score"] - prev["score"],
+            "prev_ts": prev["ts"], "new_ts": new["ts"]}
+
+
+def watch_diff_changed(diff):
+    return bool(diff and (diff["added"]
+                          or diff["resolved"]
+                          or diff["score_delta"]))
+
+
+def _watch_finding_line(f):
+    label = _EXPOSURE_CATEGORY_LABELS.get(
+        f["category"], f["category"])
+    return (f"  {f['severity']} [{label}] {f['title']}"
+            f" — {f['host']}")
+
+
+def watch_diff_card(domain, diff, alert=False):
+    head = ("📡 تنبيه تغيّر من الرادار"
+            if alert else "📡 فحص تغيّرات")
+    lines = [f"{head} — {domain}",
+             f"الدرجة: {diff['prev_score']} ← "
+             f"{diff['new_score']}/100 "
+             f"({diff['score_delta']:+d})",
+             f"قارنّا لقطة {_watch_fmt_ts(diff['prev_ts'])}"
+             f" بلقطة {_watch_fmt_ts(diff['new_ts'])}."]
+
+    def block(title, items, icon):
+        if not items:
+            return
+        lines.append(f"\n{icon} {title} ({len(items)}):")
+        for f in items[:_WATCH_DIFF_CAP]:
+            lines.append(_watch_finding_line(f))
+        extra = len(items) - _WATCH_DIFF_CAP
+        if extra > 0:
+            lines.append(f"  …و{extra} أخرى.")
+
+    block("نتائج جديدة منذ آخر لقطة", diff["added"], "🆕")
+    block("نتائج اختفت (أُصلحت أو زالت)",
+          diff["resolved"], "✅")
+    if not diff["added"] and not diff["resolved"]:
+        if diff["score_delta"]:
+            lines.append("\nالنتائج نفسها بنداً ببند، "
+                         "وتغيّرت الدرجة وحدها (اكتمال "
+                         "مكوّنات مختلف بين اللقطتين).")
+        else:
+            lines.append("\nلا تغيير في النتائج المقاسة "
+                         "ولا في الدرجة.")
+    return "\n".join(lines)
+
+
+def watch_run_check(domain, build=None, now=None):
+    """One check: previous snapshot -> fresh collect ->
+    store -> diff. Returns (snapshot, diff|None)."""
+    build = build or exposure_build
+    prev_list = watch_snapshots_for(domain, 1)
+    prev = prev_list[0] if prev_list else None
+    data = build(domain)
+    snap = watch_snapshot_store(domain, data, now=now)
+    return snap, watch_diff(prev, snap)
+
+
+def watch_get(user_id, domain):
+    with db() as c:
+        row = c.execute(
+            "SELECT user_id, domain, created_ts,"
+            " interval_hours FROM watches"
+            " WHERE user_id=? AND domain=?",
+            (user_id, domain)).fetchone()
+    return dict(row) if row else None
+
+
+def watch_list_for(user_id):
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, domain, created_ts,"
+            " interval_hours FROM watches"
+            " WHERE user_id=? ORDER BY created_ts ASC",
+            (user_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _watch_domain_or_error(text):
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urllib.parse.urlparse(raw).hostname or ""
+    return validate_host(raw)
+
+
+def watch_register_card(user_id, text, build=None,
+                        now=None):
+    """Validate, bound, register, and take the baseline
+    snapshot immediately. The card announces the
+    baseline as a baseline — no diff is faked."""
+    try:
+        domain = _watch_domain_or_error(text)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    now = time.time() if now is None else now
+    existing = watch_get(user_id, domain)
+    if existing:
+        last = watch_last_check_ts(domain)
+        return (f"📡 «{domain}» مسجّل في رادارك أصلاً "
+                f"منذ {_watch_fmt_ts(existing['created_ts'])}.\n"
+                f"آخر فحص: {_watch_fmt_ts(last)}\n"
+                "لفحص فوري الآن: /watchcheck ثم أرسل "
+                "النطاق.")
+    mine = watch_list_for(user_id)
+    if len(mine) >= _WATCH_MAX_PER_USER:
+        return (f"❌ بلغت حدّ الرادار "
+                f"({_WATCH_MAX_PER_USER} نطاقات). قائمتك "
+                "الحالية في /watchlist — أزل نطاقاً بـ "
+                "/watchremove أولاً إن أردت التبديل.")
+    with db() as c:
+        c.execute(
+            "INSERT INTO watches (user_id, domain,"
+            " created_ts, interval_hours)"
+            " VALUES (?,?,?,?)",
+            (user_id, domain, now,
+             _WATCH_DEFAULT_INTERVAL_H))
+    snap, _diff = watch_run_check(domain, build=build,
+                                  now=now)
+    scored = [f for f in snap["findings"]
+              if f["severity"] != _SEV_INFO]
+    lines = [
+        f"📡 سُجّل «{domain}» في رادارك، والتُقطت "
+        "لقطة الأساس الآن.",
+        f"درجة الأساس: {snap['score']}/100 — "
+        f"نتائج مسجّلة في اللقطة: {len(scored)}"
+        " (عدا المعلوماتية).",
+        "هذه لقطة أساس: لا مقارنة قبلها، وأي فحص "
+        "لاحق يُقارن بها.",
+        "الفحص التلقائي يجري عند نشاط الخدمة؛ "
+        "والفحص اليدوي بـ /watchcheck فوري دائماً.",
+        "وأي تغيّر يجده الفحص التلقائي يصلك تنبيهاً "
+        "هنا — الصمت يعني لا تغيير."]
+    return "\n".join(lines)
+
+
+def watch_check_card(user_id, text, build=None,
+                     now=None):
+    """On-demand check of a domain in the caller's own
+    radar (the admin may check any watched domain)."""
+    try:
+        domain = _watch_domain_or_error(text)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    mine = watch_get(user_id, domain)
+    if not mine and user_id != ADMIN_ID:
+        return (f"❌ «{domain}» ليس في رادارك. سجّله "
+                "أولاً بـ /watch ثم أرسل النطاق.")
+    if not mine and not watch_owners(domain):
+        return (f"❌ «{domain}» غير مسجّل في رادار "
+                "أي مستخدم.")
+    snap, diff = watch_run_check(domain, build=build,
+                                 now=now)
+    if diff is None:
+        return (f"📡 «{domain}»: التُقطت أول لقطة "
+                f"الآن (الدرجة {snap['score']}/100) — "
+                "لا لقطة سابقة للمقارنة بعد.")
+    return watch_diff_card(domain, diff)
+
+
+def watch_owners(domain):
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id FROM watches WHERE domain=?",
+            (domain,)).fetchall()
+    return [r["user_id"] for r in rows]
+
+
+def watch_remove(user_id, domain):
+    with db() as c:
+        cur = c.execute(
+            "DELETE FROM watches WHERE user_id=?"
+            " AND domain=?", (user_id, domain))
+    return (cur.rowcount or 0) > 0
+
+
+def watch_list_card(user_id):
+    mine = watch_list_for(user_id)
+    lines = ["📡 رادار المراقبة — نطاقاتك"]
+    if not mine:
+        lines.append("لا نطاقات مسجّلة بعد. سجّل أول "
+                     "نطاق بـ /watch.")
+    for w in mine:
+        snaps = watch_snapshots_for(w["domain"], 1)
+        if snaps:
+            s = snaps[0]
+            lines.append(
+                f"• {w['domain']} — آخر فحص "
+                f"{_watch_fmt_ts(s['ts'])}، الدرجة "
+                f"{s['score']}/100، "
+                f"{len(s['findings'])} نتيجة في اللقطة")
+        else:
+            lines.append(
+                f"• {w['domain']} — لا لقطة بعد")
+    lines.append("\nالفحص التلقائي يجري عند نشاط "
+                 "الخدمة كل "
+                 f"{int(_WATCH_DEFAULT_INTERVAL_H)} ساعة "
+                 "تقريباً لكل نطاق؛ والفحص اليدوي بـ "
+                 "/watchcheck فوري دائماً.")
+    lines.append("لإزالة نطاق: /watchremove ثم أرسل "
+                 "اسمه.")
+    return "\n".join(lines)
+
+
+def watch_due(now=None):
+    """(user_id, domain) pairs whose last snapshot (or
+    registration, when no snapshot exists yet) is
+    older than the watch's stored interval."""
+    now = time.time() if now is None else now
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, domain, created_ts,"
+            " interval_hours FROM watches").fetchall()
+    due = []
+    for r in rows:
+        last = watch_last_check_ts(r["domain"])
+        base = last if last is not None \
+            else r["created_ts"]
+        if now - base >= float(r["interval_hours"]) \
+                * 3600:
+            due.append((r["user_id"], r["domain"]))
+    return due
+
+
+def watch_run_due(due, build=None, now=None,
+                  notify=None):
+    """Run due checks sequentially — one collect per
+    DOMAIN (owners share the measurement) — and
+    alert each owner on changes only. Returns
+    {domain: diff} for the domains checked."""
+    notify = notify or send
+    by_domain = {}
+    for uid, domain in due:
+        by_domain.setdefault(domain, []).append(uid)
+    results = {}
+    for domain, owners in by_domain.items():
+        try:
+            _snap, diff = watch_run_check(
+                domain, build=build, now=now)
+        except Exception as exc:
+            print(f"watch check failed for {domain}: "
+                  f"{exc}")
+            continue
+        results[domain] = diff
+        if watch_diff_changed(diff):
+            card = watch_diff_card(domain, diff,
+                                   alert=True)
+            for uid in owners:
+                try:
+                    notify(uid, card)
+                except Exception:
+                    pass
+    return results
+
+
+_WATCH_LAZY_LOCK = threading.Lock()
+_WATCH_LAZY_RUNNING = {"on": False}
+
+
+def watch_lazy_tick(now=None):
+    """The lazy scheduler: if any watch is due and no
+    lazy run is in flight, run the due checks in a
+    background daemon thread. Cheap no-op otherwise.
+    Called on boot and on every handled update."""
+    try:
+        due = watch_due(now)
+    except Exception:
+        return False
+    if not due:
+        return False
+    with _WATCH_LAZY_LOCK:
+        if _WATCH_LAZY_RUNNING["on"]:
+            return False
+        _WATCH_LAZY_RUNNING["on"] = True
+
+    def _run():
+        try:
+            watch_run_due(due, now=now)
+        finally:
+            with _WATCH_LAZY_LOCK:
+                _WATCH_LAZY_RUNNING["on"] = False
+
+    threading.Thread(target=_run, daemon=True).start()
+    return True
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user = msg.get("from", {})
@@ -20473,6 +20934,68 @@ def handle_message(msg):
     if text.startswith("/shodan"):
         STATE[chat_id] = {"step": "shodan_await_target"}
         send(chat_id, SHODAN_PROMPT)
+        return
+    if text.startswith("/watchlist"):
+        send(chat_id, watch_list_card(user.get("id")),
+             MAIN_KB)
+        return
+    if text.startswith("/watchcheck"):
+        arg = text[len("/watchcheck"):].strip()
+        if arg:
+            send(chat_id, "📡 جارٍ إعادة قياس النطاق "
+                          "ومقارنته بآخر لقطة — قد "
+                          "يستغرق دقائق…")
+            try:
+                card = watch_check_card(
+                    user.get("id"), arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال الفحص: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "watchcheck_await_domain"}
+            send(chat_id, WATCHCHECK_PROMPT)
+        return
+    if text.startswith("/watchremove"):
+        arg = text[len("/watchremove"):].strip()
+        if arg:
+            try:
+                domain = _watch_domain_or_error(arg)
+            except ValueError as exc:
+                send(chat_id, f"❌ {exc}", MAIN_KB)
+                return
+            if watch_remove(user.get("id"), domain):
+                send(chat_id,
+                     f"📡 أُزيل «{domain}» من رادارك. "
+                     "لقطاته المحفوظة تبقى كما هي.",
+                     MAIN_KB)
+            else:
+                send(chat_id,
+                     f"❌ «{domain}» ليس في رادارك.",
+                     MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "watchremove_await_domain"}
+            send(chat_id, "📡 إزالة من الرادار: أرسل "
+                          "اسم النطاق المراد إزالته من "
+                          "قائمتك.")
+        return
+    if text.startswith("/watch"):
+        arg = text[len("/watch"):].strip()
+        if arg:
+            send(chat_id, "📡 جارٍ تسجيل النطاق وأخذ "
+                          "لقطة الأساس بتقرير الانكشاف "
+                          "— قد يستغرق دقائق…")
+            try:
+                card = watch_register_card(
+                    user.get("id"), arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال التسجيل: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "watch_await_domain"}
+            send(chat_id, WATCH_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -21033,6 +21556,47 @@ def handle_message(msg):
         except Exception as exc:
             card = f"❌ تعذّر إكمال الإحصاء: {exc}"
         send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "watch_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "📡 جارٍ تسجيل النطاق وأخذ "
+                      "لقطة الأساس بتقرير الانكشاف "
+                      "— قد يستغرق دقائق…")
+        try:
+            card = watch_register_card(
+                user.get("id"), text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التسجيل: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "watchcheck_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "📡 جارٍ إعادة قياس النطاق "
+                      "ومقارنته بآخر لقطة — قد "
+                      "يستغرق دقائق…")
+        try:
+            card = watch_check_card(
+                user.get("id"), text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "watchremove_await_domain":
+        STATE.pop(chat_id, None)
+        try:
+            domain = _watch_domain_or_error(text)
+        except ValueError as exc:
+            send(chat_id, f"❌ {exc}", MAIN_KB)
+            return
+        if watch_remove(user.get("id"), domain):
+            send(chat_id,
+                 f"📡 أُزيل «{domain}» من رادارك. "
+                 "لقطاته المحفوظة تبقى كما هي.",
+                 MAIN_KB)
+        else:
+            send(chat_id,
+                 f"❌ «{domain}» ليس في رادارك.",
+                 MAIN_KB)
         return
     if state and state["step"] == "forecast_await_domain":
         STATE.pop(chat_id, None)
@@ -21661,6 +22225,9 @@ def handle_callback(cb):
     elif data == "shadowservices_card":
         STATE[chat_id] = {"step": "shadowservices_await_domain"}
         send(chat_id, SHADOWSERVICES_PROMPT)
+    elif data == "watch_card":
+        STATE[chat_id] = {"step": "watch_await_domain"}
+        send(chat_id, WATCH_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
@@ -22011,6 +22578,10 @@ def handle_callback(cb):
 
 
 def process_update(update):
+    # v12.52: the watch radar's lazy scheduler rides
+    # handled updates (and boot) — due checks run in
+    # a background thread, never blocking this update.
+    watch_lazy_tick()
     if "message" in update:
         handle_message(update["message"])
     elif "callback_query" in update:
@@ -22079,6 +22650,7 @@ def run_webhook_consumer():
 
 def main():
     storage_init()
+    watch_lazy_tick()
     if not TOKEN and not HELPER:
         raise SystemExit("Set TELEGRAM_BOT_TOKEN or TELEGRAM_API_HELPER (see .env.example)")
     if not ADMIN_ID:
