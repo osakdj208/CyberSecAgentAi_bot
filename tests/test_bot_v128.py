@@ -82,7 +82,7 @@ class PatternFamiliesTest(unittest.TestCase):
                 self.assertTrue(found[0]["type"])
 
     def test_pattern_family_count(self):
-        self.assertEqual(len(bot._SECRET_PATTERNS), 15)
+        self.assertEqual(len(bot._SECRET_PATTERNS), 25)
 
     def test_aws_id_high_severity(self):
         found = scan(SAMPLES["aws_id"])
@@ -241,7 +241,7 @@ class WiringTest(unittest.TestCase):
         self.assertIn("secrets_card", callbacks)
 
     def test_version_bumped(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.13")
+        self.assertEqual(bot.BOT_VERSION, "v12.14")
 
     def test_command_sets_state(self):
         sent = []
