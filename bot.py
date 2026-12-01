@@ -50,7 +50,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.18"
+BOT_VERSION = "v12.19"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -272,6 +272,15 @@ CATALOG_NOTE = (
     "نتيجة بخطورتها وإصلاحها؛ وصفحة خطأ مخصّصة بلا توقيع "
     "نظيفة كما هي — وقسمها مدمج في تقرير الانكشاف (27) "
     "للمضيف الرئيسي بسقف فئة 20. "
+    "(29) أسرار أسماء النطاقات (قسم داخل تقرير الانكشاف "
+    "27 فقط): تُفحص وسوم كل اسم مضيف مكتشف بأنماط الأسرار "
+    "الخمس والعشرين وبحدس شكل الرمز (وسم سداسي/عشوائي "
+    "طويل ≥20 حرفاً بخلط حروف وأرقام، أو مفردة اعتماد "
+    "بجانب سلسلة طويلة) — لأن الأسماء علنية في سجلّات "
+    "الشهادات فالسرّ داخل اسم مضيف مكشوف بحكم البناء؛ "
+    "النتائج ضمن فئة الأسرار في الدرجة، والوسم المطابق "
+    "مقنّع دائماً ولا يظهر كاملاً أبداً، والأسماء البشرية "
+    "العادية (api وmail وdev) صامتة بالتصميم. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -8102,6 +8111,7 @@ _EXPOSURE_CATEGORY_LABELS = {
     "headers": "الترويسات وCORS/CSP", "ghleaks": "تسرّبات GitHub",
     "archive": "تسرّب الأرشيف", "tls": "قياس TLS",
     "email": "تدقيق البريد", "errors": "تسرّب الأخطاء",
+    "hostnames": "أسرار أسماء النطاقات",
     "tech": "بصمة التقنيات",
     "discovery": "اكتشاف النطاقات الفرعية",
     "hostip": "ملكية المضيف وسمعة عنوانه",
@@ -8340,6 +8350,126 @@ def email_exposure_findings(audit):
     return findings, notes
 
 
+# ---- Hostname-label secrets (bot v12.19): every hostname
+# ---- the report discovers is PUBLIC — it sits in
+# ---- certificate-transparency logs for the whole world —
+# ---- so a credential embedded in a hostname label is
+# ---- exposed by construction. Labels are scanned with
+# ---- (a) the v12.8 pattern families and (b) a token-shape
+# ---- heuristic gated on length + character mix so human
+# ---- names stay silent. Findings join the "secrets"
+# ---- scoring category; the matched label is rendered
+# ---- MASKED only, including inside the finding's host
+# ---- attribution.
+
+_HOST_LABEL_HEX_RE = re.compile(r"^[0-9a-fA-F]{20,}$")
+_HOST_LABEL_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,}$")
+_HOST_LABEL_VOCAB_RE = re.compile(
+    r"^(?:api[-_]?key|apikey|api|key|token|secret|auth|aws|"
+    r"cred|private)[-_]([A-Za-z0-9]{12,})$", re.I)
+_HOST_LABEL_VOCAB_TAIL_RE = re.compile(
+    r"^([A-Za-z0-9]{12,})[-_](?:api[-_]?key|apikey|key|token|"
+    r"secret|auth|aws|cred|private)$", re.I)
+
+
+def _label_token_shape(label):
+    """'hex' / 'token' / 'vocab' when a hostname label looks
+    like an embedded credential, else None. Human names —
+    even long ones — do not mix digits with both letter
+    cases at this length, and a bare vocabulary word
+    without an adjacent token string stays silent."""
+    if _HOST_LABEL_HEX_RE.match(label):
+        return "hex"
+    if _HOST_LABEL_TOKEN_RE.match(label):
+        if (any(c.isdigit() for c in label)
+                and any(c.isupper() for c in label)
+                and any(c.islower() for c in label)):
+            return "token"
+    if _HOST_LABEL_VOCAB_RE.match(label) or \
+            _HOST_LABEL_VOCAB_TAIL_RE.match(label):
+        return "vocab"
+    return None
+
+
+def exposure_raw_names(domain, entries):
+    """Original-case names from the CT entries, keyed by
+    their lowercased form. Host selection lowercases (DNS
+    is case-insensitive), but label scanning must see the
+    case as issued — an embedded AKIA-style key is
+    uppercase by construction and lowercasing would erase
+    the signal."""
+    out = {}
+    for entry in entries or []:
+        names = []
+        name_value = entry.get("name_value") or ""
+        names.extend(str(name_value).splitlines())
+        if entry.get("common_name"):
+            names.append(str(entry["common_name"]))
+        for name in names:
+            name = name.strip().rstrip(".")
+            if name.startswith("*."):
+                name = name[2:]
+            low = name.lower()
+            if not low or low == domain:
+                continue
+            if not low.endswith("." + domain):
+                continue
+            try:
+                validate_host(low)
+            except ValueError:
+                continue
+            out.setdefault(low, name)
+    return out
+
+
+def hostname_label_findings(host):
+    """Scan one hostname's labels -> findings whose host
+    attribution carries the MASKED label (the full label is
+    never rendered)."""
+    labels = host.split(".")
+    out = []
+    for idx, label in enumerate(labels[:-1]):  # never the TLD
+        if len(label) < 8:
+            continue
+        masked = _mask_secret(label)
+        masked_host = ".".join(
+            labels[:idx] + [masked] + labels[idx + 1:])
+        fam = secrets_scan_text(label, "hostname-label")
+        if fam:
+            for hit in fam:
+                out.append({
+                    "host": masked_host,
+                    "label_index": idx,
+                    "type": hit["type"] + " — داخل اسم مضيف",
+                    "severity": hit["severity"],
+                    "evidence": f"الوسم المقنّع: {masked}",
+                    "fix": "أعد تسمية المضيف فوراً ودوّر "
+                           "الاعتماد المضمّن: الاسم منشور في "
+                           "سجلّات الشهادات العامة ويقرأه "
+                           "العالم كله، فسرٌّ داخل اسم مضيف "
+                           "مكشوف بحكم البناء."})
+            continue
+        shape = _label_token_shape(label)
+        if shape:
+            kind = {"hex": "وسم سداسي عشري طويل",
+                    "token": "وسم بشكل رمز عشوائي",
+                    "vocab": "مفردة اعتماد بجانب سلسلة "
+                             "طويلة"}[shape]
+            out.append({
+                "host": masked_host,
+                "label_index": idx,
+                "type": f"شكل رمز في اسم مضيف — {kind}",
+                "severity": _SEV_LOW,
+                "evidence": f"الوسم المقنّع: {masked}",
+                "fix": "راجع هذا الاسم: إن كان يحمل رمزاً "
+                       "أو مفتاحاً فأعد تسمية المضيف ودوّر "
+                       "الاعتماد — الأسماء علنية في سجلّات "
+                       "الشهادات. وإن كان معرّفاً عشوائياً "
+                       "لخدمة مشروعة فتكفي مراجعته وتوثيق "
+                       "ذلك."})
+    return out
+
+
 def exposure_build(domain, deps=None):
     """Run the whole family for one domain -> structured
     report data. deps (tests/proofs) may override any fetcher:
@@ -8355,6 +8485,7 @@ def exposure_build(domain, deps=None):
     started = clock()
     components = []
     findings = []
+    label_redactions = []
     infos = []
     host_ips = {}
     ip_cache = {}
@@ -8827,6 +8958,35 @@ def exposure_build(domain, deps=None):
                     "الجزء مستبعد")
             note_component("dnssec", host, True,
                            notes=dns_notes)
+    # hostname-label secrets (v12.19): pure local scan of
+    # the discovered names themselves — no network at all.
+    if over_budget():
+        note_component("hostnames", domain, False,
+                       budget_error)
+    else:
+        note_component("hostnames", domain, True)
+        infos.append(
+            "🏷️ فُحصت أسماء المضيفات نفسها بحثاً عن أسرار "
+            "مضمّنة في وسومها — الأسماء علنية في سجلّات "
+            "الشهادات، فأي اعتماد داخل اسم مضيف مكشوف "
+            "للعالم بحكم البناء، والوسم المطابق لا يظهر "
+            "إلا مقنّعاً.")
+        raw_names = exposure_raw_names(domain, entries)
+        for h in hosts:
+            scan_name = raw_names.get(h, h)
+            for item in hostname_label_findings(scan_name):
+                idx = item["label_index"]
+                for form in {h.split(".")[idx],
+                             scan_name.split(".")[idx]}:
+                    pair = (form, _mask_secret(form))
+                    if pair not in label_redactions:
+                        label_redactions.append(pair)
+                add_finding(
+                    "secrets", item["host"], item["severity"],
+                    item["type"],
+                    "وسم اسم مضيف (سجلّات الشهادات)",
+                    item["evidence"], item["fix"])
+
     # domain blocklist reputation (v12.15)
     if over_budget():
         note_component("reputation", host, False,
@@ -8906,6 +9066,7 @@ def exposure_build(domain, deps=None):
             "findings": findings, "infos": infos,
             "host_ips": host_ips,
             "reputation": reputation_results,
+            "label_redactions": label_redactions,
             "clean_hosts": clean_hosts, "score": score,
             "per_category": per_cat, "partial": partial,
             "elapsed": int(clock() - started)}
@@ -9091,11 +9252,20 @@ def exposure_report(text, deps=None):
         "ولافتات إصدار في أجساد الأخطاء) — وتوقيعات "
         "التصحيح تُرصد نصّياً فقط دون أي تفاعل مع وحدات "
         "تحكّمها. "
+        "ومنذ v12.19 تُفحص أسماء المضيفات نفسها (وسومها) "
+        "بأنماط الأسرار وبحدس شكل الرمز، ونتائجها ضمن فئة "
+        "الأسرار والوسم المطابق مقنّع دائماً. "
         "كل رقم في هذا التقرير "
         "من تشغيل فعلي لمكوّنات البوت لحظة الطلب، والقيم "
         "السرّية مقنّعة (أول 4 + آخر 4) ولا تُخزَّن ولا "
         "تُجرَّب.")
-    return "\n".join(lines)
+    rendered = "\n".join(lines)
+    # v12.19: a label that produced a hostname finding is
+    # masked EVERYWHERE in the report — host lists and
+    # section headings included — never rendered in full.
+    for label, masked in data.get("label_redactions") or []:
+        rendered = rendered.replace(label, masked)
+    return rendered
 
 
 # ---- PCAP analyzer (bot v12.11): a PURE-STDLIB parser for
