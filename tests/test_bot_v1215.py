@@ -588,6 +588,9 @@ def fixture_deps(ip_calls):
             "body": "<html>ok</html>"},
         "exposed_fetch": lambda url: {
             "final_url": url, "status": 404, "body": b"nf"},
+        "errors_fetch": lambda url: {
+            "final_url": url, "status": 404, "headers": {},
+            "body": "Not Found"},
         "headers_fetch": lambda url, origin=None: {
             "status": 200, "final_url": url,
             "headers": dict(_CLEAN_HEADERS)},
@@ -694,7 +697,7 @@ class ExposureBuildV1215Test(unittest.TestCase):
 
 class WiringV1215Test(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.17")
+        self.assertEqual(bot.BOT_VERSION, "v12.18")
 
     def test_new_categories_registered(self):
         self.assertEqual(
