@@ -207,7 +207,7 @@ class QuizHandlerTest(unittest.TestCase):
         bot.STATE.pop(CHAT, None)
 
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.48")
+        self.assertEqual(bot.BOT_VERSION, "v12.49")
 
     def test_training_menu_button(self):
         flat = [b for row in bot.training_kb()["inline_keyboard"]
