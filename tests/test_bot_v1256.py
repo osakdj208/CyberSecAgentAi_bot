@@ -200,7 +200,7 @@ class TestStatusHandlers(unittest.TestCase):
                             for t in texts))
 
     def test_version_pin(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.56")
+        self.assertEqual(bot.BOT_VERSION, "v12.58")
 
 
 if __name__ == "__main__":
