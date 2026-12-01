@@ -55,7 +55,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.30"
+BOT_VERSION = "v12.31"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1689,6 +1689,7 @@ MAIN_KB = kb([
     [("📦 حزم العلامة", "packages_card")],
     [("🗺️ خريطة واجهات API", "apimap_card")],
     [("👯 التوائم المكشوفة", "twins_card")],
+    [("🧬 ثغرات معروفة", "cve_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -8437,7 +8438,8 @@ _EXPOSURE_CATEGORY_CAPS = {"secrets": 40, "exposed": 40,
                            "archive": 20, "tls": 20, "email": 20,
                            "takeover": 30, "reputation": 20,
                            "errors": 20, "buckets": 20,
-                           "apimap": 20, "twins": 20}
+                           "apimap": 20, "twins": 20,
+                           "cve": 20}
 _EXPOSURE_CATEGORY_LABELS = {
     "secrets": "كشف المفاتيح", "exposed": "الملفات المكشوفة",
     "headers": "الترويسات وCORS/CSP", "ghleaks": "تسرّبات GitHub",
@@ -8451,6 +8453,7 @@ _EXPOSURE_CATEGORY_LABELS = {
     "buckets": "الدلاء السحابية المكشوفة",
     "apimap": "خريطة واجهات API",
     "twins": "التوائم المكشوفة",
+    "cve": "الثغرات المعروفة (CVE)",
     "dnssec": "أسرار DNS وانتهاء الشهادات",
     "reputation": "سمعة النطاق في قوائم الحظر"}
 _EXPOSURE_HOST_PRIORITY = (
@@ -8813,7 +8816,7 @@ def exposure_build(domain, deps=None):
     archive_avail_fetch, archive_cap_fetch, tls_probe,
     tech_fetch, email_data, doh_query, doh_txt, ip_light,
     takeover_fetch, cert_light, errors_fetch, buckets_fetch,
-    apimap_fetch, clock, budget."""
+    apimap_fetch, osv_fetch, kev_fetch, clock, budget."""
     deps = deps or {}
     clock = deps.get("clock", time.time)
     budget = deps.get("budget", _EXPOSURE_TIME_BUDGET)
@@ -9363,6 +9366,85 @@ def exposure_build(domain, deps=None):
                         detail,
                         "راجع اختلاف إشارات المصادقة/"
                         "الجلسة بين التوأم والإنتاجي.")
+
+    # known CVEs (v12.31, main host only): OSV
+    # range-confirmed findings for fingerprinted
+    # versions ride by their published severity (KEV-
+    # listed ones always HIGH — exploited in the wild);
+    # KEV name-only matches ride INFO, labeled as such.
+    if over_budget():
+        note_component("cve", host, False, budget_error)
+    else:
+        try:
+            cres = cve_collect(
+                domain,
+                tech_fetch=deps.get("tech_fetch"),
+                osv_query=deps.get("osv_fetch"),
+                kev_fetch=deps.get("kev_fetch"))
+        except Exception as exc:
+            cres = {"ok": False,
+                    "error": type(exc).__name__}
+        if not cres.get("ok"):
+            note_component("cve", host, False,
+                           "تعذّبت زيارة الصفحة")
+        else:
+            cnotes = []
+            if cres["sources"]["osv"] is False:
+                cnotes.append("تعذّر الوصول إلى OSV — "
+                              "نتائج OSV غائبة من هذا "
+                              "المكوّن")
+            if cres["sources"]["kev"] is False:
+                cnotes.append("تعذّر الوصول إلى قائمة "
+                              "CISA KEV")
+            if not cres["products"]:
+                cnotes.append("لا بصمات منتجات قابلة "
+                              "للمطابقة في هذه الزيارة")
+            note_component("cve", host, True, notes=cnotes)
+            for item in cres["confirmed"]:
+                if item["kev"] or item["severity"] in (
+                        "حرجة", "عالية"):
+                    sev = _SEV_HIGH
+                elif item["severity"] == "متوسطة":
+                    sev = _SEV_MED
+                elif item["severity"] == "منخفضة":
+                    sev = _SEV_LOW
+                else:
+                    sev = _SEV_MED
+                title = item["id"]
+                if item["cve"] and \
+                        item["cve"] != item["id"]:
+                    title += f" ({item['cve']})"
+                title += (f" — {item['product']} "
+                          f"{item['version']}")
+                if item["kev"]:
+                    title += " — في KEV (مستغَلة فعلياً)"
+                evidence = item["summary"]
+                if item["severity"]:
+                    evidence = (f"الخطورة المنشورة: "
+                                f"{item['severity']}"
+                                + (f" — {evidence}"
+                                   if evidence else ""))
+                fix = (f"رقِّ {item['product']} إلى "
+                       f"{item['fixed']} أو أحدث — إصدار "
+                       "أصلح هذه الثغرة."
+                       if item["fixed"] else
+                       f"رقِّ {item['product']} إلى أحدث "
+                       "إصدار مصحّح.")
+                add_finding(
+                    "cve", host, sev, title,
+                    "بصمة التقنيات + OSV (تحقّق نطاق "
+                    "محلي)", evidence, fix)
+            for item in cres["name_only"]:
+                add_finding(
+                    "cve", host, _SEV_INFO,
+                    f"مطابقة اسم فقط في KEV: {item['cve']} "
+                    f"({item['kev_product']})",
+                    "قائمة CISA KEV",
+                    f"بصمتك: {item['product']} — القائمة "
+                    "بلا نطاقات إصدارات",
+                    "تحقق يدوياً إن كان إصدارك داخل "
+                    "النطاق المتأثّر في إشعار الثغرة "
+                    "الأصلي.")
 
     # DNS TXT secrets + certificate expiry (v12.15)
     if over_budget():
@@ -13190,6 +13272,486 @@ def twins_card_lookup(text):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.31
+# Known-CVE hunter (bot v12.31): takes the version
+# fingerprints the tech card already extracts and checks
+# them against REAL vulnerability data — the OSV API
+# (no key) for the ecosystems it honestly covers, and
+# the CISA KEV catalog matched locally. Honesty rules,
+# enforced in code:
+# * A vulnerability is «مؤكّدة» only when the
+#   fingerprinted version is verified LOCALLY to fall
+#   inside an affected range OSV returns (or in its
+#   explicit versions list) — never on name presence.
+# * A product fingerprinted WITHOUT a version gets
+#   «منتج معروف بلا إصدار — لا حكم», never a list of
+#   every CVE for that product.
+# * KEV's feed carries no version ranges, so KEV
+#   name matches are always labeled «مطابقة اسم فقط —
+#   تحقق يدوياً», distinct from confirmed matches; a
+#   confirmed OSV CVE that is also in KEV gets the
+#   «مستغَلة فعلياً» badge instead.
+# Measured live at build time (2026-12-01): OSV
+# answers for npm/PyPI (jQuery, Django, Next.js
+# returned real advisories); an OSV query for
+# WordPress core returns an empty result — OSV does
+# not carry it in queryable form, so WordPress (like
+# nginx/Apache/PHP) is KEV-name-only here, documented,
+# not dressed up. The KEV feed answers (1,810 entries
+# at measure time).
+# Version comparison is numeric-dotted (pre-release
+# tails sort before the plain release) — documented
+# approximation, applied to OSV's own range events.
+
+_CVE_OSV_URL = "https://api.osv.dev/v1/query"
+_CVE_KEV_URL = ("https://www.cisa.gov/sites/default/files/"
+                "feeds/known_exploited_vulnerabilities.json")
+_CVE_MAX_OSV_QUERIES = 6
+_CVE_KEV_PER_PRODUCT = 5
+_CVE_CARD_CONFIRMED_MAX = 15
+_CVE_CARD_NAMEONLY_MAX = 10
+_KEV_CACHE = {"at": 0.0, "entries": None}
+
+# product token (lowercase, from a Server/X-Powered-By
+# header) -> (display, kev keywords)
+_CVE_SERVER_PRODUCTS = {
+    "nginx": ("nginx", ["nginx"]),
+    "apache": ("Apache HTTP Server", ["apache"]),
+    "openssl": ("OpenSSL", ["openssl"]),
+    "openresty": ("OpenResty", ["nginx"]),
+    "microsoft-iis": ("Microsoft IIS", ["iis"]),
+    "litespeed": ("LiteSpeed", ["litespeed"]),
+}
+# CMS name -> kev keywords (no OSV mapping: measured
+# empty or not carried — see the header comment)
+_CVE_CMS_PRODUCTS = {
+    "wordpress": ("WordPress", ["wordpress"]),
+    "drupal": ("Drupal", ["drupal"]),
+    "joomla": ("Joomla", ["joomla"]),
+    "ghost": ("Ghost", ["ghost"]),
+    "typo3": ("TYPO3", ["typo3"]),
+    "magento": ("Magento", ["magento"]),
+    "prestashop": ("PrestaShop", ["prestashop"]),
+    "opencart": ("OpenCart", ["opencart"]),
+}
+
+
+def _cve_add_product(products, display, version, osv=None,
+                     kev=()):
+    key = (display, version)
+    for existing in products:
+        if (existing["product"], existing["version"]) == key:
+            if osv and not existing["osv"]:
+                existing["osv"] = osv
+            for kw in kev:
+                if kw not in existing["kev"]:
+                    existing["kev"].append(kw)
+            return
+    products.append({"product": display, "version": version,
+                     "osv": osv, "kev": list(kev)})
+
+
+def _cve_products(detected):
+    """tech_detect items -> queryable product records
+    [{product, version, osv, kev}]. Versions are taken
+    ONLY from what the fingerprint itself discloses."""
+    products = []
+    for item in detected or []:
+        name = item.get("name") or ""
+        detail = item.get("detail") or ""
+        if name == "الخادم":
+            for token, version in re.findall(
+                    r"([A-Za-z][\w.-]*)/(\d[\w.-]*)", detail):
+                mapped = _CVE_SERVER_PRODUCTS.get(
+                    token.lower())
+                if mapped:
+                    _cve_add_product(products, mapped[0],
+                                     version.rstrip(".-"),
+                                     kev=mapped[1])
+            continue
+        php = re.search(r"PHP[/ ](\d+\.\d+(?:\.\d+)?)",
+                        detail)
+        if php and name in ("منصة التشغيل", "اللغة"):
+            _cve_add_product(products, "PHP", php.group(1),
+                             kev=["php"])
+            continue
+        if name in ("نظام إدارة المحتوى", "مولّد الصفحة"):
+            for cms_key, (display, kev) in \
+                    _CVE_CMS_PRODUCTS.items():
+                if detail.lower().startswith(cms_key) or \
+                        f" {cms_key}" in detail.lower():
+                    ver = re.search(
+                        r"(\d+\.\d+(?:\.\d+)?)", detail)
+                    _cve_add_product(
+                        products, display,
+                        ver.group(1) if ver else None,
+                        kev=kev)
+                    break
+            continue
+        if name == "مكتبة JavaScript" and \
+                detail.lower().startswith("jquery"):
+            ver = re.search(r"(\d+\.\d+(?:\.\d+)?)", detail)
+            _cve_add_product(
+                products, "jQuery",
+                ver.group(1) if ver else None,
+                osv=("npm", "jquery") if ver else None,
+                kev=["jquery"])
+            continue
+        if name == "إطار عمل":
+            if detail.startswith("ASP.NET"):
+                ver = re.search(r"(\d+\.\d+(?:\.\d+)?)",
+                                detail)
+                _cve_add_product(
+                    products, "ASP.NET",
+                    ver.group(1) if ver else None,
+                    kev=[".net", "asp.net"])
+            elif detail.startswith("Django"):
+                _cve_add_product(products, "Django", None,
+                                 kev=["django"])
+            elif detail.startswith("Laravel"):
+                _cve_add_product(products, "Laravel", None,
+                                 kev=["laravel"])
+            elif detail.startswith("Ruby on Rails"):
+                _cve_add_product(products, "Ruby on Rails",
+                                 None, kev=["rails"])
+            elif detail.startswith("Express"):
+                _cve_add_product(products, "Express", None,
+                                 kev=["express"])
+            continue
+        if name == "إطار واجهة":
+            if detail.startswith("Next.js"):
+                _cve_add_product(products, "Next.js", None,
+                                 kev=["next.js"])
+            elif detail.startswith("Nuxt"):
+                _cve_add_product(products, "Nuxt", None,
+                                 kev=["nuxt"])
+            continue
+    return products
+
+
+def _ver_key(version):
+    text = str(version or "").strip().split("+")[0]
+    if "-" in text:
+        core, _pre = text.split("-", 1)
+        pre_flag = 0
+    else:
+        core, pre_flag = text, 1
+    parts = []
+    for piece in core.split("."):
+        match = re.match(r"\d+", piece)
+        parts.append(int(match.group(0)) if match else 0)
+    return (parts, pre_flag)
+
+
+def _ver_cmp(a, b):
+    ka, kb = _ver_key(a), _ver_key(b)
+    pa, pb = ka[0], kb[0]
+    size = max(len(pa), len(pb))
+    pa = pa + [0] * (size - len(pa))
+    pb = pb + [0] * (size - len(pb))
+    if pa != pb:
+        return -1 if pa < pb else 1
+    if ka[1] != kb[1]:
+        return -1 if ka[1] < kb[1] else 1
+    return 0
+
+
+def _osv_range_contains(version, events):
+    """Sequential OSV range-event walk: affected from
+    an introduced event (inclusive, '0' = always) until
+    a fixed (exclusive) or last_affected (inclusive)
+    boundary passes the version."""
+    inside = False
+    for event in events or []:
+        if "introduced" in event:
+            intro = event["introduced"]
+            if intro == "0" or _ver_cmp(version, intro) >= 0:
+                inside = True
+        elif "fixed" in event:
+            if _ver_cmp(version, event["fixed"]) >= 0:
+                inside = False
+        elif "last_affected" in event:
+            if _ver_cmp(version, event["last_affected"]) > 0:
+                inside = False
+    return inside
+
+
+def _osv_confirm(version, vuln, ecosystem, name):
+    """(confirmed, fixed_version) — the version must be
+    verified inside an affected entry for THIS package:
+    explicit versions list membership, or a range whose
+    events contain it. fixed_version is the smallest
+    fixed boundary above the version in a containing
+    range, when one exists."""
+    for affected in vuln.get("affected") or []:
+        package = affected.get("package") or {}
+        if (package.get("ecosystem") or "").lower() != \
+                ecosystem.lower():
+            continue
+        if (package.get("name") or "").lower() != \
+                name.lower():
+            continue
+        versions = affected.get("versions") or []
+        if version in versions:
+            return True, None
+        for rng in affected.get("ranges") or []:
+            events = rng.get("events") or []
+            if not _osv_range_contains(version, events):
+                continue
+            fixed = None
+            for event in events:
+                if "fixed" in event and \
+                        _ver_cmp(event["fixed"], version) > 0:
+                    if fixed is None or \
+                            _ver_cmp(event["fixed"], fixed) < 0:
+                        fixed = event["fixed"]
+            return True, fixed
+    return False, None
+
+
+def _cve_severity_word(vuln):
+    word = ((vuln.get("database_specific") or {})
+            .get("severity") or "").upper()
+    if word in ("CRITICAL", "HIGH", "MODERATE", "MEDIUM",
+                "LOW"):
+        return "متوسطة" if word in ("MODERATE", "MEDIUM") \
+            else {"CRITICAL": "حرجة", "HIGH": "عالية",
+                  "LOW": "منخفضة"}[word]
+    return None
+
+
+def _osv_query(ecosystem, name, version):
+    """One OSV query (POST JSON, no key) -> parsed dict.
+    Raises on transport/HTTP failure."""
+    body = json.dumps({
+        "package": {"name": name, "ecosystem": ecosystem},
+        "version": version}).encode("utf-8")
+    req = urllib.request.Request(
+        _CVE_OSV_URL, data=body,
+        headers={"User-Agent": _BROWSER_UA,
+                 "Content-Type": "application/json"})
+    opener = urllib.request.build_opener()
+    with opener.open(req, timeout=20) as resp:
+        return json.loads(resp.read(2 * 1024 * 1024)
+                          .decode("utf-8", "replace"))
+
+
+def _kev_feed():
+    """The CISA KEV catalog -> list of entries, cached
+    in-process for 6 hours (the feed is ~2 MB). Raises
+    on failure when no cache exists."""
+    now = time.time()
+    if _KEV_CACHE["entries"] is not None and \
+            now - _KEV_CACHE["at"] < 6 * 3600:
+        return _KEV_CACHE["entries"]
+    data = _bot_get_json(_CVE_KEV_URL, timeout=45)
+    entries = (data or {}).get("vulnerabilities")
+    if not isinstance(entries, list):
+        raise RuntimeError("KEV feed shape unexpected")
+    _KEV_CACHE["entries"] = entries
+    _KEV_CACHE["at"] = now
+    return entries
+
+
+def cve_collect(text, tech_fetch=None, osv_query=None,
+                kev_fetch=None):
+    """Structured known-CVE scan — the data behind
+    cve_card_lookup: {ok, host, products, confirmed,
+    name_only, no_version, sources} on success;
+    {ok: False, text} otherwise."""
+    tech_fetch = tech_fetch or _tech_fetch
+    osv_query = osv_query or _osv_query
+    kev_fetch = kev_fetch or _kev_feed
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        url = raw[:600]
+        host_part = urllib.parse.urlparse(url).hostname or ""
+        if not host_part:
+            return {"ok": False,
+                    "text": "❌ أرسل رابطاً صحيحاً أو اسم نطاق "
+                            "(مثال: example.com)."}
+    else:
+        try:
+            host_part = validate_host(raw)
+        except ValueError as exc:
+            return {"ok": False, "text": f"❌ {exc}"}
+        url = "https://" + host_part
+    try:
+        fetched = tech_fetch(url)
+    except Exception as exc:
+        return {"ok": False,
+                "text": ("❌ تعذّبت زيارة الصفحة الآن "
+                         f"({type(exc).__name__}) — لا فحص "
+                         "ولا تخمين؛ أعد المحاولة لاحقاً.")}
+    products = _cve_products(tech_detect(fetched))
+    sources = {"osv": None, "kev": None}
+    confirmed = []
+    seen_ids = set()
+    queries = 0
+    osv_failures = 0
+    for product in products:
+        if not product["osv"] or not product["version"]:
+            continue
+        if queries >= _CVE_MAX_OSV_QUERIES:
+            break
+        queries += 1
+        ecosystem, pkg_name = product["osv"]
+        try:
+            payload = osv_query(ecosystem, pkg_name,
+                                product["version"])
+        except Exception:
+            osv_failures += 1
+            continue
+        for vuln in (payload or {}).get("vulns") or []:
+            ok, fixed = _osv_confirm(product["version"],
+                                     vuln, ecosystem,
+                                     pkg_name)
+            if not ok or vuln.get("id") in seen_ids:
+                continue
+            seen_ids.add(vuln["id"])
+            cve_alias = next(
+                (a for a in vuln.get("aliases") or []
+                 if a.startswith("CVE-")), None)
+            confirmed.append({
+                "id": vuln["id"], "cve": cve_alias,
+                "product": product["product"],
+                "version": product["version"],
+                "severity": _cve_severity_word(vuln),
+                "summary": (vuln.get("summary") or "")[:220],
+                "fixed": fixed, "kev": False})
+    if queries:
+        sources["osv"] = osv_failures < queries
+    name_only = []
+    if products:
+        try:
+            kev_entries = kev_fetch()
+            sources["kev"] = True
+        except Exception:
+            kev_entries = None
+            sources["kev"] = False
+        if kev_entries is not None:
+            kev_ids = {e.get("cveID") for e in kev_entries}
+            for item in confirmed:
+                if item["cve"] in kev_ids or \
+                        item["id"] in kev_ids:
+                    item["kev"] = True
+            confirmed_ids = {i["cve"] for i in confirmed} | \
+                {i["id"] for i in confirmed}
+            for product in products:
+                if not product["kev"]:
+                    continue
+                hits = []
+                for entry in kev_entries:
+                    haystack = (
+                        (entry.get("vendorProject") or "")
+                        + " " +
+                        (entry.get("product") or "")).lower()
+                    if any(kw in haystack
+                           for kw in product["kev"]):
+                        if entry.get("cveID") in confirmed_ids:
+                            continue
+                        hits.append(entry)
+                for entry in hits[:_CVE_KEV_PER_PRODUCT]:
+                    name_only.append({
+                        "cve": entry.get("cveID"),
+                        "product": product["product"],
+                        "kev_product":
+                            entry.get("product") or "",
+                        "date": entry.get("dateAdded") or "",
+                        "total": len(hits)})
+    no_version = [p["product"] for p in products
+                  if not p["version"]]
+    return {"ok": True, "host": host_part,
+            "products": products, "confirmed": confirmed,
+            "name_only": name_only, "no_version": no_version,
+            "sources": sources}
+
+
+def cve_card_lookup(text):
+    """Known-CVE card: OSV range-confirmed findings for
+    fingerprinted versions + labeled KEV name matches +
+    honest no-verdict lines for version-less products."""
+    res = cve_collect(text)
+    if not res["ok"]:
+        return res["text"]
+    lines = [f"🧬 صائد الثغرات المعروفة — {res['host']}"]
+    versioned = [p for p in res["products"] if p["version"]]
+    if versioned:
+        lines.append("  بصمات بإصدارات معلنة: "
+                     + "، ".join(
+                         f"{p['product']} {p['version']}"
+                         for p in versioned))
+    else:
+        lines.append("  لا بصمات بإصدارات معلنة في هذه "
+                     "الزيارة.")
+    confirmed = res["confirmed"]
+    if confirmed:
+        lines.append(f"\n🔴 ثغرات مؤكّدة النطاق لهذه "
+                     f"الإصدارات ({len(confirmed)}):")
+        for item in confirmed[:_CVE_CARD_CONFIRMED_MAX]:
+            head = item["id"]
+            if item["cve"] and item["cve"] != item["id"]:
+                head += f" ({item['cve']})"
+            lines.append(f"\n  • {head} — "
+                         f"{item['product']} {item['version']}")
+            meta = []
+            if item["severity"]:
+                meta.append(f"الخطورة: {item['severity']}")
+            if item["fixed"]:
+                meta.append(f"أُصلحت في {item['fixed']}")
+            if item["kev"]:
+                meta.append("⚠️ في قائمة CISA KEV — "
+                            "مستغَلة فعلياً في البرّية")
+            if meta:
+                lines.append("    " + " · ".join(meta))
+            if item["summary"]:
+                lines.append(f"    {item['summary']}")
+        if len(confirmed) > _CVE_CARD_CONFIRMED_MAX:
+            lines.append(f"\n  …و{len(confirmed) - _CVE_CARD_CONFIRMED_MAX} "
+                         "ثغرة مؤكّدة أخرى فوق حدّ العرض.")
+    elif res["sources"]["osv"]:
+        lines.append("\n✅ لا ثغرات مؤكّدة النطاق في OSV "
+                     "للإصدارات المعلنة القابلة للاستعلام.")
+    if res["name_only"]:
+        lines.append("\n🔵 مطابقات اسم فقط في قائمة CISA "
+                     "KEV — تحقّق يدوياً (القائمة بلا نطاقات "
+                     "إصدارات، فلا حكم على إصدارك):")
+        for item in res["name_only"][:_CVE_CARD_NAMEONLY_MAX]:
+            lines.append(f"  • {item['cve']} — "
+                         f"{item['kev_product']} "
+                         f"(أُضيفت {item['date']}) "
+                         f"[بصمتك: {item['product']}]")
+    for product in res["no_version"]:
+        lines.append(f"\n🔵 {product}: منتج معروف بلا "
+                     "إصدار معلن — لا حكم (لا تُعرض ثغرات "
+                     "بلا تحقّق نطاق).")
+    src = res["sources"]
+    status = []
+    if src["osv"] is True:
+        status.append("OSV: أجاب")
+    elif src["osv"] is False:
+        status.append("OSV: تعذّر الوصول — نتائج OSV غائبة")
+    else:
+        status.append("OSV: لا منتجات قابلة للاستعلام "
+                      "بإصدار")
+    if src["kev"] is True:
+        status.append("CISA KEV: أجاب")
+    elif src["kev"] is False:
+        status.append("CISA KEV: تعذّر الوصول")
+    lines.append("\nالمصادر: " + " · ".join(status))
+    lines.append(
+        "ملاحظة: «مؤكّدة» تعني أن الإصدار المعلن في "
+        "بصمة الموقع نفسه وقع داخل نطاق متأثّر نشرته "
+        "OSV — تحقّق آلي من النطاق لا اختبار استغلال. "
+        "منتجات الخوادم والمنصّات (nginx وApache وPHP "
+        "وWordPress…) لا تحملها OSV بصيغة قابلة "
+        "للاستعلام بالإصدار (قِيس ذلك حيّاً)، فحصّتها "
+        "هنا مطابقات KEV بالاسم فقط كما هي موسومة. "
+        "غياب نتيجة ليس ضمان سلامة: البصمة من زيارة "
+        "واحدة، وما لا يُعلن إصداره لا يُحكَم عليه.")
+    return "\n".join(lines)
+
+
 TLS_PROMPT = ("🏅 بطاقة TLS عميقة: أرسل اسم المضيف (مثال: "
               "example.com) وسأقيس إعداداته العامة: البروتوكولات "
               "المفعّلة 1.0–1.3، التشفير المتفاوَض، تفاصيل الشهادة "
@@ -13355,6 +13917,16 @@ TWINS_PROMPT = ("👯 التوائم المكشوفة: أرسل اسم النط�
                 "يفرضها…).\nالفروق حقائق تستحق مراجعتك "
                 "لا حكم اختراق، والتوأم الذي لا يردّ "
                 "يُذكر كما هو.")
+CVE_PROMPT = ("🧬 صائد الثغرات المعروفة: أرسل اسم النطاق "
+              "أو رابط الصفحة (مثال: example.com) وسآخذ "
+              "بصمات الإصدارات التي يعلنها الموقع نفسه "
+              "وأتحقق منها في بيانات ثغرات حقيقية: OSV "
+              "للحزم القابلة للاستعلام بالإصدار (تأكيد "
+              "بنطاق الإصدارات المتأثّرة المنشور، لا "
+              "بمجرد الاسم)، وقائمة CISA KEV للمطابقات "
+              "الاسمية الموسومة «تحقق يدوياً».\nالمنتج "
+              "بلا إصدار معلن يخرج «لا حكم» — لا تُعرض "
+              "ثغرات بلا تحقّق.")
 PASTES_PROMPT = ("📋 صيد مواقع اللصق: أرسل نطاقاً أو "
                  "كلمة بحث (مثال: example.com) وسأبحث في "
                  "مصادر اللصق العامة عن ذِكر له وأسرار "
@@ -13505,6 +14077,10 @@ def handle_message(msg):
     if text.startswith("/twins"):
         STATE[chat_id] = {"step": "twins_await_domain"}
         send(chat_id, TWINS_PROMPT)
+        return
+    if text.startswith("/cve"):
+        STATE[chat_id] = {"step": "cve_await_domain"}
+        send(chat_id, CVE_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -13962,6 +14538,16 @@ def handle_message(msg):
                       "عن توائم ومقارنة ترويساتها…")
         try:
             card = twins_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "cve_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ مطابقة بصمات الإصدارات مع "
+                      "قواعد الثغرات المعروفة…")
+        try:
+            card = cve_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
@@ -14449,6 +15035,9 @@ def handle_callback(cb):
     elif data == "twins_card":
         STATE[chat_id] = {"step": "twins_await_domain"}
         send(chat_id, TWINS_PROMPT)
+    elif data == "cve_card":
+        STATE[chat_id] = {"step": "cve_await_domain"}
+        send(chat_id, CVE_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
