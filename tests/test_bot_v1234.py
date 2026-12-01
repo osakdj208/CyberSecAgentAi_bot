@@ -280,7 +280,7 @@ class ExposureInheritanceTest(unittest.TestCase):
 
 class WiringTest(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.34")
+        self.assertEqual(bot.BOT_VERSION, "v12.35")
 
     def test_prompt_count_updated(self):
         self.assertIn("70 مسار", bot.EXPOSED_PROMPT)
