@@ -378,6 +378,14 @@ def clean_deps(**over):
         "errors_fetch": lambda url: {
             "final_url": url, "status": 404, "headers": {},
             "body": "Not Found"},
+        "buckets_fetch": lambda url: (
+            {"status": None, "body": "",
+             "error": "URLError"}
+            if "blob.core.windows.net" in url else
+            {"status": 404,
+             "body": "<Error><Code>NoSuchBucket</Code>"
+                     "</Error>",
+             "error": None}),
         "headers_fetch": lambda url, origin=None: {
             "status": 200, "final_url": url,
             "headers": dict(CLEAN_HEADERS)},
@@ -677,7 +685,7 @@ class ExposureWiringTest(unittest.TestCase):
         self.assertIn("exposure_report", callbacks)
 
     def test_version_bumped(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.23")
+        self.assertEqual(bot.BOT_VERSION, "v12.24")
 
     def test_catalog_item_27(self):
         self.assertIn("(27) تقرير الانكشاف الشامل",
