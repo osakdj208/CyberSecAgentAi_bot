@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.48"
+BOT_VERSION = "v12.49"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -502,6 +502,29 @@ CATALOG_NOTE = (
     "الوجود ليس إثبات انتحال، بل قائمة مراقبة "
     "وتحقق، وطرق الاعتراض المعتادة (بلاغ المسجّل "
     "وUDRP) مذكورة كمعلومة. "
+    "(45) ملف المهاجم: إعادة عرض سردية لجمع "
+    "تقرير الانكشاف الشامل نفسه — بلا فحص جديد "
+    "ولا قياس إضافي — بترتيب نظرة مهاجم في أول "
+    "خمس دقائق، عبر جدول تقسيم معلن يضع كل فئة "
+    "من فئات الجمع الأربع والعشرين في قسم واحد "
+    "بالضبط: ① «أول ما يراه» (البصمة وTLS "
+    "والبريد والسمعة وملكية المضيفات والاكتشاف "
+    "ومعلومات الجمع)، ② «أين يدخل» (الملفات "
+    "واللوحات المكشوفة وواجهات الزومبي والتوائم "
+    "والاستيلاء وخريطة API والدلاء وسجلّات "
+    "البريد/DNS)، ③ «ما قد يسرّبه» (المفاتيح "
+    "وأسرار الأسماء والأرشيف وتسرّبات GitHub "
+    "والأخطاء والأشباح والظلال وأسماء الشهادات "
+    "وأسرار DNS)، ④ «ما يستغله أولاً» (ثغرات "
+    "CVE المؤكدة ثم الترويسات، بترتيب الخطورة)، "
+    "⑤ «ما يزعجه» (الفئات التي اكتملت مكوّناتها "
+    "كلها بلا أي نتيجة بأي خطورة — قوة مقاسة لا "
+    "مدح). القسم الفارغ يطبع «لا شيء مقاس هنا»، "
+    "والمكوّنات المتعذّرة تُسمّى غيابَ قياس لا "
+    "نظافة، والأدلة مقنّعة كما يحملها الجمع "
+    "حرفياً، والخاتمة تصرّح أن الملف إعادة عرض "
+    "للتقرير المسجّل نفسه في /exposure لا فحص "
+    "منفصل. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -1886,6 +1909,7 @@ MAIN_KB = kb([
     [("🔮 مواعيد قادمة", "forecast_card")],
     [("⚔️ مبارزة النطاقات", "duel_card")],
     [("🎭 صيّاد الانتحال", "impersonate_card")],
+    [("📋 ملف المهاجم", "dossier_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -19271,6 +19295,183 @@ def impersonate_card_lookup(text, crtsh_substring=None,
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.49
+# «ملف المهاجم» (bot v12.49): the exposure collect
+# of ONE domain, re-presented — not re-measured —
+# in the order an attacker's first five minutes
+# actually flow: what he sees first (public
+# identity), where he gets in (entry points), what
+# it may leak to him, what he exploits first, and
+# what friction he meets (the measured strengths).
+# dossier_organize() is a pure mapping over the
+# collect's own findings: every category of the
+# exposure family is assigned to exactly one
+# section in the published tables below, findings
+# keep their severity order and their masked
+# evidence verbatim, and a section with nothing
+# measured prints «لا شيء مقاس هنا» — nothing is
+# invented to fill a section. Strengths are the
+# categories whose components all completed with
+# zero scored findings: measured cleanliness, not
+# praise. The card closes by stating it is a
+# re-presentation of the scored /exposure report,
+# not a separate scan.
+
+_DOSSIER_IDENTITY_CATS = ("tech", "tls", "email",
+                          "reputation", "hostip",
+                          "discovery")
+_DOSSIER_ENTRY_CATS = ("exposed", "zombie", "twins",
+                       "takeover", "apimap", "buckets",
+                       "dnsmx")
+_DOSSIER_LEAK_CATS = ("secrets", "hostnames",
+                      "archive", "ghleaks", "errors",
+                      "undead", "shadows", "certnames",
+                      "dnssec")
+_DOSSIER_EXPLOIT_CATS = ("cve", "headers")
+_DOSSIER_SECTIONS = (
+    ("identity", "① أول ما يراه — هويتك العلنية"),
+    ("entry", "② أين يدخل — نقاط الدخول"),
+    ("leak", "③ ما قد يسرّبه — الانكشاف الصامت"),
+    ("exploit", "④ ما يستغله أولاً — ثغرات مؤكدة "
+                "وأسطح قابلة للاستغلال"),
+    ("strengths", "⑤ ما يزعجه — نقاط قوتك المقاسة"))
+
+DOSSIER_PROMPT = (
+    "📋 ملف المهاجم: أرسل اسم النطاق (مثال: "
+    "example.com) وسأعيد عرض تقرير انكشافه المقاس "
+    "بجمع /exposure نفسه — بلا فحص جديد — بترتيب "
+    "نظرة مهاجم في أول خمس دقائق: ما يراه أولاً "
+    "من هويتك العلنية، أين يدخل، ما قد يتسرّب "
+    "إليه، ما يستغله أولاً، وما يزعجه من نقاط "
+    "قوتك المقاسة.\nكل قسم مما قِيس فقط؛ والقسم "
+    "الفارغ يُقال كما هو.")
+
+
+def _dossier_section_map():
+    out = {}
+    for cats, key in (
+            (_DOSSIER_IDENTITY_CATS, "identity"),
+            (_DOSSIER_ENTRY_CATS, "entry"),
+            (_DOSSIER_LEAK_CATS, "leak"),
+            (_DOSSIER_EXPLOIT_CATS, "exploit")):
+        for cat in cats:
+            out[cat] = key
+    return out
+
+
+def dossier_organize(data):
+    """Pure reorganization of an exposure_build
+    result -> {identity, entry, leak, exploit,
+    strengths}: findings routed by the published
+    category tables (severity-ordered inside each
+    section), strengths = category labels whose
+    components ALL completed with zero findings of
+    any severity."""
+    mapping = _dossier_section_map()
+    sections = {"identity": [], "entry": [],
+                "leak": [], "exploit": []}
+    for f in (data or {}).get("findings") or []:
+        key = mapping.get(f.get("category"))
+        if key:
+            sections[key].append(f)
+    for key in sections:
+        sections[key].sort(
+            key=lambda f: _SEV_RANK[f["severity"]])
+    found_cats = {
+        f["category"] for f in (data or {}).get(
+            "findings") or []}
+    comp_cats = {}
+    for comp in (data or {}).get("components") or []:
+        comp_cats.setdefault(comp["category"], []).append(
+            comp["ok"])
+    strengths = []
+    for cat in _EXPOSURE_CATEGORY_LABELS:
+        if cat not in mapping:
+            continue
+        oks = comp_cats.get(cat)
+        if oks and all(oks) and cat not in found_cats:
+            strengths.append(
+                _EXPOSURE_CATEGORY_LABELS[cat])
+    sections["strengths"] = strengths
+    return sections
+
+
+def _dossier_finding_line(f):
+    line = (f"  {f['severity']} {f['title']} — "
+            f"{f['host']} "
+            f"[{_EXPOSURE_CATEGORY_LABELS[f['category']]}]")
+    if f.get("evidence"):
+        line += f"\n     الدليل (مقنّع): {f['evidence']}"
+    return line
+
+
+def dossier_card_lookup(text, deps=None, build=None):
+    """Attacker's-dossier card: one exposure collect,
+    reorganized. A collect that raises is reported
+    as failed — no dossier is fabricated."""
+    if build is None:
+        build = exposure_build
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urllib.parse.urlparse(raw).hostname or ""
+    try:
+        domain = validate_host(raw)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    try:
+        data = build(domain, deps=deps)
+    except Exception as exc:
+        return (f"❌ تعذّر جمع الانكشاف لـ{domain} "
+                f"({type(exc).__name__}: {exc}) — لا "
+                "ملف يُبنى على قياس لم يحدث.")
+    sections = dossier_organize(data)
+    score_line = f"درجة الانكشاف {data['score']}/100"
+    if data.get("partial"):
+        score_line += " (من المكوّنات المكتملة فقط)"
+    lines = [f"📋 ملف المهاجم — {domain}",
+             "«سطحك كما يراه مهاجم في أول خمس دقائق»",
+             f"إعادة عرض لتقرير الانكشاف المقاس نفسه "
+             f"({score_line}) — لا فحص جديد ولا قياس "
+             "إضافي."]
+    for key, title in _DOSSIER_SECTIONS:
+        lines.append(f"\n{title}:")
+        if key == "strengths":
+            if sections["strengths"]:
+                for label in sections["strengths"]:
+                    lines.append(
+                        f"  ✅ {label}: نظيفة على "
+                        "المقاس — احتكاك حقيقي أمام "
+                        "المهاجم")
+            else:
+                lines.append("  لا شيء مقاس هنا — لا "
+                             "فئة مكتملة بلا نتائج في "
+                             "هذا الجمع.")
+            continue
+        items = sections[key]
+        if key == "identity":
+            for info in data.get("infos") or []:
+                lines.append(f"  • {info}")
+        if not items and not (
+                key == "identity" and data.get("infos")):
+            lines.append("  لا شيء مقاس هنا.")
+        for f in items:
+            lines.append(_dossier_finding_line(f))
+    if data.get("failed_components"):
+        names = "، ".join(
+            c["label"] for c in data["failed_components"])
+        lines.append(f"\n⚠️ مكوّنات تعذّرت في الجمع "
+                     f"الأصلي ({names}) — غيابها هنا "
+                     "غياب قياس لا نظافة.")
+    lines.append(
+        "\nملاحظة الصدق: هذا الملف إعادة ترتيب "
+        "سردية لنتائج تقرير الانكشاف الشامل نفسه "
+        "بفئاته ودرجته — التقرير المسجّل الكامل "
+        "بقواعد الدرجة وخطوات الإصلاح في /exposure. "
+        "لا نتيجة هنا إلا من الجمع، ولا قسم يُملأ "
+        "بالتخمين.")
+    return "\n".join(lines)
+
+
 UNDEAD_PROMPT = ("🗑️ أرشيف لم يمت: أرسل اسم النطاق "
                  "(مثال: example.com) وسأبحث في أرشيف "
                  "الإنترنت عن روابطه المؤرشفة من "
@@ -19598,6 +19799,10 @@ def handle_message(msg):
     if text.startswith("/impersonate"):
         STATE[chat_id] = {"step": "impersonate_await_domain"}
         send(chat_id, IMPERSONATE_PROMPT)
+        return
+    if text.startswith("/dossier"):
+        STATE[chat_id] = {"step": "dossier_await_domain"}
+        send(chat_id, DOSSIER_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -20126,6 +20331,17 @@ def handle_message(msg):
             card = impersonate_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال الصيد: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "dossier_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ جمع الانكشاف مرة واحدة "
+                      "وإعادة عرضه كملف مهاجم — قد "
+                      "يستغرق دقائق…")
+        try:
+            card = dossier_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الملف: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "forecast_await_domain":
@@ -20746,6 +20962,9 @@ def handle_callback(cb):
     elif data == "impersonate_card":
         STATE[chat_id] = {"step": "impersonate_await_domain"}
         send(chat_id, IMPERSONATE_PROMPT)
+    elif data == "dossier_card":
+        STATE[chat_id] = {"step": "dossier_await_domain"}
+        send(chat_id, DOSSIER_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
