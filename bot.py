@@ -56,7 +56,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.40"
+BOT_VERSION = "v12.41"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -392,6 +392,18 @@ CATALOG_NOTE = (
     "دليل حالة DNS، وفشل الاستعلام «تعذّر تحقق» "
     "لا يُحكم به. بطاقة مستقلة وأقسام في تقرير "
     "الانكشاف الشامل. "
+    "(37) أرشيف لم يمت: روابط مؤرشفة في أرشيف "
+    "الإنترنت من أنواع حسّاسة موثّقة (ملفات بيئة "
+    "وإعدادات، نسخ احتياطية وتفريغات، مستندات "
+    "وجداول، مادة مفاتيح، صفحات دخول/إدارة) تُفحص "
+    "حيّاً واحداً واحداً (حتى 15): مؤرشفة وحيّها "
+    "يجيب 404/410 = «ماتت حيّة وبقيت مؤرشفة» "
+    "بتاريخ أرشفتها وخط إصلاح صادق (الإزالة تُطلب "
+    "من archive.org نفسه)؛ والحيّ 200 لا يُدرج، "
+    "وتعذّر الوصول «تعذّر تحقق» يُحصى ولا يُحكم "
+    "به. المحتوى والأسرار اختصاص /archive، وإن "
+    "سبق رصد سرّ في نسخة يُشار إليه بلا إعادة "
+    "قيم. بطاقة مستقلة وقسم في تقرير الانكشاف. "
     "بقية أدوات الكتالوج في المشروع الأصلي "
     "(ZAP الكامل، Trivy، YARA وغيرها) ما زالت «مخططاً لها» ولم تُبنَ بعد — "
     "هذا البوت يعرض الجاهز فقط بصدق."
@@ -1771,6 +1783,7 @@ MAIN_KB = kb([
     [("🪦 شهادات الشبح", "ghostcerts_card")],
     [("🧟 واجهات الزومبي", "zombie_card")],
     [("🌑 ظلال DNS", "shadows_card")],
+    [("🗑️ أرشيف لم يمت", "undead_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -8903,7 +8916,7 @@ _EXPOSURE_CATEGORY_CAPS = {"secrets": 40, "exposed": 40,
                            "errors": 20, "buckets": 20,
                            "apimap": 20, "twins": 20,
                            "cve": 20, "certnames": 20,
-                           "zombie": 20, "shadows": 20}
+                           "zombie": 20, "shadows": 20, "undead": 20}
 _EXPOSURE_CATEGORY_LABELS = {
     "secrets": "كشف المفاتيح", "exposed": "الملفات المكشوفة",
     "headers": "الترويسات وCORS/CSP", "ghleaks": "تسرّبات GitHub",
@@ -8923,6 +8936,7 @@ _EXPOSURE_CATEGORY_LABELS = {
     "certnames": "أسماء داخلية في الشهادات",
     "zombie": "واجهات الزومبي",
     "shadows": "ظلال DNS",
+    "undead": "أرشيف لم يمت",
     "reputation": "سمعة النطاق في قوائم الحظر"}
 _EXPOSURE_HOST_PRIORITY = (
     "www", "api", "app", "portal", "admin", "mail", "auth",
@@ -9297,6 +9311,7 @@ def exposure_build(domain, deps=None):
     ip_cache = {}
     reputation_results = []
     main_tls_probe = None
+    archive_secret_originals = set()
 
     def note_component(category, host, ok, error=None,
                        notes=()):
@@ -9576,6 +9591,8 @@ def exposure_build(domain, deps=None):
                     f"{res['first_unknown']} نتيجة مؤرشفة — "
                     "تُعرض بلا تاريخ ولا يُخترع لها واحد")
             note_component("archive", host, True, notes=notes)
+            archive_secret_originals.update(
+                item["original"] for item in res["findings"])
             for item in res["findings"]:
                 src = (f"{item['original']} — نسخة "
                        f"{_archive_fmt_date(item['ts'])} — "
@@ -10259,6 +10276,59 @@ def exposure_build(domain, deps=None):
                     "(split-horizon) أو احذفها من العام "
                     "— العناوين الداخلية المنشورة ترسم "
                     "خريطة شبكتك الداخلية لأي قارئ.")
+
+    # undead archive (v12.41): sensitive archived
+    # pages whose live URL is gone (404/410 today).
+    # Existence only — content stays the archive
+    # component's job; its secret findings cross-
+    # reference here by original URL.
+    if over_budget():
+        note_component("undead", host, False, budget_error)
+    else:
+        try:
+            ures = undead_collect(
+                domain,
+                cdx_fetch=deps.get("archive_cdx_fetch"),
+                live_fetch=deps.get("secrets_fetch"),
+                secret_originals=archive_secret_originals)
+        except Exception as exc:
+            ures = {"ok": False,
+                    "error": type(exc).__name__}
+        if not ures.get("ok"):
+            note_component("undead", host, False,
+                           "تعذّر الوصول إلى أرشيف "
+                           "الإنترنت")
+        else:
+            unotes = []
+            if not ures["candidates"]:
+                unotes.append(
+                    "لا روابط مؤرشفة حسّاسة النوع في "
+                    "الفهرس ضمن حدود البحث")
+            if ures["unknown"]:
+                unotes.append(
+                    f"تعذّر التحقق من {ures['unknown']} "
+                    "رابطاً مؤرشفاً — لم يُحكم عليه")
+            if ures["unchecked"]:
+                unotes.append(
+                    f"{ures['unchecked']} رابطاً فوق حدّ "
+                    "الفحص — لم يُفحص")
+            note_component("undead", host, True,
+                           notes=unotes)
+            for item in ures["undead"]:
+                evidence = (
+                    f"آخر نسخة مؤرشفة معروفة: "
+                    f"{_archive_fmt_date(item['ts'])} — "
+                    "الرابط الحيّ يجيب 404/410 اليوم")
+                if item["secret_ref"]:
+                    evidence += (
+                        " — سبق رصد سرّ في نسختها "
+                        "المؤرشفة (قسم تسرّب الأرشيف)")
+                add_finding(
+                    "undead", host, _SEV_MED,
+                    "صفحة ماتت حيّة وبقيت مؤرشفة: "
+                    + item["kind"],
+                    item["original"], evidence,
+                    _UNDEAD_FIX)
 
     # domain blocklist reputation (v12.15)
     if over_budget():
@@ -16207,6 +16277,247 @@ def shadows_card_lookup(text, crtsh_entries=None,
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.41
+# The archive that didn't die (bot v12.41): pages the
+# site removed — but the Wayback Machine kept. From
+# the same CDX enumeration the archive scan uses,
+# take archived URLs of SENSITIVE types (the set is
+# documented below: environment/config files,
+# backups and dumps, documents and spreadsheets,
+# key material, login/admin pages) and check each
+# against the LIVE site with one benign GET (<=15
+# checks): archived copy exists AND the live URL now
+# answers 404/410 = «مات حيّاً وبقي مؤرشفاً» —
+# listed with its archive date. A live 200 means it
+# never died (not listed); an unreachable live check
+# is «تعذّر التحقق», counted, never a finding. The
+# CONTENT of archived copies is /archive's job
+# (v12.13); when the shared archive collect already
+# scanned a copy and hit a secret family, this card
+# cross-references it («سبق رصد سرّ في نسختها
+# المؤرشفة — راجع /archive») without re-printing
+# any value. The fix line is honest: deleting from
+# the live site does not erase the archive, and
+# robots.txt does not retroactively unpublish —
+# removal is requested from archive.org itself.
+
+_UNDEAD_MAX_CHECKS = 15
+_UNDEAD_BACKUP_EXTS = (".zip", ".tar", ".tgz", ".gz",
+                       ".bak", ".old", ".backup",
+                       ".sql", ".dump")
+_UNDEAD_DOC_EXTS = (".pdf", ".doc", ".docx", ".xls",
+                    ".xlsx", ".csv")
+_UNDEAD_CONFIG_EXTS = (".config", ".conf", ".ini",
+                       ".properties", ".yml", ".yaml",
+                       ".key", ".pem", ".p12", ".pfx")
+_UNDEAD_LOGIN_SEGS = {"login", "signin", "sign-in",
+                      "admin", "wp-login.php",
+                      "wp-admin"}
+_UNDEAD_FIX = ("المحتوى لم يمت بحذفه من الموقع: "
+               "اطلب إزالة النسخ المؤرشفة من "
+               "archive.org عبر قنواتهم الرسمية "
+               "(طلبات إزالة المحتوى)، ودوّر أي "
+               "اعتماد ظهر فيها — واعلم أن robots.txt "
+               "يمنع الأرشفة مستقبلاً ولا يمحو ما "
+               "أُرشف سلفاً فوراً.")
+
+
+def _undead_classify(original):
+    """Archived URL -> Arabic sensitivity label or
+    None. The documented type set: env files (the
+    archive classifier's env kind), backups/dumps,
+    documents/spreadsheets, config/key material,
+    login/admin pages."""
+    try:
+        path = urllib.parse.urlparse(
+            original).path or ""
+    except Exception:
+        return None
+    low = path.lower()
+    if _archive_classify(original) == "env":
+        return "ملف بيئة/إعدادات (.env)"
+    if low.endswith(_UNDEAD_BACKUP_EXTS):
+        return "نسخة احتياطية/تفريغ بيانات"
+    if low.endswith(_UNDEAD_DOC_EXTS):
+        return "مستند/جدول منشور"
+    if low.endswith(_UNDEAD_CONFIG_EXTS):
+        return "ملف إعدادات/مادة مفاتيح"
+    segs = {s for s in low.split("/") if s}
+    if segs & _UNDEAD_LOGIN_SEGS:
+        return "صفحة دخول/إدارة"
+    return None
+
+
+def undead_candidates(rows):
+    """Sensitive archived URLs from CDX rows ->
+    [{original, ts (latest capture), kind}] ordered
+    env first then most recent — the archive scan's
+    ordering discipline."""
+    by_url = {}
+    for row in rows or []:
+        if row.get("status") != "200":
+            continue
+        kind = _undead_classify(row.get("original") or "")
+        if kind is None:
+            continue
+        cur = by_url.get(row["original"])
+        if cur is None:
+            by_url[row["original"]] = {
+                "original": row["original"],
+                "ts": row["ts"], "kind": kind}
+        elif row["ts"] > cur["ts"]:
+            cur["ts"] = row["ts"]
+    items = sorted(
+        by_url.values(),
+        key=lambda it: (
+            0 if it["kind"].startswith("ملف بيئة") else 1,
+            -int(it["ts"]) if it["ts"].isdigit() else 0))
+    return items
+
+
+def undead_collect(text, cdx_fetch=None, live_fetch=None,
+                   secret_originals=None):
+    """Structured undead-archive scan — the data
+    behind undead_card_lookup and the /exposure
+    section: {ok, domain, candidates, checked,
+    unchecked, undead, alive, unknown} on success;
+    {ok: False, text} when the archive is
+    unreachable. secret_originals (URLs the shared
+    archive collect already found secrets in) only
+    cross-references — values are never re-read."""
+    cdx_fetch = cdx_fetch or _archive_cdx_fetch
+    live_fetch = live_fetch or _secrets_fetch
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urllib.parse.urlparse(raw).hostname or ""
+    try:
+        domain = validate_host(raw)
+    except ValueError as exc:
+        return {"ok": False, "text": f"❌ {exc}"}
+    try:
+        rows = cdx_fetch(domain)
+    except Exception:
+        return {"ok": False,
+                "text": ("❌ تعذّر الوصول إلى الأرشيف "
+                         "(web.archive.org) الآن — لا "
+                         "فحص ولا تخمين؛ أعد المحاولة "
+                         "لاحقاً.")}
+    candidates = undead_candidates(rows)
+    checked = candidates[:_UNDEAD_MAX_CHECKS]
+    secret_originals = secret_originals or set()
+    undead, alive, unknown = [], 0, 0
+    for item in checked:
+        try:
+            got = live_fetch(item["original"])
+            status = got.get("status")
+        except Exception:
+            status = None
+        if status in (404, 410):
+            undead.append({
+                "original": item["original"],
+                "ts": item["ts"], "kind": item["kind"],
+                "secret_ref": item["original"]
+                in secret_originals})
+        elif status is None:
+            unknown += 1
+        else:
+            alive += 1
+    return {"ok": True, "domain": domain,
+            "candidates": len(candidates),
+            "checked": len(checked),
+            "unchecked": len(candidates) - len(checked),
+            "undead": undead, "alive": alive,
+            "unknown": unknown}
+
+
+def _undead_secret_originals(text, cdx_fetch=None,
+                             avail_fetch=None,
+                             cap_fetch=None):
+    """Cross-reference source for the standalone
+    card: the originals the shared archive collect
+    found secrets in. Any failure -> empty set (the
+    cross-reference is a bonus, never a blocker)."""
+    try:
+        res = archive_collect(
+            text, cdx_fetch=cdx_fetch,
+            avail_fetch=avail_fetch, cap_fetch=cap_fetch)
+    except Exception:
+        return set()
+    if not res.get("ok"):
+        return set()
+    return {f["original"] for f in res["findings"]}
+
+
+def undead_card_lookup(text, cdx_fetch=None,
+                       live_fetch=None, avail_fetch=None,
+                       cap_fetch=None):
+    """Undead archive card: sensitive pages that died
+    on the live site but live on in the Wayback
+    Machine — existence only; content is /archive's
+    job, cross-referenced when already scanned."""
+    probe = undead_collect(text, cdx_fetch=cdx_fetch,
+                           live_fetch=live_fetch)
+    if not probe["ok"]:
+        return probe["text"]
+    if probe["undead"]:
+        secret_originals = _undead_secret_originals(
+            text, cdx_fetch=cdx_fetch,
+            avail_fetch=avail_fetch, cap_fetch=cap_fetch)
+        for item in probe["undead"]:
+            item["secret_ref"] = \
+                item["original"] in secret_originals
+    domain = probe["domain"]
+    lines = [f"🗑️ أرشيف لم يمت — {domain}"]
+    lines.append(f"  روابط مؤرشفة حسّاسة النوع: "
+                 f"{probe['candidates']} — فُحص حيّاً "
+                 f"{probe['checked']} (حيّ اليوم: "
+                 f"{probe['alive']}، تعذّر التحقق: "
+                 f"{probe['unknown']})")
+    if probe["unchecked"]:
+        lines.append(f"  …و{probe['unchecked']} رابطاً "
+                     f"فوق حدّ الفحص "
+                     f"({_UNDEAD_MAX_CHECKS}) — لم يُفحص.")
+    if not probe["candidates"]:
+        lines.append("\n✅ لا روابط مؤرشفة من الأنواع "
+                     "الحسّاسة الموثّقة (بيئة/إعدادات، "
+                     "نسخ احتياطية، مستندات، مادة مفاتيح، "
+                     "صفحات دخول) في فهرس الأرشيف ضمن "
+                     "حدود البحث.")
+    elif not probe["undead"]:
+        lines.append("\n✅ لا أرشيف لم يمت: كل رابط "
+                     "حسّاس مؤرشف ما زال حيّاً على "
+                     "الموقع أو تعذّر التحقق منه كما هو "
+                     "مذكور — لم يمت شيء وبقي مؤرشفاً.")
+    else:
+        lines.append("\n🗑️ ماتت حيّة وبقيت مؤرشفة:")
+        for item in probe["undead"]:
+            original = item["original"]
+            if len(original) > 140:
+                original = original[:137] + "…"
+            lines.append("")
+            lines.append(f"🗑️ {original}")
+            lines.append(
+                f"  النوع: {item['kind']} — آخر نسخة "
+                f"مؤرشفة معروفة: "
+                f"{_archive_fmt_date(item['ts'])} — "
+                "الرابط الحيّ يجيب 404/410 اليوم")
+            if item["secret_ref"]:
+                lines.append(
+                    "  🔴 سبق رصد سرّ في نسختها "
+                    "المؤرشفة — راجع /archive للتفاصيل "
+                    "المقنّعة ودوّر الاعتماد فوراً.")
+            lines.append(f"  الإصلاح: {_UNDEAD_FIX}")
+    lines.append(
+        "\nملاحظة: الفحص يقيس الوجود فقط — محتوى "
+        "النسخ المؤرشفة وأسرارها اختصاص بطاقة "
+        "/archive. الأنواع الحسّاسة موثّقة في الشيفرة "
+        "والقراءة: ملفات بيئة وإعدادات، نسخ احتياطية "
+        "وتفريغات، مستندات وجداول، مادة مفاتيح، "
+        "وصفحات دخول/إدارة. حذف الصفحة من موقعك لا "
+        "يمحو أرشيفها.")
+    return "\n".join(lines)
+
+
 CSRF_PROMPT = ("🛡️ تدقيق CSRF والجلسات: أرسل اسم النطاق "
                "أو رابط الصفحة (مثال: example.com) وسأقرأ "
                "النماذج من HTML المخدوم فعلياً — الرئيسية "
@@ -16364,6 +16675,17 @@ PACKAGES_PROMPT = ("📦 حزم باسم العلامة: أرسل اسم علا�
                    "مراجعتك — الوجود وحده لا يثبت "
                    "الانتحال.\nالقيم السرّية تظهر مقنّعة "
                    "ولا تُخزَّن ولا تُجرَّب.")
+UNDEAD_PROMPT = ("🗑️ أرشيف لم يمت: أرسل اسم النطاق "
+                 "(مثال: example.com) وسأبحث في أرشيف "
+                 "الإنترنت عن روابطه المؤرشفة من "
+                 "أنواع حسّاسة — ملفات بيئة وإعدادات، "
+                 "نسخ احتياطية، مستندات، مادة مفاتيح، "
+                 "صفحات دخول — وأفحص كل رابط حيّاً: "
+                 "مؤرشف وحيّه ميت (404/410) = صفحة "
+                 "ماتت من موقعك وبقيت حيّة في "
+                 "الأرشيف 🗑️.\nالفحص يقيس الوجود "
+                 "فقط؛ محتوى النسخ وأسرارها في "
+                 "بطاقة /archive.")
 SHADOWS_PROMPT = ("🌑 ظلال DNS: أرسل اسم النطاق "
                   "(مثال: example.com) وسأفحص أسماءه "
                   "في الشهادات العامة (حتى 25) بثلاثة "
@@ -16605,6 +16927,10 @@ def handle_message(msg):
     if text.startswith("/shadows"):
         STATE[chat_id] = {"step": "shadows_await_domain"}
         send(chat_id, SHADOWS_PROMPT)
+        return
+    if text.startswith("/undead"):
+        STATE[chat_id] = {"step": "undead_await_domain"}
+        send(chat_id, UNDEAD_PROMPT)
         return
 
     if state and state["step"] == "await_ip":
@@ -17120,6 +17446,17 @@ def handle_message(msg):
             card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
+    if state and state["step"] == "undead_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ البحث في الأرشيف عن "
+                      "صفحات حسّاسة ماتت حيّة وبقيت "
+                      "مؤرشفة…")
+        try:
+            card = undead_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
     if state and state["step"] == "archive_await_domain":
         STATE.pop(chat_id, None)
         send(chat_id, "🔎 جارٍ البحث في أرشيف الإنترنت عن نسخ "
@@ -17618,6 +17955,9 @@ def handle_callback(cb):
     elif data == "shadows_card":
         STATE[chat_id] = {"step": "shadows_await_domain"}
         send(chat_id, SHADOWS_PROMPT)
+    elif data == "undead_card":
+        STATE[chat_id] = {"step": "undead_await_domain"}
+        send(chat_id, UNDEAD_PROMPT)
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
