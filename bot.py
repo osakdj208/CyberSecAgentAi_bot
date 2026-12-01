@@ -50,7 +50,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.19"
+BOT_VERSION = "v12.20"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -239,7 +239,11 @@ CATALOG_NOTE = (
     "نسختها المؤرشفة وسطرها وقيمتها المقنّعة فقط. التغطية "
     "جزئية بطبيعتها ومصرّح بها، وتعذّر الوصول إلى الأرشيف "
     "يُعلن صراحة ولا تُختلق نتائج، وأي سرّ مؤرشف يجب "
-    "تدويره لأن حذف الملف الحيّ لا يمحو الأرشيف. "
+    "تدويره لأن حذف الملف الحيّ لا يمحو الأرشيف. ومنذ "
+    "v12.20 تؤرّخ كل نتيجة بـ«أول ظهور علني معروف» — "
+    "أقدم نسخة للملف نفسه في الفهرس وعمر الانكشاف منذها "
+    "بأشهره — في البطاقة وفي قسم الأرشيف من التقرير "
+    "الشامل، وما تعذّر تأريخه يُحصى ويُعرض بلا تاريخ. "
     "(27) تقرير الانكشاف الشامل: من نطاق واحد — اكتشاف "
     "النطاقات الفرعية من سجلّات الشهادات (المضيف الرئيسي + "
     "حتى 8 فرعية بأولوية معلنة)، وعلى كل مضيف: كشف مفاتيح "
@@ -6867,8 +6871,10 @@ def _archive_classify(original):
 
 def archive_select(rows, cap=_ARCHIVE_MAX_FILES):
     """Group CDX rows by original URL (status-200 only, JS/JSON/
-    .env-like only), keep the latest known timestamp per URL,
-    order .env-like first then most recent, cap the result."""
+    .env-like only), keep the latest known timestamp per URL
+    ("ts", fetch/ordering semantics) AND the earliest known
+    one ("first_ts", read by the v12.20 time machine), order
+    .env-like first then most recent, cap the result."""
     by_url = {}
     for row in rows:
         if row.get("status") != "200":
@@ -6877,14 +6883,24 @@ def archive_select(rows, cap=_ARCHIVE_MAX_FILES):
         if kind is None:
             continue
         cur = by_url.get(row["original"])
-        if cur is None or row["ts"] > cur["ts"]:
+        if cur is None:
             by_url[row["original"]] = {
                 "original": row["original"], "ts": row["ts"],
-                "kind": kind}
+                "first_ts": row["ts"], "kind": kind}
+        else:
+            # "ts" stays the LATEST known capture (fetch and
+            # ordering semantics unchanged); "first_ts" tracks
+            # the EARLIEST capture of the same URL across all
+            # CDX rows — the v12.20 leak time machine reads it.
+            if row["ts"] > cur["ts"]:
+                cur["ts"] = row["ts"]
+            if row["ts"] < cur["first_ts"]:
+                cur["first_ts"] = row["ts"]
     items = sorted(
         by_url.values(),
         key=lambda it: (0 if it["kind"] == "env" else 1,
-                        -int(it["ts"])))
+                        -int(it["ts"]) if it["ts"].isdigit()
+                        else 0))
     return items[:cap]
 
 
@@ -6965,12 +6981,42 @@ def _archive_fmt_date(ts):
     return ts or "?"
 
 
+def _archive_age_text(ts, now):
+    """Age of a CDX timestamp vs now -> «منذ ~N شهراً» style
+    text, or None when the timestamp is unusable (the caller
+    then renders NO date — a date is never invented)."""
+    if not ts or len(ts) < 8 or not ts[:8].isdigit():
+        return None
+    year, month, day = int(ts[0:4]), int(ts[4:6]), int(ts[6:8])
+    months = (now.year - year) * 12 + (now.month - month)
+    if now.day < day:
+        months -= 1
+    if months < 0:
+        return None
+    if months == 0:
+        return "منذ أقل من شهر"
+    if months == 1:
+        return "منذ شهر تقريباً"
+    if months == 2:
+        return "منذ شهرين تقريباً"
+    return f"منذ ~{months} شهراً"
+
+
 def archive_collect(text, cdx_fetch=None, avail_fetch=None,
-                    cap_fetch=None):
+                    cap_fetch=None, now=None):
     """Structured archive scan — the data behind
     archive_card_lookup: {ok, domain, selected, scanned, failed,
-    findings} on success; {ok: False, text} carrying the card's
-    exact early-exit message otherwise."""
+    findings, first_unknown} on success; {ok: False, text}
+    carrying the card's exact early-exit message otherwise.
+    v12.20: every finding also carries first_seen/age — the
+    EARLIEST capture of the same file URL, tracked by
+    archive_select as the minimum timestamp across all CDX
+    rows for that URL (the collapsed enumeration's per-URL
+    row plus the uncollapsed .env history rows), so the
+    earliest date comes from the same real index data with
+    no extra calls; a URL whose rows carry no usable
+    timestamp yields first_seen=None and is counted in
+    first_unknown — a date is never invented."""
     raw = (text or "").strip()
     if raw.startswith(("http://", "https://")):
         raw = urllib.parse.urlparse(raw).hostname or ""
@@ -6988,9 +7034,16 @@ def archive_collect(text, cdx_fetch=None, avail_fetch=None,
                 "text": ("❌ تعذّر الوصول إلى الأرشيف "
                          "(web.archive.org) الآن — لا فحص ولا "
                          "تخمين؛ أعد المحاولة لاحقاً.")}
+    if now is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
     selected = archive_select(rows)
     findings, scanned, failed = [], 0, 0
+    first_unknown = 0
     for item in selected:
+        first_ts = item.get("first_ts") or item["ts"]
+        age = _archive_age_text(first_ts, now)
+        first_seen = (_archive_fmt_date(first_ts)
+                      if age is not None else None)
         ts = item["ts"]
         try:
             latest = avail_fetch(item["original"])
@@ -7006,26 +7059,29 @@ def archive_collect(text, cdx_fetch=None, avail_fetch=None,
         scanned += 1
         source = _secrets_short_source(item["original"])
         for found in secrets_scan_text(body, source):
+            if first_seen is None:
+                first_unknown += 1
             findings.append({
                 "type": found["type"],
                 "severity": found["severity"],
                 "masked": found["masked"], "fix": found["fix"],
                 "line": found["line"],
-                "original": item["original"], "ts": ts})
+                "original": item["original"], "ts": ts,
+                "first_seen": first_seen, "age": age})
     findings.sort(key=lambda f: _SEV_RANK[f["severity"]])
     return {"ok": True, "domain": domain, "selected": selected,
             "scanned": scanned, "failed": failed,
-            "findings": findings}
+            "findings": findings, "first_unknown": first_unknown}
 
 
 def archive_card_lookup(text, cdx_fetch=None, avail_fetch=None,
-                        cap_fetch=None):
+                        cap_fetch=None, now=None):
     """Archive leak card: secrets found in the domain's archived
     JS/JSON/.env files (Wayback Machine), masked, nothing
     stored; archive-down is an explicit honest error."""
     res = archive_collect(text, cdx_fetch=cdx_fetch,
                           avail_fetch=avail_fetch,
-                          cap_fetch=cap_fetch)
+                          cap_fetch=cap_fetch, now=now)
     if not res["ok"]:
         return res["text"]
     domain = res["domain"]
@@ -7066,6 +7122,11 @@ def archive_card_lookup(text, cdx_fetch=None, avail_fetch=None,
             lines.append(f"  النسخة المؤرشفة: "
                          f"{_archive_fmt_date(item['ts'])} "
                          "(أحدث نسخة معروفة)")
+            if item.get("first_seen"):
+                lines.append(
+                    f"  ⏳ أول ظهور علني معروف لهذا الملف: "
+                    f"{item['first_seen']} ({item['age']}) — "
+                    "الملف مكشوف منذ ذلك التاريخ على الأقل")
             lines.append(f"  السطر {item['line']} — القيمة "
                          f"(مقنّعة): {item['masked']}")
             lines.append(f"  الإصلاح: {item['fix']}")
@@ -7073,6 +7134,12 @@ def archive_card_lookup(text, cdx_fetch=None, avail_fetch=None,
         if extra > 0:
             lines.append(f"\n… و{extra} نتيجة إضافية لم تُعرض "
                          "اختصاراً.")
+        if res.get("first_unknown"):
+            lines.append(
+                f"⏳ تعذّر تحديد أول ظهور لـ"
+                f"{res['first_unknown']} نتيجة من فهرس "
+                "الأرشيف — تُعرض بلا تاريخ ولا يُخترع لها "
+                "واحد.")
     lines.append("\nملاحظة: تغطية أرشيف الإنترنت جزئية بطبيعتها "
                  "(ملفات JS/JSON/.env المؤرشفة فقط، حتى "
                  f"{_ARCHIVE_MAX_FILES} ملفاً، بأحدث نسخة معروفة "
@@ -7080,7 +7147,11 @@ def archive_card_lookup(text, cdx_fetch=None, avail_fetch=None,
                  "أو الموقع من التسرّب. أي سرّ يظهر هنا يجب "
                  "تدويره فوراً: حذف الملف من الموقع الحيّ لا "
                  "يمحو النسخ المؤرشفة، والمفتاح المنشور مرة "
-                 "يبقى مخترَقاً ما لم يُدوَّر. القيم مقنّعة "
+                 "يبقى مخترَقاً ما لم يُدوَّر. وكلما طال زمن "
+                 "الانكشاف — «أول ظهور علني معروف» أعلاه، وهو "
+                 "أقدم نسخة في الفهرس للملف نفسه — وجب التدوير "
+                 "الفوري واعتبار السرّ مخترقاً منذ ذلك "
+                 "التاريخ. القيم مقنّعة "
                  "(أول 4 + آخر 4) ولا تُخزَّن ولا تُجرَّب ولا "
                  "تُستخدَم.")
     return "\n".join(lines)
@@ -8764,14 +8835,23 @@ def exposure_build(domain, deps=None):
             if not res["selected"]:
                 notes.append("لم يُعثر في الفهرس على ملفات "
                              "مؤرشفة مطابقة ضمن حدود البحث")
+            if res.get("first_unknown"):
+                notes.append(
+                    f"تعذّر تحديد أول ظهور لـ"
+                    f"{res['first_unknown']} نتيجة مؤرشفة — "
+                    "تُعرض بلا تاريخ ولا يُخترع لها واحد")
             note_component("archive", host, True, notes=notes)
             for item in res["findings"]:
+                src = (f"{item['original']} — نسخة "
+                       f"{_archive_fmt_date(item['ts'])} — "
+                       f"السطر {item['line']}")
+                if item.get("first_seen"):
+                    src += (f" — أول ظهور علني معروف: "
+                            f"{item['first_seen']} "
+                            f"({item['age']})")
                 add_finding(
                     "archive", host, item["severity"],
-                    item["type"],
-                    f"{item['original']} — نسخة "
-                    f"{_archive_fmt_date(item['ts'])} — "
-                    f"السطر {item['line']}",
+                    item["type"], src,
                     item["masked"], item["fix"])
     # TLS deep measurement (v12.6)
     if over_budget():
@@ -9255,6 +9335,9 @@ def exposure_report(text, deps=None):
         "ومنذ v12.19 تُفحص أسماء المضيفات نفسها (وسومها) "
         "بأنماط الأسرار وبحدس شكل الرمز، ونتائجها ضمن فئة "
         "الأسرار والوسم المطابق مقنّع دائماً. "
+        "ومنذ v12.20 تحمل كل نتيجة أرشيف «أول ظهور علني "
+        "معروف» — أقدم نسخة للملف نفسه في الفهرس وعمر "
+        "الانكشاف منذها. "
         "كل رقم في هذا التقرير "
         "من تشغيل فعلي لمكوّنات البوت لحظة الطلب، والقيم "
         "السرّية مقنّعة (أول 4 + آخر 4) ولا تُخزَّن ولا "
@@ -10018,7 +10101,11 @@ ARCHIVE_PROMPT = ("🕰️ كشف تسرّب الأرشيف: أرسل اسم ا�
                   "JS وJSON و.env — السرّ الذي حُذف من الموقع "
                   "اليوم قد يبقى مكشوفاً في الأرشيف لسنوات — "
                   "وأفحص أحدث نسخة معروفة لكل ملف بأنماط كشف "
-                  "التسرّب.\nكشف فقط: القيم تظهر مقنّعة ولا "
+                  "التسرّب، وأؤرّخ كل نتيجة بـ«أول ظهور علني "
+                  "معروف» — أقدم نسخة للملف نفسه في الفهرس "
+                  "وعمر الانكشاف منذها (وما تعذّر تأريخه يُعرض "
+                  "بلا تاريخ ولا يُخترع له واحد).\nكشف فقط: "
+                  "القيم تظهر مقنّعة ولا "
                   "تُخزَّن ولا تُجرَّب، وأي سرّ مؤرشف يجب "
                   "تدويره فوراً.")
 EXPOSURE_PROMPT = ("🛡️ تقرير الانكشاف الشامل: أرسل اسم النطاق "
