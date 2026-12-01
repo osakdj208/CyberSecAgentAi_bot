@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.52"
+BOT_VERSION = "v12.53"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -583,6 +583,22 @@ CATALOG_NOTE = (
     "نطاق) عند إقلاع الخدمة وعند نشاطها في خيط "
     "خلفي، والتنبيه عند التغيّر فقط، والفحص "
     "اليدوي /watchcheck فوري دائماً. "
+    "(49) درع المجتمع: بلاغات روابط مشبوهة من أي "
+    "مستخدم (/report) تُحفظ معلّقة ولا تدخل الدرع "
+    "إلا بقرار الأدمن وحده (اعتماد/رفض بأزرار في "
+    "بطاقة المراجعة)، والمعتمدة قائمة مشتركة "
+    "(/shield) بمفتاح تطبيع واحد معلن: المضيف "
+    "بأحرف صغيرة وبلا www وبمنفذ افتراضي محذوف "
+    "وبلا شرطة أخيرة في المسار وبلا استعلام أو "
+    "كسر — فتصيد صيغ الرابط المختلفة بعضها بعضاً. "
+    "كاشف الروابط /link يستشير الدرع على الرابط "
+    "المُرسل ووجهته النهائية معاً: المطابقة تضيف "
+    "سطر «🛡️ مُبلَّغ ومُعتمد في درع المجتمع» "
+    "وترفع أرضية الحكم إلى الحذر 🟡، وإلى الخطر "
+    "🔴 متى حمل التحليل الذاتي علم خداع (تشابه "
+    "علامة أو خلط أبجديات أو حيلة @). القائمة "
+    "العامة روابط فقط — هوية المُبلّغ لا تظهر إلا "
+    "للأدمن في بطاقة قراره. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -631,6 +647,14 @@ _PG_DDL = (
     """CREATE TABLE IF NOT EXISTS watch_snapshots(
            domain TEXT, ts DOUBLE PRECISION,
            findings_json TEXT, score INTEGER)""",
+    """CREATE TABLE IF NOT EXISTS shield_reports(
+           id TEXT PRIMARY KEY, reporter_id BIGINT,
+           url TEXT, url_key TEXT, note TEXT,
+           ts DOUBLE PRECISION, status TEXT)""",
+    """CREATE TABLE IF NOT EXISTS shield_entries(
+           url_key TEXT PRIMARY KEY,
+           added_ts DOUBLE PRECISION,
+           source_report_id TEXT)""",
     """CREATE TABLE IF NOT EXISTS bot_meta(
            key TEXT PRIMARY KEY, value TEXT)""",
     "INSERT INTO bot_meta (key, value) VALUES ('schema_version', '"
@@ -833,6 +857,17 @@ def _db_sqlite():
         """CREATE TABLE IF NOT EXISTS watch_snapshots(
                domain TEXT, ts REAL,
                findings_json TEXT, score INTEGER)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS shield_reports(
+               id TEXT PRIMARY KEY, reporter_id INTEGER,
+               url TEXT, url_key TEXT, note TEXT,
+               ts REAL, status TEXT)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS shield_entries(
+               url_key TEXT PRIMARY KEY,
+               added_ts REAL, source_report_id TEXT)"""
     )
     _migrate_training_progress(conn)
     return conn
@@ -1991,6 +2026,7 @@ MAIN_KB = kb([
     [("👁️ عين شودان", "shodan_card")],
     [("🕶️ خدمات الظل", "shadowservices_card")],
     [("📡 رادار المراقبة", "watch_card")],
+    [("🤝 درع المجتمع", "shield_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
     [("📦 محلّل PCAP", "pcap_tool")],
     [("🎓 ركن التدريب", "training")],
@@ -12067,7 +12103,7 @@ def _link_display_url(url):
 
 def link_collect(text, chain_fetch=None, rdap_lookup=None,
                  blocklists_lookup=None, tls_lookup=None,
-                 now=None):
+                 now=None, shield_lookup=None):
     """Full suspicious-link analysis. Returns {ok: False, text}
     for unusable input, else the measured picture: chain, final
     URL, deception flags, domain age, TLS, blocklist reputation
@@ -12127,6 +12163,25 @@ def link_collect(text, chain_fetch=None, rdap_lookup=None,
         add_flag("chain_downgrade", "warn",
                  "السلسلة تهبط من HTTPS المشفّر إلى HTTP في "
                  "إحدى قفزاتها")
+
+    # v12.53: the community shield — a match on the
+    # submitted OR the final URL floors the verdict
+    # at caution, and at danger when the link's own
+    # analysis already carries a deception flag.
+    if shield_lookup is None:
+        shield_lookup = shield_match_url
+    try:
+        shield_hit = bool(shield_lookup(original_url)
+                          or shield_lookup(final_url))
+    except Exception:
+        shield_hit = False
+    if shield_hit:
+        deceptive = any(
+            f["id"] in _SHIELD_DECEPTION_IDS
+            for f in flags)
+        add_flag("shield_listed",
+                 "high" if deceptive else "warn",
+                 "🛡️ مُبلَّغ ومُعتمد في درع المجتمع")
 
     age = {"created": None, "days": None}
     try:
@@ -20756,6 +20811,305 @@ def watch_lazy_tick(now=None):
     threading.Thread(target=_run, daemon=True).start()
     return True
 
+# ---------------------------------------------------------------- v12.53
+# «درع المجتمع» (bot v12.53): the community shield —
+# users report suspicious URLs, the ADMIN alone
+# approves or rejects, and approved entries become
+# a shared list that the v12.21 link checker
+# consults. Two new tables on the same adapter
+# (shield_reports: the pending/approved/rejected
+# submissions; shield_entries: the approved list,
+# keyed by a normalized URL form). Normalization
+# is one published function — scheme-insensitive,
+# host lowercased, leading www. stripped, default
+# ports dropped, trailing slash on the path
+# dropped, query and fragment dropped (a shield
+# entry names a PAGE, not one campaign's tracking
+# parameters), path case preserved (paths can be
+# case-sensitive). Matching is on that key for the
+# submitted URL and, inside /link, for BOTH the
+# original and the final (post-redirect) URL. A
+# shield hit adds the fixed line «🛡️ مُبلَّغ
+# ومُعتمد في درع المجتمع» as a flag and floors
+# the verdict: at least 🟡 caution, and 🔴 danger
+# when the link's own analysis already carries a
+# deception flag (brand lookalike, mixed script,
+# @ trick). Privacy: the public /shield list shows
+# URLs only — reporter identities never leave the
+# admin's review card.
+
+_SHIELD_KEY_CAP = 300
+_SHIELD_LIST_CAP = 30
+_SHIELD_DECEPTION_IDS = frozenset(
+    {"brand_lookalike", "mixed_script", "at_trick"})
+
+SHIELD_PROMPT = (
+    "🤝 درع المجتمع: قائمة روابط أبلغ عنها "
+    "المستخدمون واعتمدها الأدمن بعد مراجعته. أرسل "
+    "/shield لعرض القائمة المعتمدة، و/report "
+    "للإبلاغ عن رابط مشبوه.")
+
+REPORT_PROMPT = (
+    "🚩 إبلاغ عن رابط مشبوه: أرسل الرابط كما وصلك "
+    "(http أو https)، ويمكنك إضافة ملاحظة بعد "
+    "مسافة أو في سطر جديد. بلاغك يصل الأدمن "
+    "للمراجعة، ولا يدخل الدرع إلا باعتماده.")
+
+
+def shield_normalize_key(url):
+    """The shield's one published URL key, or None
+    for an unusable URL. host lower + www. stripped,
+    default port dropped, path trailing slash
+    dropped, query/fragment dropped."""
+    raw = (url or "").strip()
+    if not raw or len(raw) > _LINK_MAX_URL \
+            or any(ch.isspace() for ch in raw):
+        return None
+    if "://" not in raw:
+        raw = "https://" + raw
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme not in ("http", "https") \
+            or not parsed.hostname:
+        return None
+    host = parsed.hostname.lower().rstrip(".")
+    try:
+        validate_host(host)
+    except ValueError:
+        return None
+    if host.startswith("www."):
+        host = host[4:]
+    try:
+        ipaddress.ip_address(host)
+        shown_host = host
+    except ValueError:
+        try:
+            shown_host = host.encode("idna").decode(
+                "ascii")
+        except Exception:
+            shown_host = host
+    port = parsed.port
+    is_default = (parsed.scheme == "http"
+                  and port == 80) or \
+        (parsed.scheme == "https" and port == 443)
+    netloc = shown_host
+    if port and not is_default:
+        netloc += f":{port}"
+    path = parsed.path or ""
+    if path == "/":
+        path = ""
+    elif len(path) > 1 and path.endswith("/"):
+        path = path.rstrip("/")
+    return (netloc + path)[:_SHIELD_KEY_CAP]
+
+
+def shield_display_of_key(key):
+    return "https://" + key
+
+
+def shield_submit(reporter_id, url, note="",
+                  now=None):
+    """Store a PENDING report. Returns (report_id,
+    key) or (None, None) for an unusable URL."""
+    key = shield_normalize_key(url)
+    if key is None:
+        return None, None
+    now = time.time() if now is None else now
+    rid = uuid.uuid4().hex[:16]
+    with db() as c:
+        c.execute(
+            "INSERT INTO shield_reports (id,"
+            " reporter_id, url, url_key, note, ts,"
+            " status) VALUES (?,?,?,?,?,?,?)",
+            (rid, reporter_id, (url or "").strip()
+             [:_LINK_MAX_URL], key,
+             (note or "").strip()[:500], now,
+             "pending"))
+    return rid, key
+
+
+def shield_get_report(rid):
+    with db() as c:
+        row = c.execute(
+            "SELECT id, reporter_id, url, url_key,"
+            " note, ts, status FROM shield_reports"
+            " WHERE id=?", (rid,)).fetchone()
+    return dict(row) if row else None
+
+
+def shield_decide(rid, approve, now=None):
+    """Admin decision. Approve -> PENDING becomes
+    approved and the entry lands in shield_entries
+    (idempotent per key). Reject -> status only,
+    no entry ever. Returns the report or None."""
+    rep = shield_get_report(rid)
+    if not rep or rep["status"] != "pending":
+        return None
+    now = time.time() if now is None else now
+    with db() as c:
+        c.execute(
+            "UPDATE shield_reports SET status=?"
+            " WHERE id=?",
+            ("approved" if approve else "rejected",
+             rid))
+        if approve:
+            c.execute(
+                "INSERT OR IGNORE INTO shield_entries"
+                " (url_key, added_ts, source_report_id)"
+                " VALUES (?,?,?)",
+                (rep["url_key"], now, rid))
+    rep["status"] = "approved" if approve \
+        else "rejected"
+    return rep
+
+
+def shield_match_key(key):
+    if not key:
+        return False
+    with db() as c:
+        row = c.execute(
+            "SELECT url_key FROM shield_entries"
+            " WHERE url_key=?", (key,)).fetchone()
+    return row is not None
+
+
+def shield_match_url(url):
+    """The /link dep: does this URL hit the shield?"""
+    try:
+        return shield_match_key(shield_normalize_key(
+            url))
+    except Exception:
+        return False
+
+
+def shield_counts():
+    with db() as c:
+        entries = c.execute(
+            "SELECT COUNT(*) AS n FROM shield_entries"
+        ).fetchone()["n"]
+        pending = c.execute(
+            "SELECT COUNT(*) AS n FROM shield_reports"
+            " WHERE status='pending'"
+        ).fetchone()["n"]
+    return {"entries": int(entries),
+            "pending": int(pending)}
+
+
+def shield_my_counts(user_id):
+    with db() as c:
+        rows = c.execute(
+            "SELECT status, COUNT(*) AS n FROM"
+            " shield_reports WHERE reporter_id=?"
+            " GROUP BY status", (user_id,)).fetchall()
+    out = {"pending": 0, "approved": 0, "rejected": 0}
+    for r in rows:
+        out[r["status"]] = int(r["n"])
+    return out
+
+
+def shield_list_card(user_id):
+    with db() as c:
+        rows = c.execute(
+            "SELECT url_key, added_ts FROM"
+            " shield_entries ORDER BY added_ts DESC"
+            " LIMIT ?", (_SHIELD_LIST_CAP,)).fetchall()
+    counts = shield_counts()
+    lines = ["🤝 درع المجتمع — الروابط المعتمدة",
+             f"المعتمدة في الدرع: {counts['entries']}"]
+    if user_id == ADMIN_ID:
+        lines.append(
+            f"بلاغات بانتظار قرارك: {counts['pending']}")
+    if not rows:
+        lines.append("لا روابط معتمدة بعد — الدرع "
+                     "يُبنى ببلاغات المستخدمين واعتماد "
+                     "الأدمن.")
+    for r in rows:
+        lines.append(
+            f"• {shield_display_of_key(r['url_key'])}"
+            f" — اعتُمد {_watch_fmt_ts(r['added_ts'])}")
+    if counts["entries"] > len(rows):
+        lines.append(
+            f"…و{counts['entries'] - len(rows)} "
+            "أخرى أقدم.")
+    lines.append("\nالقائمة روابط فقط — هويات "
+                 "المُبلّغين لا تظهر هنا أبداً. "
+                 "للإبلاغ عن رابط: /report")
+    return "\n".join(lines)
+
+
+def shield_report_card(user_id, text, now=None,
+                       notify=None):
+    """Parse «url [note]», store PENDING, and hand
+    the admin his review card with decision
+    buttons. Returns the reporter's receipt text."""
+    raw = (text or "").strip()
+    if not raw:
+        return "❌ أرسل الرابط المشبوه أولاً."
+    parts = raw.split(None, 1)
+    url = parts[0]
+    note = parts[1].strip() if len(parts) > 1 else ""
+    rid, key = shield_submit(user_id, url, note,
+                             now=now)
+    if rid is None:
+        return ("❌ رابط غير صالح — أرسل رابطاً "
+                "واحداً يبدأ بـ http أو https.")
+    rep = shield_get_report(rid)
+    notify = notify or send
+    admin_kb = kb([[
+        ("✅ اعتماد في الدرع", f"shield_ok:{rid}"),
+        ("🚫 رفض", f"shield_no:{rid}")]])
+    admin_lines = [
+        "🚩 بلاغ درع جديد بانتظار قرارك",
+        f"الرابط: {rep['url']}",
+        f"المفتاح المطبّع: {rep['url_key']}"]
+    if rep["note"]:
+        admin_lines.append(f"ملاحظة المُبلّغ: "
+                           f"{rep['note']}")
+    admin_lines.append(
+        "الاعتماد يضيف الرابط إلى الدرع المشترك "
+        "فيرفع حكم /link عليه لكل المستخدمين.")
+    try:
+        notify(ADMIN_ID, "\n".join(admin_lines),
+               admin_kb)
+    except Exception:
+        pass
+    return ("✅ وصل بلاغك وهو بانتظار مراجعة الأدمن.\n"
+            f"الرابط: {rep['url']}\n"
+            "إن اعتمده الأدمن دخل درع المجتمع وظهر "
+            "في /shield وحُذّر منه في /link.")
+
+
+def shield_decision_callback(admin_chat_id, data,
+                             decider_id, notify=None):
+    """The admin's approve/reject buttons. Returns
+    the text to show the admin; notifies the
+    reporter of the outcome."""
+    notify = notify or send
+    action, rid = data.split(":", 1)
+    if decider_id != ADMIN_ID:
+        return "🚫 هذا القرار للأدمن فقط."
+    rep = shield_get_report(rid)
+    if not rep or rep["status"] != "pending":
+        return "هذا البلاغ لم يعد معلّقاً."
+    decided = shield_decide(rid, action == "shield_ok")
+    if decided is None:
+        return "هذا البلاغ لم يعد معلّقاً."
+    if action == "shield_ok":
+        try:
+            notify(rep["reporter_id"],
+                   "🤝 اعتمد الأدمن بلاغك ودخل الرابط "
+                   "درع المجتمع:\n" + rep["url"])
+        except Exception:
+            pass
+        return (f"✅ اعتُمد ودخل الدرع: "
+                f"{rep['url_key']}")
+    try:
+        notify(rep["reporter_id"],
+               "🚩 راجع الأدمن بلاغك ولم يعتمده "
+               "للدرع:\n" + rep["url"])
+    except Exception:
+        pass
+    return f"🚫 رُفض البلاغ: {rep['url_key']}"
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user = msg.get("from", {})
@@ -20934,6 +21288,19 @@ def handle_message(msg):
     if text.startswith("/shodan"):
         STATE[chat_id] = {"step": "shodan_await_target"}
         send(chat_id, SHODAN_PROMPT)
+        return
+    if text.startswith("/shield"):
+        send(chat_id, shield_list_card(user.get("id")),
+             MAIN_KB)
+        return
+    if text.startswith("/report"):
+        arg = text[len("/report"):].strip()
+        if arg:
+            send(chat_id, shield_report_card(
+                user.get("id"), arg), MAIN_KB)
+        else:
+            STATE[chat_id] = {"step": "report_await_url"}
+            send(chat_id, REPORT_PROMPT)
         return
     if text.startswith("/watchlist"):
         send(chat_id, watch_list_card(user.get("id")),
@@ -21556,6 +21923,11 @@ def handle_message(msg):
         except Exception as exc:
             card = f"❌ تعذّر إكمال الإحصاء: {exc}"
         send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "report_await_url":
+        STATE.pop(chat_id, None)
+        send(chat_id, shield_report_card(
+            user.get("id"), text), MAIN_KB)
         return
     if state and state["step"] == "watch_await_domain":
         STATE.pop(chat_id, None)
@@ -22228,6 +22600,12 @@ def handle_callback(cb):
     elif data == "watch_card":
         STATE[chat_id] = {"step": "watch_await_domain"}
         send(chat_id, WATCH_PROMPT)
+    elif data == "shield_card":
+        send(chat_id, shield_list_card(user.get("id")),
+             MAIN_KB)
+    elif data.startswith(("shield_ok:", "shield_no:")):
+        send(chat_id, shield_decision_callback(
+            chat_id, data, user.get("id")))
     elif data == "headers_card":
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
