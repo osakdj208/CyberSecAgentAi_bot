@@ -249,7 +249,7 @@ class WiringTest(unittest.TestCase):
         self.assertIn("archive_leaks", callbacks)
 
     def test_version_bumped(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.49")
+        self.assertEqual(bot.BOT_VERSION, "v12.50")
 
     def test_caps(self):
         self.assertEqual(bot._ARCHIVE_MAX_FILES, 25)
