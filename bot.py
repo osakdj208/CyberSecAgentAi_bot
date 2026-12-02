@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.58"
+BOT_VERSION = "v12.59"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -2099,6 +2099,7 @@ MAIN_KB = kb([
     [("🔗 كاشف الروابط", "link_check")],
     [("💬 محلّل الرسائل", "scam_check")],
     [("🔑 كشف اختراق كلمات المرور", "pwned_check")],
+    [("🔗 فحص حساب تواصل", "social_card")],
     [("🪣 الدلاء السحابية", "buckets_card")],
     [("🐳 أسرار Docker", "docker_card")],
     [("📋 صيد مواقع اللصق", "pastes_card")],
@@ -21591,6 +21592,741 @@ def status_card(user_id):
             f"{a['total_watches']}")
     return "\n".join(lines)
 
+# ---------------------------------------------------------------- v12.59
+# «فحص حساب تواصل» (bot v12.59): a student pastes a
+# public social profile link; the bot measures the
+# account's PUBLIC leak exposure. Public data only —
+# no login, no interaction with any platform, nothing
+# stored. The card states the concept plainly up
+# front: a profile link alone cannot reveal a
+# password — leaks attach to the EMAIL or to the
+# PASSWORD itself, and the password leg is a handoff
+# to /pwned (k-anonymity), never taken here.
+#
+# Legs, each MEASURED live from the build env before
+# wiring (2026-12-02):
+#  * TikTok oEmbed — WIRED: 200 + author_name/title
+#    for a real profile; HTTP 400 for a missing one.
+#  * X oEmbed (publish.twitter.com) — WIRED: 200 for
+#    a real profile; HTTP 404 for a missing one.
+#  * Instagram oEmbed (graph.facebook.com
+#    instagram_oembed) — WIRED: it answers WITHOUT a
+#    token from the build egress (200 for a real
+#    profile; HTTP 400 OAuthException code 24 "does
+#    not exist" for a missing one). The original
+#    expectation was token-refusal; measurement won.
+#  * Facebook oembed_page — WIRED: 200 for real
+#    pages AND personal profiles (zuck measured);
+#    HTTP 400 when the platform does not confirm.
+#  * Telegram t.me preview — WIRED: an existing
+#    channel/user page carries the tgme_page_title
+#    block + og:title/og:description; a missing name
+#    gets the generic "Telegram: Contact @…" page
+#    without them.
+#  * YouTube — NOT wireable, declared: the oEmbed
+#    endpoint answers 404 for EVERY channel URL form
+#    (@handle and /channel/<id> both measured) — it
+#    serves videos only, so it cannot confirm or deny
+#    a channel. The leg prints «لم تُقَس».
+#  * Snapchat — NOT wireable, declared: /add/<name>
+#    answers 404 for existing and missing handles
+#    alike (both measured). «لم تُقَس».
+#  * Email breach — WIRED via XposedOrNot at its
+#    CURRENT host api.xposedornot.com/v1/check-email
+#    (the retired xposedornot.com/api/v1/… path
+#    answers the site's 404 page — measured).
+#    Breached: {"breaches": [[names…]], "status":
+#    "success"}; clean: {"Error": "Not found"}.
+#  * Handle-in-leaks — the EXISTING /pastes and
+#    /ghleaks collectors with the handle as the
+#    query, their source-status lines carried over.
+#
+# Exposed contacts are scanned ONLY in the public
+# text fields the platforms return (oEmbed title /
+# author_name, t.me og:description): emails are
+# shown MASKED (first 2 chars + … + @domain), phone
+# numbers are reported as presence only.
+
+_SOCIAL_TIMEOUT = 15
+_SOCIAL_MAX_TEXT = 300000
+_SOCIAL_MAX_BREACH_NAMES = 15
+_SOCIAL_XON_URL = "https://api.xposedornot.com/v1/check-email/"
+_SOCIAL_OEMBED_URLS = {
+    "tiktok": "https://www.tiktok.com/oembed?url=",
+    "x": "https://publish.twitter.com/oembed?url=",
+    "instagram": ("https://graph.facebook.com/v18.0/"
+                  "instagram_oembed?url="),
+    "facebook": ("https://graph.facebook.com/v18.0/"
+                 "oembed_page?url="),
+}
+_SOCIAL_LABELS = {
+    "instagram": "Instagram", "facebook": "Facebook",
+    "x": "X (Twitter)", "tiktok": "TikTok",
+    "telegram": "Telegram", "youtube": "YouTube",
+    "snapchat": "Snapchat",
+}
+_SOCIAL_HOSTS = {
+    "instagram.com": "instagram",
+    "facebook.com": "facebook", "fb.com": "facebook",
+    "x.com": "x", "twitter.com": "x",
+    "tiktok.com": "tiktok",
+    "t.me": "telegram",
+    "youtube.com": "youtube",
+    "snapchat.com": "snapchat",
+}
+_SOCIAL_RESERVED = {
+    "instagram": {"p", "reel", "reels", "stories",
+                  "explore", "accounts", "direct",
+                  "tv", "about", "legal", "developer",
+                  "web", "api", "help"},
+    "facebook": {"watch", "groups", "events", "pages",
+                 "marketplace", "gaming", "help",
+                 "settings", "login", "sharer",
+                 "dialog", "plugins", "profile.php"},
+    "x": {"home", "explore", "notifications",
+          "messages", "i", "search", "settings",
+          "compose", "login", "signup", "about"},
+    "youtube": {"watch", "results", "feed", "shorts",
+                "playlist", "embed", "live", "music",
+                "premium", "account", "t"},
+    "telegram": {"joinchat", "addstickers", "share",
+                 "proxy", "iv", "login", "setlanguage"},
+    "snapchat": {"discover", "stories", "spotlight",
+                 "memories", "support", "legal"},
+    "tiktok": {"discover", "upload", "live", "music",
+               "tag", "effect", "safety", "legal"},
+}
+_SOCIAL_HANDLE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_SOCIAL_EMAIL_RE = re.compile(
+    r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_SOCIAL_EMAIL_FULL_RE = re.compile(
+    r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+_SOCIAL_PHONE_RE = re.compile(r"\+?\d[\d\s\-()]{7,}\d")
+_SOCIAL_OG_TITLE_RE = re.compile(
+    r'property="og:title" content="([^"]*)"')
+_SOCIAL_OG_DESC_RE = re.compile(
+    r'property="og:description" content="([^"]*)"')
+
+
+def social_parse(text):
+    """Parse a public profile link -> {platform,
+    handle, url, label, searchable} or None when the
+    domain is unsupported or the path is not a
+    profile path. Per-platform path rules:
+    instagram /<handle>; facebook /<name> or
+    profile.php?id=<n>; x/twitter /<handle>;
+    tiktok /@<handle>; t.me /<name> (and /s/<name>
+    channel previews); youtube /@<handle> or
+    /channel/<id>; snapchat /add/<handle>. Trailing
+    path segments, queries and www/m subdomains are
+    tolerated."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    if "://" not in raw:
+        raw = "https://" + raw
+    try:
+        parts = urllib.parse.urlparse(raw)
+    except Exception:
+        return None
+    host = (parts.hostname or "").lower()
+    for prefix in ("www.", "m.", "mobile."):
+        if host.startswith(prefix):
+            host = host[len(prefix):]
+            break
+    platform = _SOCIAL_HOSTS.get(host)
+    if not platform:
+        return None
+    segs = [s for s in parts.path.split("/") if s]
+    query = urllib.parse.parse_qs(parts.query)
+    handle = None
+    if platform == "facebook" and segs == ["profile.php"]:
+        ids = query.get("id") or []
+        if ids and ids[0].isdigit():
+            handle = ids[0]
+    elif platform == "tiktok":
+        if segs and segs[0].startswith("@"):
+            handle = segs[0][1:]
+    elif platform == "youtube":
+        if segs and segs[0].startswith("@"):
+            handle = segs[0][1:]
+        elif len(segs) >= 2 and segs[0] == "channel":
+            handle = segs[1]
+    elif platform == "snapchat":
+        if len(segs) >= 2 and segs[0] == "add":
+            handle = segs[1]
+    elif platform == "telegram":
+        if len(segs) >= 2 and segs[0] == "s":
+            handle = segs[1]
+        elif segs:
+            handle = segs[0]
+    else:  # instagram, facebook name, x
+        if segs:
+            handle = segs[0]
+    if not handle:
+        return None
+    if handle.lower() in _SOCIAL_RESERVED.get(
+            platform, set()):
+        return None
+    if not _SOCIAL_HANDLE_RE.match(handle):
+        return None
+    url = social_profile_url(platform, handle)
+    searchable = not (
+        platform == "facebook" and handle.isdigit())
+    return {"platform": platform, "handle": handle,
+            "url": url, "label": _SOCIAL_LABELS[platform],
+            "searchable": searchable}
+
+
+def social_profile_url(platform, handle):
+    """The canonical public profile URL for a parsed
+    (platform, handle) — what the platform endpoints
+    are asked about."""
+    if platform == "tiktok":
+        return f"https://www.tiktok.com/@{handle}"
+    if platform == "x":
+        return f"https://twitter.com/{handle}"
+    if platform == "instagram":
+        return f"https://www.instagram.com/{handle}/"
+    if platform == "facebook":
+        if handle.isdigit():
+            return ("https://www.facebook.com/"
+                    f"profile.php?id={handle}")
+        return f"https://www.facebook.com/{handle}"
+    if platform == "telegram":
+        return f"https://t.me/{handle}"
+    if platform == "youtube":
+        if handle.startswith("UC"):
+            return ("https://www.youtube.com/"
+                    f"channel/{handle}")
+        return f"https://www.youtube.com/@{handle}"
+    if platform == "snapchat":
+        return f"https://www.snapchat.com/add/{handle}"
+    return handle
+
+
+def _social_fetch(url, limit=_SOCIAL_MAX_TEXT):
+    """One bounded GET -> (status, body text).
+    HTTP errors return their (code, body); transport
+    failures raise (honest-failure rule)."""
+    req = urllib.request.Request(
+        url, headers={"User-Agent": _BROWSER_UA,
+                      "Accept": "application/json, "
+                                "text/html"})
+    try:
+        with urllib.request.urlopen(
+                req, timeout=_SOCIAL_TIMEOUT) as resp:
+            return resp.status, resp.read(limit).decode(
+                "utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read(limit).decode(
+            "utf-8", "replace")
+
+
+def _social_json(body):
+    try:
+        data = json.loads(body)
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def social_identity(parsed, fetch=None):
+    """Existence/display-name leg -> {state, name,
+    texts}: state is found / not_found / unknown
+    (unknown = the leg could not measure, incl. the
+    by-design unwireable platforms). texts are the
+    public text fields the contacts leg may scan."""
+    fetch = fetch or _social_fetch
+    platform = parsed["platform"]
+    handle = parsed["handle"]
+    if platform in ("youtube", "snapchat"):
+        return {"state": "unknown", "name": None,
+                "texts": []}
+    if platform == "telegram":
+        try:
+            status, body = fetch(
+                f"https://t.me/{handle}")
+        except Exception:
+            return {"state": "unknown", "name": None,
+                    "texts": []}
+        if status != 200 or "tgme_page_title" not in body:
+            if status == 200:
+                return {"state": "not_found",
+                        "name": None, "texts": []}
+            return {"state": "unknown", "name": None,
+                    "texts": []}
+        name = None
+        texts = []
+        m = _SOCIAL_OG_TITLE_RE.search(body)
+        if m and m.group(1) != f"Telegram: Contact @{handle}":
+            name = m.group(1).strip() or None
+            texts.append(m.group(1))
+        d = _SOCIAL_OG_DESC_RE.search(body)
+        if d and d.group(1).strip():
+            texts.append(d.group(1))
+        return {"state": "found", "name": name,
+                "texts": texts}
+    oembed = (_SOCIAL_OEMBED_URLS[platform]
+              + urllib.parse.quote(parsed["url"],
+                                   safe=""))
+    try:
+        status, body = fetch(oembed)
+    except Exception:
+        return {"state": "unknown", "name": None,
+                "texts": []}
+    data = _social_json(body)
+    if status == 200 and data is not None:
+        name = (data.get("author_name")
+                or data.get("title") or None)
+        texts = [str(v) for v in
+                 (data.get("title"),
+                  data.get("author_name")) if v]
+        return {"state": "found",
+                "name": (str(name) if name else None),
+                "texts": texts}
+    if platform == "tiktok" and status == 400:
+        return {"state": "not_found", "name": None,
+                "texts": []}
+    if platform == "x" and status == 404:
+        return {"state": "not_found", "name": None,
+                "texts": []}
+    if platform == "instagram" and status == 400 \
+            and data is not None \
+            and (data.get("error") or {}).get(
+                "code") == 24:
+        return {"state": "not_found", "name": None,
+                "texts": []}
+    if platform == "facebook" and status == 400:
+        return {"state": "not_found", "name": None,
+                "texts": []}
+    return {"state": "unknown", "name": None,
+            "texts": []}
+
+
+def social_mask_email(email):
+    """first 2 chars + … + @domain — the only form in
+    which an exposed email is ever printed."""
+    local, _, domain = email.partition("@")
+    head = local[:2] if len(local) > 1 else local[:1]
+    return f"{head}…@{domain}"
+
+
+def social_contacts(texts):
+    """Scan public text fields for exposed contacts
+    -> {emails: [raw…] (in-memory only, for the
+    breach leg), masked: […], phone: bool}. Raw
+    emails are never printed or stored."""
+    emails, masked, seen = [], [], set()
+    phone = False
+    for text in texts or []:
+        for m in _SOCIAL_EMAIL_RE.findall(text or ""):
+            key = m.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            emails.append(m)
+            masked.append(social_mask_email(m))
+        if not phone:
+            for m in _SOCIAL_PHONE_RE.findall(
+                    text or ""):
+                digits = re.sub(r"\D", "", m)
+                if 9 <= len(digits) <= 15:
+                    phone = True
+                    break
+    return {"emails": emails[:3], "masked": masked[:3],
+            "phone": phone}
+
+
+def social_xon_check(email, fetch=None):
+    """XposedOrNot breach leg -> {state, names,
+    count}: state breached / clean / down. Clean is
+    the service's own {"Error": "Not found"} body —
+    absence there is not proof of never-leaked, and
+    the card says so."""
+    fetch = fetch or _social_fetch
+    url = (_SOCIAL_XON_URL
+           + urllib.parse.quote(email, safe=""))
+    try:
+        status, body = fetch(url)
+    except Exception:
+        return {"state": "down", "names": [],
+                "count": 0}
+    data = _social_json(body)
+    if status != 200 or data is None:
+        return {"state": "down", "names": [],
+                "count": 0}
+    breaches = data.get("breaches")
+    if isinstance(breaches, list) and breaches:
+        names = []
+        for item in breaches:
+            if isinstance(item, list):
+                names.extend(str(n) for n in item)
+            elif item:
+                names.append(str(item))
+        if names:
+            return {"state": "breached",
+                    "names": names,
+                    "count": len(names)}
+    if data.get("Error") == "Not found":
+        return {"state": "clean", "names": [],
+                "count": 0}
+    return {"state": "down", "names": [], "count": 0}
+
+
+def social_leaks(handle, pastes_fn=None, gh_fn=None):
+    """Handle-in-leaks leg over the EXISTING /pastes
+    and /ghleaks collectors (query = the handle).
+    Each sub-result is None when its collector
+    raised; per-source failures stay inside the
+    collectors' own sources maps and are carried
+    onto the card."""
+    pastes_fn = pastes_fn or pastes_collect
+    gh_fn = gh_fn or ghleaks_collect
+    out = {"pastes": None, "gh": None}
+    try:
+        out["pastes"] = pastes_fn(handle)
+    except Exception:
+        out["pastes"] = None
+    try:
+        out["gh"] = gh_fn(handle)
+    except Exception:
+        out["gh"] = None
+    return out
+
+
+def social_collect(parsed, fetch=None, xon_fetch=None,
+                   pastes_fn=None, gh_fn=None):
+    """Run every leg once -> the full measurement
+    dict the card renders from."""
+    identity = social_identity(parsed, fetch=fetch)
+    contacts = social_contacts(identity["texts"])
+    email = (contacts["emails"][0]
+             if contacts["emails"] else None)
+    xon = None
+    if email:
+        xon = social_xon_check(email,
+                               fetch=xon_fetch or fetch)
+    leaks = None
+    if parsed["searchable"] and len(
+            parsed["handle"]) >= 3:
+        leaks = social_leaks(parsed["handle"],
+                             pastes_fn=pastes_fn,
+                             gh_fn=gh_fn)
+    return {"parsed": parsed, "identity": identity,
+            "contacts": contacts, "email": email,
+            "xon": xon, "leaks": leaks}
+
+
+def _social_leak_counts(leaks):
+    """(typed, plain) finding counts across both
+    leak collectors."""
+    typed = plain = 0
+    if not leaks:
+        return typed, plain
+    if leaks.get("pastes"):
+        findings = leaks["pastes"][0]
+        typed += sum(1 for f in findings if f["type"])
+        plain += sum(1 for f in findings
+                     if not f["type"])
+    if leaks.get("gh"):
+        findings = leaks["gh"][0]
+        typed += sum(1 for f in findings if f["type"])
+        plain += sum(1 for f in findings
+                     if not f["type"])
+    return typed, plain
+
+
+def social_verdict(d):
+    """The composed verdict, from COMPLETED legs
+    only -> (emoji, headline)."""
+    contacts, xon = d["contacts"], d["xon"]
+    typed, plain = _social_leak_counts(d["leaks"])
+    if d["identity"]["state"] == "not_found":
+        return ("⚪", "الحساب غير موجود على المنصة "
+                      "بهذا المعرّف")
+    if (xon and xon["state"] == "breached") or typed:
+        return ("🔴", "خطر مرتفع — توجد بصمات تسرّب "
+                      "حقيقية مرتبطة بالحساب")
+    if contacts["emails"] or contacts["phone"] \
+            or plain:
+        return ("🟡", "تنبيهات — بيانات علنية تستحق "
+                      "الانتباه")
+    return ("🟢", "نظيف في حدود المقاس — لا بصمات "
+                  "تسرّب في الأرجل المكتملة")
+
+
+def _social_failed_legs(d):
+    """Names of the legs that could not measure —
+    printed on the card, never silently zeroed."""
+    out = []
+    p = d["parsed"]
+    if d["identity"]["state"] == "unknown":
+        if p["platform"] in ("youtube", "snapchat"):
+            out.append(
+                f"الهوية على {p['label']}: لا واجهة "
+                "تحقق عامة للملفات الشخصية — لم تُقَس")
+        else:
+            out.append(
+                f"الهوية على {p['label']}: تعذّر "
+                "الوصول إلى واجهة المنصة")
+    if d["email"] and d["xon"] \
+            and d["xon"]["state"] == "down":
+        out.append("فحص تسرّب البريد (XposedOrNot): "
+                   "تعذّر الوصول إلى الخدمة")
+    if not p["searchable"]:
+        out.append("المعرّف في التسرّبات: معرّف رقمي "
+                   "لا يُبحث عنه نصياً — لم تُقَس")
+    elif len(p["handle"]) < 3:
+        out.append("المعرّف في التسرّبات: المعرّف "
+                   "أقصر من أن يُبحث عنه بموثوقية — "
+                   "لم تُقَس")
+    elif d["leaks"]:
+        if d["leaks"].get("pastes"):
+            sources = d["leaks"]["pastes"][1]
+            for name, ok in sources.items():
+                if not ok:
+                    out.append(f"مصدر اللصق {name}: "
+                               "تعذّر")
+        else:
+            out.append("صيد مواقع اللصق: تعذّر "
+                       "المجمّع")
+        if d["leaks"].get("gh"):
+            sources = d["leaks"]["gh"][1]
+            for name, ok in sources.items():
+                if not ok:
+                    out.append(f"فهرس الكود {name}: "
+                               "تعذّر")
+        else:
+            out.append("تسرّبات GitHub: تعذّر "
+                       "المجمّع")
+    return out
+
+
+def social_hygiene_lines(d):
+    """Closing advice tied to THIS card's findings;
+    a clean card gets the standard short trio."""
+    contacts, xon = d["contacts"], d["xon"]
+    typed, plain = _social_leak_counts(d["leaks"])
+    out = []
+    if contacts["emails"]:
+        out.append("• انقل البريد المعلن من الوصف "
+                   "العلني، أو استخدم بريداً مخصّصاً "
+                   "للتواصل العام لا بريد حساباتك "
+                   "المهمة.")
+    if contacts["phone"]:
+        out.append("• أخفِ رقم الهاتف من الوصف "
+                   "العلني — الرقم المعلن وقود "
+                   "للاحتيال والاستيلاء على الخط.")
+    if xon and xon["state"] == "breached":
+        out.append("• غيّر كلمة مرور هذا البريد فوراً "
+                   "في كل خدمة أعدت استخدامها فيها، "
+                   "وفعّل التحقق بخطوتين.")
+    if typed or plain:
+        out.append("• معرّفك مذكور في مواد تسرّب "
+                   "عامة: غيّر كلمة المرور وفعّل "
+                   "التحقق بخطوتين، وراجع الجلسات "
+                   "النشطة.")
+    if not out:
+        out = ["• كلمة مرور فريدة لكل حساب — لا "
+               "تُعاد أبداً بين خدمتين.",
+               "• فعّل التحقق بخطوتين في كل حساب "
+               "يهمّك.",
+               "• راجع دورياً ما يظهر في وصفك "
+               "العلني: بريد أو رقم معلن اليوم هو "
+               "هدف الغد."]
+    return out
+
+
+def social_card(d):
+    """Render the full card from a social_collect
+    dict."""
+    p = d["parsed"]
+    ident, contacts, xon = (d["identity"],
+                            d["contacts"], d["xon"])
+    emoji, headline = social_verdict(d)
+    lines = [
+        f"🔗 فحص حساب تواصل — {p['label']} "
+        f"@{p['handle']}",
+        "رابط الحساب وحده لا يكشف كلمة المرور — "
+        "التسرّب يرتبط بالبريد أو بكلمة المرور "
+        "نفسها؛ هذه البطاقة تقيس البصمات العلنية "
+        "المرتبطة بالحساب فقط.",
+        f"\n{emoji} {headline}",
+    ]
+    # ---- identity leg
+    if ident["state"] == "found":
+        line = "👤 الهوية: أكّدت المنصة وجود الحساب"
+        if ident["name"]:
+            line += f" — الاسم العلني: {ident['name']}"
+        lines.append(line)
+    elif ident["state"] == "not_found":
+        if p["platform"] == "facebook":
+            lines.append(
+                "👤 الهوية: لم تؤكّد المنصة وجود "
+                "الحساب عبر واجهتها العامة")
+        else:
+            lines.append(
+                "👤 الهوية: المنصة تنفي وجود حساب "
+                "بهذا المعرّف")
+    else:
+        lines.append(
+            "👤 الهوية: تعذّر التحقق من المنصة "
+            "مباشرة — اكتفينا بسلامة صيغة الرابط")
+    # ---- exposed contacts leg
+    if contacts["masked"] or contacts["phone"]:
+        lines.append("\n📇 بيانات تواصل معلنة في "
+                     "النصوص العلنية:")
+        for m in contacts["masked"]:
+            lines.append(f"  • بريد معلن: {m}")
+        if contacts["phone"]:
+            lines.append("  • رقم هاتف معلن علناً "
+                         "(وجوده فقط — لا تُطبع "
+                         "أرقامه)")
+    else:
+        lines.append("\n📇 لا بريد ولا رقم هاتف في "
+                     "النصوص العلنية التي تعيدها "
+                     "المنصة")
+    # ---- email breach leg
+    if d["email"]:
+        lines.append(f"\n📧 تسرّب البريد المعلن "
+                     f"({social_mask_email(d['email'])})"
+                     " — حسب قاعدة XposedOrNot:")
+        if xon and xon["state"] == "breached":
+            shown = xon["names"][
+                :_SOCIAL_MAX_BREACH_NAMES]
+            rest = xon["count"] - len(shown)
+            lines.append(
+                f"  🔴 ظهر في {xon['count']} "
+                "تسرّباً: " + "، ".join(shown)
+                + (f"، و{rest} أخرى" if rest > 0
+                   else ""))
+        elif xon and xon["state"] == "clean":
+            lines.append(
+                "  ✅ لم يظهر في القاعدة — والغياب "
+                "منها لا يثبت أنه لم يتسرّب قط")
+        else:
+            lines.append("  ⚠️ تعذّر الوصول إلى "
+                         "الخدمة — لم يُفحص")
+    # ---- handle-in-leaks leg
+    if d["leaks"]:
+        typed, plain = _social_leak_counts(d["leaks"])
+        lines.append("\n🕵️ المعرّف في مواد التسرّب "
+                     "العامة (/pastes + /ghleaks):")
+        if typed or plain:
+            lines.append(
+                f"  {typed} نتيجة بأنماط أسرار "
+                f"معروفة و{plain} ذِكراً فقط — "
+                "التفاصيل المقنّعة في /pastes "
+                "و/ghleaks بنفس المعرّف")
+        else:
+            lines.append("  ✅ لا ذِكر للمعرّف في "
+                         "المصادر المفحوصة")
+    # ---- failed legs, named
+    failed = _social_failed_legs(d)
+    if failed:
+        lines.append("\n⚠️ أرجل لم تُقَس:")
+        for name in failed:
+            lines.append(f"  • {name}")
+    # ---- hygiene + handoff
+    lines.append("\n🧼 نصائح مرتبطة بنتيجتك:")
+    lines.extend(social_hygiene_lines(d))
+    lines.append(
+        "\n🔑 لكلمة المرور نفسها استخدم /pwned — "
+        "فحص لا يغادر جهازك أثراً (k-anonymity).")
+    return "\n".join(lines)
+
+
+SOCIAL_PROMPT = (
+    "🔗 فحص حساب تواصل: أرسل رابط حسابك العام "
+    "على إحدى المنصات المدعومة: Instagram، "
+    "Facebook، X (Twitter)، TikTok، Telegram، "
+    "YouTube، Snapchat.\n"
+    "أقيس البصمات العلنية فقط: تأكيد الوجود من "
+    "المنصة حيث توجد واجهة عامة، بيانات التواصل "
+    "المعلنة في الوصف، ظهور بريدك في قواعد "
+    "التسرّب، وذِكر معرّفك في مواد اللصق والكود "
+    "العامة.\n"
+    "تنبيه صادق: رابط الحساب وحده لا يكشف كلمة "
+    "المرور — لا أسألك عنها هنا أبداً.")
+
+
+_SOCIAL_SUPPORTED_LINE = (
+    "المنصات المدعومة: Instagram، Facebook، "
+    "X (Twitter)، TikTok، Telegram، YouTube، "
+    "Snapchat — بأشكال روابط الملف الشخصي "
+    "المعروفة (مثال: tiktok.com/@name أو "
+    "t.me/name).")
+
+
+def social_card_lookup(text, fetch=None,
+                       xon_fetch=None, pastes_fn=None,
+                       gh_fn=None):
+    """Entry point for the URL step -> (card,
+    followup): followup is the parsed profile when
+    the optional-email step should be offered (no
+    email was found in the public metadata), else
+    None."""
+    parsed = social_parse(text)
+    if parsed is None:
+        return (("❌ لم أتعرّف على رابط ملف شخصي "
+                 "مدعوم في رسالتك.\n"
+                 + _SOCIAL_SUPPORTED_LINE), None)
+    d = social_collect(parsed, fetch=fetch,
+                       xon_fetch=xon_fetch,
+                       pastes_fn=pastes_fn,
+                       gh_fn=gh_fn)
+    card = social_card(d)
+    if d["email"]:
+        return card, None
+    card += ("\n\n📧 اختياري: إن أردت فحص بريد "
+             "الحساب نفسه ضد قواعد التسرّب أرسله "
+             "الآن، أو أرسل «تخطي».")
+    return card, parsed
+
+
+def social_email_card(email, fetch=None):
+    """The optional follow-up: breach-check one
+    user-supplied account email (XposedOrNot)."""
+    email = (email or "").strip()
+    if len(email) > 254 or not _SOCIAL_EMAIL_FULL_RE.match(
+            email):
+        return ("❌ هذا ليس بريداً صالحاً — انتهى "
+                "الفحص؛ أعد /social من جديد متى "
+                "شئت.")
+    xon = social_xon_check(email, fetch=fetch)
+    masked = social_mask_email(email)
+    lines = [f"📧 فحص تسرّب البريد {masked} — حسب "
+             "قاعدة XposedOrNot:"]
+    if xon["state"] == "breached":
+        shown = xon["names"][:_SOCIAL_MAX_BREACH_NAMES]
+        rest = xon["count"] - len(shown)
+        lines.append(
+            f"🔴 ظهر بريدك في {xon['count']} "
+            "تسرّباً: " + "، ".join(shown)
+            + (f"، و{rest} أخرى" if rest > 0
+               else ""))
+        lines.append(
+            "• غيّر كلمة مرور هذا البريد فوراً في "
+            "كل خدمة أعدت استخدامها فيها، وفعّل "
+            "التحقق بخطوتين.")
+    elif xon["state"] == "clean":
+        lines.append(
+            "✅ لم يظهر البريد في القاعدة — "
+            "والغياب منها لا يثبت أنه لم يتسرّب "
+            "قط؛ تبقى كلمة المرور الفريدة والتحقق "
+            "بخطوتين هما الدرع.")
+    else:
+        lines.append(
+            "⚠️ تعذّر الوصول إلى XposedOrNot الآن "
+            "— لم يُفحص البريد؛ أعد المحاولة "
+            "لاحقاً.")
+    lines.append(
+        "\n🔑 ولكلمة المرور نفسها: /pwned — فحص "
+        "لا يغادر جهازك أثراً (k-anonymity).")
+    return "\n".join(lines)
+
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user = msg.get("from", {})
@@ -21703,6 +22439,10 @@ def handle_message(msg):
     if text.startswith("/pwned"):
         STATE[chat_id] = {"step": "pwned_await_password"}
         send(chat_id, PWNED_PROMPT)
+        return
+    if text.startswith("/social"):
+        STATE[chat_id] = {"step": "social_await_url"}
+        send(chat_id, SOCIAL_PROMPT)
         return
     if text.startswith("/buckets"):
         STATE[chat_id] = {"step": "buckets_await_domain"}
@@ -22261,6 +23001,38 @@ def handle_message(msg):
             card = ("❌ تعذّر إكمال الفحص.\n🗑️ احذف "
                     "رسالتك التي فيها كلمة المرور من "
                     "المحادثة الآن.")
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "social_await_url":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ قياس البصمات العلنية "
+                      "للحساب من المنصة والمصادر "
+                      "العامة…")
+        try:
+            card, followup = social_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+            followup = None
+        send_long(chat_id, card, MAIN_KB)
+        if followup:
+            STATE[chat_id] = {
+                "step": "social_await_email",
+                "platform": followup["platform"],
+                "handle": followup["handle"]}
+        return
+    if state and state["step"] == "social_await_email":
+        STATE.pop(chat_id, None)
+        if (text or "").strip() in ("تخطي", "skip",
+                                     "لا"):
+            send(chat_id,
+                 "✅ انتهى الفحص — قِيس حسابك في "
+                 "حدود البيانات العلنية فقط.",
+                 MAIN_KB)
+            return
+        try:
+            card = social_email_card(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال فحص البريد: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "buckets_await_domain":
@@ -23038,6 +23810,9 @@ def handle_callback(cb):
     elif data == "pwned_check":
         STATE[chat_id] = {"step": "pwned_await_password"}
         send(chat_id, PWNED_PROMPT)
+    elif data == "social_card":
+        STATE[chat_id] = {"step": "social_await_url"}
+        send(chat_id, SOCIAL_PROMPT)
     elif data == "buckets_card":
         STATE[chat_id] = {"step": "buckets_await_domain"}
         send(chat_id, BUCKETS_PROMPT)
