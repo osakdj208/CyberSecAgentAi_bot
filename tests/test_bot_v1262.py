@@ -699,7 +699,7 @@ class TestHandlers(unittest.TestCase):
                 "patterns_await_program")
 
     def test_catalog_and_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.95")
+        self.assertEqual(bot.BOT_VERSION, "v12.96")
         self.assertIn("(56)", bot.CATALOG_NOTE)
         self.assertIn("مدقق جاهزية التقرير",
                       bot.CATALOG_NOTE)
