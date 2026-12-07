@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.63"
+BOT_VERSION = "v12.64"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -740,6 +740,36 @@ CATALOG_NOTE = (
     "ولا أوامر هجوم، والتقدّم يُحفظ عبر "
     "محوّل التخزين ويظهر في بطاقة "
     "تقدّمي. "
+    "(58) توأم الهدف — للطالب الصياد: "
+    "يبني الطالب مرة واحدة أطلساً علنياً "
+    "كاملاً لبرنامجه من ملفّه المحفوظ "
+    "(/program) فيدرسه من الحفظ دون لمس "
+    "الهدف مراراً: لكل جذر داخل النطاق ست "
+    "أرجل قياس علنية قائمة — تعداد سجلّات "
+    "الشهادات (من خريطة ملفّه ورادار أصوله "
+    "المحفوظين أولاً، والمصدر مذكور في "
+    "البطاقة)، لقطة DNS (A/AAAA/MX/NS/TXT)، "
+    "بصمة التقنية، ملخّص TLS (المصدِر "
+    "والانتهاء والمتبقّي والدرجة)، توقيعات "
+    "الانكشاف حضوراً فقط، ووضع الترويسات "
+    "(الدرجة وعدّ الفحوص بدرجاتها) — وكل "
+    "ساق تتعذّر تُحفَظ فاشلة وتُسمّى في "
+    "البطاقة «الأطلس جزئي» ولا تُخفى ولا "
+    "تُعطّل الباقي. تُحفَظ لقطتان فقط "
+    "(الحالية والسابقة) لكل (طالب، "
+    "برنامج)، والعرض /twinshow من الحفظ "
+    "وحده بلا أي اتصال، والتحديث "
+    "/twinrefresh يقارن باللقطة السابقة: "
+    "أسماء جديدة، وأسماء لم تعد تظهر في "
+    "السجل العام (لا تُدّعى محذوفة من "
+    "الهدف)، تغيّرات التقنية وانتهاء TLS "
+    "وتوقيعات الانكشاف وسجلّات DNS ودرجة "
+    "الترويسات — وساق فشلت في أي بناء لا "
+    "تُقارَن ولا يُدّعى عنها تغيير. لا "
+    "سطح شبكي جديد ولا فحص ولا محرّكات "
+    "مبوّبة: تركيب على الأرجل العلنية "
+    "القائمة وحدها، وكل طالب يرى توائمه "
+    "وحده. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -832,6 +862,13 @@ _PG_DDL = (
            title TEXT, added_ts DOUBLE PRECISION,
            PRIMARY KEY (user_id, program, class,
            title))""",
+    """CREATE TABLE IF NOT EXISTS program_twins(
+           user_id BIGINT, program TEXT,
+           current_json TEXT,
+           current_ts DOUBLE PRECISION,
+           previous_json TEXT,
+           previous_ts DOUBLE PRECISION,
+           PRIMARY KEY (user_id, program))""",
     """CREATE TABLE IF NOT EXISTS shield_reports(
            id TEXT PRIMARY KEY, reporter_id BIGINT,
            url TEXT, url_key TEXT, note TEXT,
@@ -1087,6 +1124,14 @@ def _db_sqlite():
                class TEXT, title TEXT, added_ts REAL,
                PRIMARY KEY (user_id, program, class,
                title))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS program_twins(
+               user_id INTEGER, program TEXT,
+               current_json TEXT, current_ts REAL,
+               previous_json TEXT,
+               previous_ts REAL,
+               PRIMARY KEY (user_id, program))"""
     )
     conn.execute(
         """CREATE TABLE IF NOT EXISTS shield_reports(
@@ -2293,7 +2338,8 @@ MAIN_KB = kb([
     [("🕶️ خدمات الظل", "shadowservices_card")],
     [("📡 رادار المراقبة", "watch_card")],
     [("📡 رادار أصول البرامج", "radar_card")],
-    [("🗂️ ملف البرنامج", "program_card")],
+    [("🗂️ ملف البرنامج", "program_card"),
+     ("👥 توأم الهدف", "twin_card")],
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🤝 درع المجتمع", "shield_card")],
@@ -27566,6 +27612,770 @@ def patterns_remove_card(user_id, program):
             f"({n} عنواناً) من مدوّناتك.")
 
 
+
+# ---------------------------------------------------------------- v12.64
+# «توأم الهدف» (bot v12.64): the fifth stage of the
+# student program. A student builds ONCE a complete
+# PUBLIC atlas of his program — the «twin» — then
+# studies it from storage instead of re-touching
+# the target. The twin is a COMPOSITION over the
+# bot's existing public legs only — no new network
+# surface, no scanning, no gated engines: per
+# in-scope root of the student's own /program
+# dossier (v12.61 root derivation + cap), six legs:
+#   (a) the CT subdomain census — fed FIRST from
+#       the student's own stored data (the dossier's
+#       asset map, supplemented by a same-name
+#       /radar program's stored census when one
+#       exists; a live crt.sh census only when
+#       neither stored source has the root), with
+#       the feeding source NAMED in the card;
+#   (b) a DNS snapshot via the domain card's DoH
+#       machinery (A/AAAA/MX/NS/TXT);
+#   (c) the /tech fingerprint (one polite GET +
+#       tech_detect);
+#   (d) the /tls summary (tls_probe: issuer,
+#       expiry, days-left, grade);
+#   (e) the /exposed signature set (exposed_collect:
+#       presence-only findings, baseline-compared by
+#       the collector itself);
+#   (f) the /headers posture summary
+#       (headers_collect: grade + per-severity
+#       check counts).
+# Every leg is independently failure-tolerant: a
+# failed leg is stored as failed and NAMED in the
+# card («الأطلس جزئي») — never silently dropped,
+# never blocking the other legs, never dressed as
+# an empty result. Storage is ONE new table on the
+# same adapter (program_twins), keyed by
+# (user_id, program): the CURRENT snapshot plus
+# the PREVIOUS one retained for diffing — older
+# snapshots are discarded, and the card says so.
+# /twinshow renders the stored atlas with ZERO
+# network (test-asserted with poisoned fetchers,
+# the /programshow pattern). A rebuild (/twin
+# again, or /twinrefresh) diffs the fresh snapshot
+# against the stored current one — new/vanished
+# CT names (vanished names are reported as «لم تعد
+# تظهر في السجل العام», never as deleted on the
+# target), tech changes, TLS expiry deltas,
+# exposure-signature changes, DNS record changes
+# and a headers-grade change — then rotates: the
+# new snapshot becomes current, the old current
+# becomes previous. A leg that failed in either
+# snapshot is never diffed (no change is claimed
+# from missing data) and the diff card says so.
+# Access: a student sees only his own twins —
+# every query is keyed by the caller's user_id.
+
+_TWIN_NAMES_STORE = 500
+_TWIN_NAMES_SHOW = 25
+_TWIN_DNS_TYPES = ("A", "AAAA", "MX", "NS", "TXT")
+_TWIN_DNS_VALUES_CAP = 10
+_TWIN_DIFF_LIST_CAP = 15
+
+_TWIN_HONEST_LINE = (
+    "التوأم قياس علني محفوظ من سجلّات ومصادر "
+    "عامة وأدوات البوت العلنية — ليس نتائج "
+    "ثغرات ولا إثبات وجودها؛ قبل لمس أي أصل "
+    "فعلياً قارن بـ /inscope وارجع إلى أصل "
+    "سياسة برنامجك.")
+
+_TWIN_STUDY_FOOTER = (
+    "🧭 كيف تدرس هذا التوأم: ابدأ بتعداد "
+    "الشهادات (الأسماء وحدها خريطة البنية)، "
+    "ثم اقرأ بصمة التقنية مع انتهاء TLS "
+    "وتوقيعات الانكشاف لكل جذر، وقارن كل أصل "
+    "يهمّك بـ /inscope قبل أي خطوة فعلية — "
+    "التوأم يُدرَس من الحفظ، والهدف لا يُلمَس "
+    "إلا داخل قواعد برنامجك وداخل نطاقه.")
+
+TWIN_PROMPT = (
+    "👥 توأم الهدف: أرسل اسم برنامج عندك ملفّ "
+    "له (/program)، وسأبني توأمه: أطلساً علنياً "
+    "كاملاً لجذوره داخل النطاق — تعداد "
+    "الشهادات، لقطة DNS، بصمة التقنية، ملخّص "
+    "TLS، توقيعات الانكشاف، ووضع الترويسات — "
+    "يُحفَظ عندك فتدرسه من الحفظ دون لمس الهدف "
+    "مراراً. التحديث بـ /twinrefresh يقارن "
+    "بالبناء السابق ويُظهر ما تغيّر فقط.")
+
+TWINSHOW_PROMPT = (
+    "👥 عرض توأم هدف: أرسل اسم البرنامج كما "
+    "حفظته — العرض من اللقطة المحفوظة وحدها، "
+    "بلا أي اتصال جديد.")
+
+_TWIN_LEG_NAMES = {
+    "ct": "سجلّات الشهادات", "dns": "DNS",
+    "tech": "بصمة التقنية", "tls": "TLS",
+    "exposed": "توقيعات الانكشاف",
+    "headers": "الترويسات"}
+_TWIN_LEG_ORDER = ("ct", "dns", "tech", "tls",
+                   "exposed", "headers")
+
+
+def twin_rows_for(user_id):
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, program, current_json,"
+            " current_ts, previous_json, previous_ts"
+            " FROM program_twins WHERE user_id=?"
+            " ORDER BY program ASC",
+            (user_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _twin_json_loads(raw):
+    try:
+        data = json.loads(raw or "null")
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def twin_get(user_id, program):
+    """The caller's own twin by program name
+    (matched case-insensitively on the stripped
+    name), as {'program', 'current', 'previous'}
+    with snapshots decoded, or None. Another
+    user's twin is invisible — the query is keyed
+    by user_id first."""
+    target = (program or "").strip().lower()
+    for row in twin_rows_for(user_id):
+        if row["program"].strip().lower() == target:
+            return {
+                "program": row["program"],
+                "current": _twin_json_loads(
+                    row["current_json"]),
+                "previous": _twin_json_loads(
+                    row["previous_json"])}
+    return None
+
+
+def _twin_save(user_id, program, snapshot):
+    """Store the fresh snapshot as current; the old
+    current (if any) becomes the previous — older
+    snapshots are discarded. DELETE + INSERT in one
+    adapter block so both backends behave the
+    same."""
+    with db() as c:
+        old = c.execute(
+            "SELECT current_json, current_ts FROM"
+            " program_twins WHERE user_id=?"
+            " AND program=?",
+            (user_id, program)).fetchone()
+        c.execute(
+            "DELETE FROM program_twins WHERE"
+            " user_id=? AND program=?",
+            (user_id, program))
+        c.execute(
+            "INSERT INTO program_twins"
+            " (user_id, program, current_json,"
+            " current_ts, previous_json,"
+            " previous_ts) VALUES (?,?,?,?,?,?)",
+            (user_id, program,
+             json.dumps(snapshot, ensure_ascii=False),
+             snapshot.get("built_ts"),
+             old["current_json"] if old else None,
+             old["current_ts"] if old else None))
+
+
+def _twin_ct_leg(user_id, dossier, radar_prog, root,
+                 crtsh_entries):
+    """The CT census leg for one root. Stored
+    sources first: the dossier's own asset map
+    (names as stored), supplemented by the
+    same-name radar program's stored census
+    (names + first-seen dates). A live crt.sh
+    census runs ONLY when neither stored source
+    covers the root. Returns the leg dict; the
+    feeding source is named for the card."""
+    names = {}
+    sources = []
+    map_info = ((dossier.get("map") or {}).get(
+        "roots") or {}).get(root)
+    map_count = None
+    if map_info is not None and \
+            not map_info.get("failed"):
+        sources.append("خريطة ملف البرنامج")
+        for nm in map_info.get("names") or []:
+            names.setdefault(nm, None)
+        map_count = map_info.get("count")
+    if radar_prog:
+        rows = radar_names_for(
+            user_id, radar_prog["name"], root=root)
+        if rows:
+            sources.append("رادار الأصول")
+            for row in rows:
+                nm = row["name"]
+                if nm not in names or \
+                        names[nm] is None:
+                    names[nm] = row.get("first_seen")
+    if not sources:
+        entries = crtsh_entries(root)
+        if entries is None:
+            return {"ok": False}
+        census = radar_census(entries, root)
+        for nm, day in census.items():
+            names[nm] = day.isoformat() if day \
+                else None
+        sources.append("crt.sh مباشرة")
+    ordered = sorted(names)
+    count = len(ordered)
+    if map_count is not None:
+        count = max(count, int(map_count))
+    dates = [d for d in names.values() if d]
+    return {"ok": True,
+            "source": " + ".join(sources),
+            "count": count,
+            "names": ordered[:_TWIN_NAMES_STORE],
+            "truncated": count > len(
+                ordered[:_TWIN_NAMES_STORE]),
+            "earliest": min(dates) if dates else None}
+
+
+def _twin_dns_leg(root, doh_query):
+    records = {}
+    failed = []
+    for rtype in _TWIN_DNS_TYPES:
+        try:
+            recs = doh_query(root, rtype)
+        except Exception:
+            recs = None
+        if recs is None:
+            failed.append(rtype)
+        else:
+            records[rtype] = [
+                str(r).rstrip(".") for r in
+                recs[:_TWIN_DNS_VALUES_CAP]]
+    if len(failed) == len(_TWIN_DNS_TYPES):
+        return {"ok": False}
+    return {"ok": True, "records": records,
+            "failed_types": failed}
+
+
+def _twin_tech_leg(root, tech_fetch):
+    try:
+        fetched = tech_fetch(f"https://{root}")
+        items = tech_detect(fetched)
+    except Exception:
+        return {"ok": False}
+    return {"ok": True, "items": [
+        {"name": it["name"], "detail": it["detail"]}
+        for it in items]}
+
+
+def _twin_tls_leg(root, tls_probe_fn):
+    try:
+        probe = tls_probe_fn(root)
+    except Exception:
+        return {"ok": False}
+    if not (probe.get("default") or {}).get("ok"):
+        return {"ok": False}
+    cert = probe.get("cert") or {}
+    grade, _flags = tls_grade(probe)
+    not_after = cert.get("not_after")
+    return {"ok": True,
+            "issuer": cert.get("issuer"),
+            "not_after": not_after.strftime(
+                "%Y-%m-%d") if not_after else None,
+            "days_left": cert.get("days_left"),
+            "grade": grade}
+
+
+def _twin_exposed_leg(root, exposed_fetch):
+    res = exposed_collect(root, fetch=exposed_fetch)
+    if not res.get("ok"):
+        return {"ok": False}
+    confirmed, suspected = [], []
+    for f in res.get("findings") or []:
+        item = {"path": f["path"],
+                "label": f["label"],
+                "severity": f["severity"]}
+        if f.get("verdict") == "confirmed":
+            confirmed.append(item)
+        else:
+            suspected.append(item)
+    return {"ok": True, "confirmed": confirmed,
+            "suspected": suspected,
+            "failed_probes": res.get("failed", 0),
+            "paths_checked": res.get(
+                "paths_checked", 0)}
+
+
+def _twin_headers_leg(root, headers_fetch):
+    res = headers_collect(root, fetch=headers_fetch)
+    if not res.get("ok"):
+        return {"ok": False}
+    counts = {}
+    sections = (res.get("result") or {}).get(
+        "sections") or {}
+    for checks in sections.values():
+        for chk in checks:
+            sev = chk.get("severity") or "؟"
+            counts[sev] = counts.get(sev, 0) + 1
+    return {"ok": True,
+            "grade": (res.get("result") or {}).get(
+                "grade"),
+            "counts": counts,
+            "status": res.get("status")}
+
+
+def twin_build_snapshot(user_id, dossier, now=None,
+                        crtsh_entries=None,
+                        doh_query=None, tech_fetch=None,
+                        tls_probe_fn=None,
+                        exposed_fetch=None,
+                        headers_fetch=None):
+    """Assemble one twin snapshot for a dossier:
+    per in-scope root (the dossier's own derivation
+    + cap) the six public legs, each independently
+    failure-tolerant. Pure composition — every
+    fetcher defaults to the existing machinery and
+    is injectable for tests."""
+    if crtsh_entries is None:
+        crtsh_entries = _crtsh_entries
+    if doh_query is None:
+        doh_query = _doh_query
+    if tech_fetch is None:
+        tech_fetch = _tech_fetch
+    if tls_probe_fn is None:
+        tls_probe_fn = tls_probe
+    now = time.time() if now is None else now
+    roots_all = _prog_roots_of(dossier["in"])
+    roots = roots_all[:_PROG_MAP_ROOT_CAP]
+    radar_prog = radar_get_program(
+        user_id, dossier["name"])
+    snap_roots = {}
+    for root in roots:
+        snap_roots[root] = {
+            "ct": _twin_ct_leg(user_id, dossier,
+                               radar_prog, root,
+                               crtsh_entries),
+            "dns": _twin_dns_leg(root, doh_query),
+            "tech": _twin_tech_leg(root, tech_fetch),
+            "tls": _twin_tls_leg(root, tls_probe_fn),
+            "exposed": _twin_exposed_leg(
+                root, exposed_fetch),
+            "headers": _twin_headers_leg(
+                root, headers_fetch)}
+    return {"program": dossier["name"],
+            "built_ts": now, "roots": snap_roots,
+            "skipped": roots_all[_PROG_MAP_ROOT_CAP:]}
+
+
+def _twin_leg_diff(old_leg, new_leg):
+    """Change set of one leg between two snapshots,
+    or None when the leg cannot be compared (it
+    failed in either snapshot — no change is ever
+    claimed from missing data)."""
+    if not old_leg or not new_leg:
+        return None
+    if not old_leg.get("ok") or not new_leg.get("ok"):
+        return None
+    return True
+
+
+def twin_diff(old, new):
+    """Structured diff of two twin snapshots:
+    per-root CT name sets (added / no longer in
+    the public record), tech item changes, TLS
+    expiry deltas, exposure-signature changes,
+    DNS record changes and a headers-grade change,
+    plus roots that entered or left the atlas.
+    'total' counts every individual change for
+    the headline. A leg that failed in either
+    snapshot lands in 'uncompared' for that root
+    and contributes nothing."""
+    out = {"total": 0, "roots_added": [],
+           "roots_removed": [], "roots": {}}
+    old_roots = (old or {}).get("roots") or {}
+    new_roots = (new or {}).get("roots") or {}
+    for root in sorted(set(new_roots) - set(old_roots)):
+        out["roots_added"].append(root)
+        out["total"] += 1
+    for root in sorted(set(old_roots) - set(new_roots)):
+        out["roots_removed"].append(root)
+        out["total"] += 1
+    for root in sorted(set(old_roots) & set(new_roots)):
+        o, n = old_roots[root], new_roots[root]
+        d = {"ct_added": [], "ct_removed": [],
+             "tech_added": [], "tech_removed": [],
+             "tls": None, "exp_added": [],
+             "exp_removed": [], "dns": {},
+             "headers_grade": None,
+             "uncompared": []}
+        for leg in _TWIN_LEG_ORDER:
+            if _twin_leg_diff(o.get(leg),
+                               n.get(leg)) is None:
+                d["uncompared"].append(leg)
+        if "ct" not in d["uncompared"]:
+            old_names = set(o["ct"].get("names") or [])
+            new_names = set(n["ct"].get("names") or [])
+            d["ct_added"] = sorted(new_names - old_names)
+            d["ct_removed"] = sorted(old_names - new_names)
+        if "tech" not in d["uncompared"]:
+            def _tech_keys(leg):
+                return {f"{it['name']}: {it['detail']}"
+                        for it in leg.get("items") or []}
+            old_t, new_t = _tech_keys(o["tech"]), \
+                _tech_keys(n["tech"])
+            d["tech_added"] = sorted(new_t - old_t)
+            d["tech_removed"] = sorted(old_t - new_t)
+        if "tls" not in d["uncompared"]:
+            if o["tls"].get("not_after") != \
+                    n["tls"].get("not_after"):
+                d["tls"] = {
+                    "old_after": o["tls"].get("not_after"),
+                    "new_after": n["tls"].get("not_after"),
+                    "old_days": o["tls"].get("days_left"),
+                    "new_days": n["tls"].get("days_left")}
+        if "exposed" not in d["uncompared"]:
+            def _exp_paths(leg):
+                paths = set()
+                for key in ("confirmed", "suspected"):
+                    for f in leg.get(key) or []:
+                        paths.add(f["path"])
+                return paths
+            old_e, new_e = _exp_paths(o["exposed"]), \
+                _exp_paths(n["exposed"])
+            d["exp_added"] = sorted(new_e - old_e)
+            d["exp_removed"] = sorted(old_e - new_e)
+        if "dns" not in d["uncompared"]:
+            for rtype in _TWIN_DNS_TYPES:
+                old_r = set((o["dns"].get("records")
+                             or {}).get(rtype) or [])
+                new_r = set((n["dns"].get("records")
+                             or {}).get(rtype) or [])
+                if old_r != new_r:
+                    d["dns"][rtype] = {
+                        "added": sorted(new_r - old_r),
+                        "removed": sorted(old_r - new_r)}
+        if "headers" not in d["uncompared"]:
+            if o["headers"].get("grade") != \
+                    n["headers"].get("grade"):
+                d["headers_grade"] = (
+                    o["headers"].get("grade"),
+                    n["headers"].get("grade"))
+        d["changes"] = (
+            len(d["ct_added"]) + len(d["ct_removed"])
+            + len(d["tech_added"])
+            + len(d["tech_removed"])
+            + (1 if d["tls"] else 0)
+            + len(d["exp_added"]) + len(d["exp_removed"])
+            + sum(len(v["added"]) + len(v["removed"])
+                  for v in d["dns"].values())
+            + (1 if d["headers_grade"] else 0))
+        out["total"] += d["changes"]
+        out["roots"][root] = d
+    return out
+
+
+def _twin_root_lines(root, legs):
+    lines = [f"🌐 الجذر: {root}"]
+    ct = legs.get("ct") or {}
+    if not ct.get("ok"):
+        lines.append(
+            "  📜 سجلّات الشهادات: ⚠️ تعذّرت هذه "
+            "الساق في آخر بناء — الأطلس جزئي في "
+            "هذا البند.")
+    else:
+        head = (f"  📜 سجلّات الشهادات (المصدر: "
+                f"{ct.get('source')}): "
+                f"{ct.get('count', 0)} اسماً")
+        if ct.get("earliest"):
+            head += (f" — أقدم ظهور "
+                     f"{ct['earliest']}")
+        lines.append(head)
+        names = ct.get("names") or []
+        for nm in names[:_TWIN_NAMES_SHOW]:
+            lines.append(f"    • {nm}")
+        extra = len(names) - _TWIN_NAMES_SHOW
+        if extra > 0:
+            lines.append(
+                f"    …و{extra} اسماً آخر محفوظاً "
+                f"(المحفوظ {len(names)} من أصل "
+                f"{ct.get('count', 0)}).")
+        if ct.get("truncated"):
+            lines.append(
+                f"    (حُفظ أول {_TWIN_NAMES_STORE} "
+                "اسماً بترتيب أبجدي؛ العدد الإجمالي "
+                "كما هو أعلاه.)")
+    dns = legs.get("dns") or {}
+    if not dns.get("ok"):
+        lines.append(
+            "  🧭 DNS: ⚠️ تعذّرت هذه الساق في آخر "
+            "بناء — الأطلس جزئي في هذا البند.")
+    else:
+        records = dns.get("records") or {}
+        shown = False
+        for rtype in _TWIN_DNS_TYPES:
+            vals = records.get(rtype) or []
+            if vals:
+                lines.append(
+                    f"  🧭 DNS {rtype}: "
+                    + "، ".join(vals))
+                shown = True
+        if not shown:
+            lines.append(
+                "  🧭 DNS: لا سجلّات ظاهرة في "
+                "الأنواع الأساسية.")
+        if dns.get("failed_types"):
+            lines.append(
+                "  🧭 DNS: تعذّرت استعلامات "
+                + "، ".join(dns["failed_types"])
+                + " — هذا البند جزئي.")
+    tech = legs.get("tech") or {}
+    if not tech.get("ok"):
+        lines.append(
+            "  🧩 بصمة التقنية: ⚠️ تعذّرت هذه "
+            "الساق في آخر بناء — الأطلس جزئي في "
+            "هذا البند.")
+    elif tech.get("items"):
+        lines.append(
+            "  🧩 التقنية: " + " · ".join(
+                f"{it['name']}: {it['detail']}"
+                for it in tech["items"]))
+    else:
+        lines.append(
+            "  🧩 التقنية: لا بصمات معروفة في "
+            "الصفحة العلنية.")
+    tls = legs.get("tls") or {}
+    if not tls.get("ok"):
+        lines.append(
+            "  🔐 TLS: ⚠️ تعذّرت هذه الساق في آخر "
+            "بناء — الأطلس جزئي في هذا البند.")
+    else:
+        parts = []
+        if tls.get("issuer"):
+            parts.append(f"المصدِر: {tls['issuer']}")
+        if tls.get("not_after"):
+            tail = f"ينتهي {tls['not_after']}"
+            if tls.get("days_left") is not None:
+                if tls["days_left"] < 0:
+                    tail += (f" (منتهٍ منذ "
+                             f"{-tls['days_left']} "
+                             "يوماً)")
+                else:
+                    tail += (f" (المتبقّي "
+                             f"{tls['days_left']} "
+                             "يوماً)")
+            parts.append(tail)
+        if tls.get("grade"):
+            parts.append(f"الدرجة {tls['grade']}")
+        lines.append(
+            "  🔐 TLS: " + " — ".join(parts)
+            if parts else "  🔐 TLS: قِيس الاتصال "
+            "دون تفاصيل شهادة قابلة للعرض.")
+    exp = legs.get("exposed") or {}
+    if not exp.get("ok"):
+        lines.append(
+            "  🧾 توقيعات الانكشاف: ⚠️ تعذّرت "
+            "هذه الساق في آخر بناء — الأطلس جزئي "
+            "في هذا البند.")
+    else:
+        conf = exp.get("confirmed") or []
+        susp = exp.get("suspected") or []
+        head = (f"  🧾 الانكشاف: مؤكّد "
+                f"{len(conf)} · مشتبه {len(susp)} "
+                f"— فُحص {exp.get('paths_checked', 0)}"
+                " مساراً")
+        if exp.get("failed_probes"):
+            head += (f" (تعذّر "
+                     f"{exp['failed_probes']} منها)")
+        lines.append(head)
+        for f in conf:
+            lines.append(
+                f"    {f['severity']} {f['path']} — "
+                f"{f['label']}")
+        for f in susp:
+            lines.append(
+                f"    🟡 يُشتبه {f['path']} — "
+                f"{f['label']}")
+    hdr = legs.get("headers") or {}
+    if not hdr.get("ok"):
+        lines.append(
+            "  🛡️ الترويسات: ⚠️ تعذّرت هذه الساق "
+            "في آخر بناء — الأطلس جزئي في هذا "
+            "البند.")
+    else:
+        counts = hdr.get("counts") or {}
+        detail = " · ".join(
+            f"{sev} {n}" for sev, n in
+            sorted(counts.items()))
+        lines.append(
+            f"  🛡️ الترويسات: الدرجة "
+            f"{hdr.get('grade') or '—'}"
+            + (f" ({detail})" if detail else ""))
+    return lines
+
+
+def _twin_snapshot_lines(snap, has_previous):
+    lines = [
+        f"👥 توأم الهدف — برنامج "
+        f"«{snap.get('program')}»",
+        f"بُني: {_watch_fmt_ts(snap.get('built_ts'))}"]
+    if has_previous:
+        lines.append(
+            "تُحفَظ لقطتان فقط: الحالية والسابقة "
+            "(للمقارنة عند التحديث) — وما قبلهما "
+            "يُرمى.")
+    roots = snap.get("roots") or {}
+    if not roots:
+        lines.append("لا جذور داخل النطاق في "
+                     "الملف لبناء أطلس.")
+    for root in sorted(roots):
+        lines.append("")
+        lines.extend(_twin_root_lines(
+            root, roots[root]))
+    skipped = snap.get("skipped") or []
+    if skipped:
+        lines.append(
+            f"\nجذور لم تُبنَ لحدّ الأطلس "
+            f"({_PROG_MAP_ROOT_CAP}): "
+            + "، ".join(skipped))
+    lines.append("\n" + _TWIN_STUDY_FOOTER)
+    lines.append(_TWIN_HONEST_LINE)
+    lines.append(
+        "للتحديث والمقارنة بما تغيّر: "
+        "/twinrefresh اسم البرنامج.")
+    return "\n".join(lines)
+
+
+def twin_show_card(user_id, name):
+    """The stored atlas, rendered from storage
+    alone — no re-fetch of anything. Unknown name
+    (or another user's) gets the same honest
+    refusal."""
+    t = twin_get(user_id, name)
+    if not t or not t.get("current"):
+        return (f"❌ ليس لديك توأم محفوظ باسم "
+                f"«{(name or '').strip()}». التوأم "
+                "يُبنى لبرنامج عندك ملفّ له: "
+                "/twin اسم البرنامج (والملف من "
+                "/program).")
+    return _twin_snapshot_lines(
+        t["current"], bool(t.get("previous")))
+
+
+def _twin_diff_lines(diff):
+    lines = []
+    for root in diff["roots_added"]:
+        lines.append(
+            f"🌐 جذر جديد دخل الأطلس: {root} "
+            "(من ملف البرنامج الحالي).")
+    for root in diff["roots_removed"]:
+        lines.append(
+            f"🌐 جذر لم يعد في الأطلس: {root} "
+            "(لم يعد داخل نطاق الملف).")
+    for root in sorted(diff["roots"]):
+        d = diff["roots"][root]
+        if not d["changes"] and \
+                not d["uncompared"]:
+            continue
+        lines.append(f"\n🌐 {root}:")
+        def _lst(title, items):
+            if not items:
+                return
+            lines.append(f"  {title} ({len(items)}):")
+            for item in items[:_TWIN_DIFF_LIST_CAP]:
+                lines.append(f"    • {item}")
+            extra = len(items) - _TWIN_DIFF_LIST_CAP
+            if extra > 0:
+                lines.append(
+                    f"    …و{extra} آخر في التوأم "
+                    "المحفوظ.")
+        _lst("📜 أسماء جديدة في سجلّات الشهادات",
+             d["ct_added"])
+        _lst("📜 أسماء لم تعد تظهر في السجل "
+             "العام", d["ct_removed"])
+        _lst("🧩 تقنية ظهرت", d["tech_added"])
+        _lst("🧩 تقنية اختفت", d["tech_removed"])
+        if d["tls"]:
+            lines.append(
+                f"  🔐 TLS: انتهاء الشهادة "
+                f"{d['tls']['old_after'] or '؟'} ← "
+                f"{d['tls']['new_after'] or '؟'} "
+                f"(المتبقّي كان "
+                f"{d['tls']['old_days']} يوماً "
+                f"وصار {d['tls']['new_days']}).")
+        _lst("🧾 توقيعات انكشاف جديدة",
+             d["exp_added"])
+        _lst("🧾 توقيعات انكشاف زالت",
+             d["exp_removed"])
+        for rtype in _TWIN_DNS_TYPES:
+            change = d["dns"].get(rtype)
+            if not change:
+                continue
+            bits = []
+            if change["added"]:
+                bits.append("أُضيف: "
+                            + "، ".join(change["added"]))
+            if change["removed"]:
+                bits.append("أُزيل: "
+                            + "، ".join(change["removed"]))
+            lines.append(
+                f"  🧭 DNS {rtype}: "
+                + " · ".join(bits))
+        if d["headers_grade"]:
+            lines.append(
+                f"  🛡️ الترويسات: الدرجة "
+                f"{d['headers_grade'][0] or '—'} ← "
+                f"{d['headers_grade'][1] or '—'}.")
+        for leg in d["uncompared"]:
+            lines.append(
+                f"  ⚠️ ساق {_TWIN_LEG_NAMES[leg]} "
+                "تعذّرت في أحد البناءين — لم "
+                "تُقارَن، ولا تغيير يُدّعى عنها.")
+    return lines
+
+
+def twin_build_card(user_id, name, now=None,
+                    **fetchers):
+    """Build (first time) or refresh (with diff)
+    the twin of one of the caller's own dossiers.
+    A missing dossier is an honest refusal — the
+    twin's roots come from the dossier alone."""
+    now = time.time() if now is None else now
+    d = program_get_dossier(user_id, name)
+    if not d:
+        return (f"❌ ليس لديك ملف برنامج باسم "
+                f"«{(name or '').strip()}» — التوأم "
+                "يُبنى من ملف البرنامج وجذوره داخل "
+                "النطاق. أنشئ الملف أولاً بـ "
+                "/program، وملفاتك في /programlist.")
+    existing = twin_get(user_id, d["name"])
+    snap = twin_build_snapshot(user_id, d, now=now,
+                               **fetchers)
+    old_current = (existing or {}).get("current")
+    _twin_save(user_id, d["name"], snap)
+    if not old_current:
+        return ("🆕 بُني توأم برنامج "
+                f"«{d['name']}» وحُفظ.\n\n"
+                + _twin_snapshot_lines(snap, False))
+    diff = twin_diff(old_current, snap)
+    lines = [f"🔄 حُدّث توأم برنامج «{d['name']}» "
+             f"— بُني: {_watch_fmt_ts(now)}"]
+    if diff["total"] == 0 and not any(
+            diff["roots"][r]["uncompared"]
+            for r in diff["roots"]):
+        lines.append("لا تغيير منذ آخر بناء — "
+                     "كل الأرجل المقيسة كما هي.")
+    else:
+        lines.append(
+            f"التغييرات منذ آخر بناء: "
+            f"{diff['total']}")
+        lines.extend(_twin_diff_lines(diff))
+    lines.append(
+        "\nصارت اللقطة الجديدة هي الحالية، "
+        "والسابقة محفوظة للمقارنة القادمة — "
+        "تُحفَظ لقطتان فقط وما قبلهما يُرمى.")
+    lines.append("الأطلس الكامل: /twinshow "
+                 + d["name"])
+    lines.append(_TWIN_HONEST_LINE)
+    return "\n".join(lines)
+
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user = msg.get("from", {})
@@ -27706,6 +28516,52 @@ def handle_message(msg):
     if text.startswith("/apimap"):
         STATE[chat_id] = {"step": "apimap_await_domain"}
         send(chat_id, APIMAP_PROMPT)
+        return
+    if text.startswith("/twinshow"):
+        arg = text[len("/twinshow"):].strip()
+        if arg:
+            send_long(chat_id, twin_show_card(
+                user.get("id"), arg), MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "twinshow_await_name"}
+            send(chat_id, TWINSHOW_PROMPT)
+        return
+    if text.startswith("/twinrefresh"):
+        arg = text[len("/twinrefresh"):].strip()
+        if arg:
+            send(chat_id, "👥 جارٍ تحديث التوأم "
+                          "بأرجله العلنية الست "
+                          "ومقارنته باللقطة "
+                          "السابقة…")
+            try:
+                card = twin_build_card(
+                    user.get("id"), arg)
+            except Exception as exc:
+                card = f"❌ تعذّر تحديث التوأم: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "twin_await_name"}
+            send(chat_id, TWIN_PROMPT)
+        return
+    if text.startswith("/twin") and \
+            not text.startswith("/twins"):
+        arg = text[len("/twin"):].strip()
+        if arg:
+            send(chat_id, "👥 جارٍ بناء توأم "
+                          "الهدف بأرجله العلنية "
+                          "الست…")
+            try:
+                card = twin_build_card(
+                    user.get("id"), arg)
+            except Exception as exc:
+                card = f"❌ تعذّر بناء التوأم: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "twin_await_name"}
+            send(chat_id, TWIN_PROMPT)
         return
     if text.startswith("/twins"):
         STATE[chat_id] = {"step": "twins_await_domain"}
@@ -28853,6 +29709,24 @@ def handle_message(msg):
                  "ملفاتك.", MAIN_KB)
         return
     if state and state["step"] == \
+            "twin_await_name":
+        STATE.pop(chat_id, None)
+        send(chat_id, "👥 جارٍ بناء توأم الهدف "
+                      "بأرجله العلنية الست…")
+        try:
+            card = twin_build_card(
+                user.get("id"), text)
+        except Exception as exc:
+            card = f"❌ تعذّر بناء التوأم: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "twinshow_await_name":
+        STATE.pop(chat_id, None)
+        send_long(chat_id, twin_show_card(
+            user.get("id"), text), MAIN_KB)
+        return
+    if state and state["step"] == \
             "reportqa_await_program":
         prog = text.strip()
         if prog in ("تخطي", "-", "skip"):
@@ -29547,6 +30421,10 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "program_await_name"}
         send(chat_id, PROGRAM_PROMPT)
+    elif data == "twin_card":
+        STATE[chat_id] = {
+            "step": "twin_await_name"}
+        send(chat_id, TWIN_PROMPT)
     elif data == "reportqa_card":
         STATE[chat_id] = {
             "step": "reportqa_await_program"}
