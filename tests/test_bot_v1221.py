@@ -317,7 +317,7 @@ class CardTest(unittest.TestCase):
                    for b in row}
         self.assertIn(("🔗 كاشف الروابط", "link_check"),
                       buttons)
-        self.assertEqual(bot.BOT_VERSION, "v12.60")
+        self.assertEqual(bot.BOT_VERSION, "v12.61")
         self.assertIn("كاشف الروابط المشبوهة",
                       bot.CATALOG_NOTE)
 
