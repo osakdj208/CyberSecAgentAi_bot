@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.101"
+BOT_VERSION = "v12.102"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -2356,6 +2356,7 @@ CATALOG_NOTE = (
     "كلمة مرور ولا رمز جلسة ولا كود "
     "تحقق لأي حساب — أبداً. "
     "(102) الشبح الأحمر (للمالك فقط، ببوابة حساب الأدمن نفسه): طبقة تدقيق عميق لأرشيفات المالك المُصدَّرة من منصاته — محلّل الأرشيف /redarchive (يُحلَّل ولا يُخزَّن، والملف يُحذف فور التحليل، ولا يبقى إلا وقائع بأعداد ومعرّفات مقنّعة في ذاكرة المحادثة)، وجرد النزيف /redbleed، وخريطة الربط وسلسلة السقوط /redlink، ومدقّق إعادة الاستعمال /redreuse (مع فحص تسرّب بريد المالك عبر XposedOrNot بتصريحه الضمني برفع أرشيفه)، وجولة الجلسات /redsessions (سجلّات التصدير + جولة موجَّهة بيد المالك)، وتدقيق الاسترداد /redrecovery، وتقرير PDF الأحمر /redreport. غير المالك يُرفض عند كل مدخل قبل أي معالجة. "
+    "(103) الشبح الأسود (للمالك فقط، ببوابة حساب الأدمن نفسه، وهو الطابق الأخير المتفق عليه): يعمل فوق وقائع جلسة الشبح الأحمر المقنّعة — دمج الأرواح /blackmerge (حتى 3 أرشيفات مدمجة في صورة واحدة)، والتدقيق الموجَّه للصندوق الأسود /blackbox (قواعد إعادة توجيه وتفويض بريدك بيدك، بمسارات الإعدادات المنشورة)، ومصائد الهوية /blacktraps و/blacktrapadd و/blacktrapcheck و/blacktrapdel (بريده الفريد لكل منصة ومعرّفات طُعم من اختراعه تُنذر عند أخذها)، وقائمة تطهير المفاتيح والصلاحيات /blackpurge، و«ما لم يمت» /blackundying و/blackundyingadd و/blackundyingcheck و/blackundyingdel (حساباته المحذوفة تُعاد قياسها علناً)، والكتاب الأسود /blackbook (PDF)، وخطة الطوارئ /blackemergency، وإعادة التدقيق الدورية /blackreaudit و/blackreauditbase و/blackreauditset و/blackreauditcheck و/blackreauditoff (خطّ أساس مقنّع وبصمات فقط — لا قيمة خام تُخزَّن أبداً). غير المالك يُرفض عند كل مدخل قبل أي معالجة. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2538,6 +2539,31 @@ _PG_DDL = (
     """CREATE TABLE IF NOT EXISTS deepprobe_hosts(
            request_id TEXT PRIMARY KEY,
            hosts_json TEXT)""",
+    """CREATE TABLE IF NOT EXISTS black_reaudit(
+           user_id BIGINT PRIMARY KEY,
+           enabled INTEGER DEFAULT 0,
+           period_days INTEGER DEFAULT 30,
+           baseline_json TEXT,
+           baseline_ts DOUBLE PRECISION,
+           last_check_ts DOUBLE PRECISION,
+           last_alert_ts DOUBLE PRECISION)""",
+    """CREATE TABLE IF NOT EXISTS black_traps(
+           user_id BIGINT, kind TEXT,
+           platform TEXT, masked TEXT,
+           idhash TEXT, state TEXT,
+           detail TEXT,
+           created_ts DOUBLE PRECISION,
+           last_check_ts DOUBLE PRECISION,
+           PRIMARY KEY (user_id, kind,
+           platform, masked))""",
+    """CREATE TABLE IF NOT EXISTS black_deleted(
+           user_id BIGINT, platform TEXT,
+           handle TEXT,
+           declared_ts DOUBLE PRECISION,
+           last_state TEXT,
+           last_check_ts DOUBLE PRECISION,
+           PRIMARY KEY (user_id, platform,
+           handle))""",
     """CREATE TABLE IF NOT EXISTS honor_results(
            id TEXT PRIMARY KEY, user_id BIGINT,
            program TEXT, outcome TEXT,
@@ -2925,6 +2951,37 @@ def _db_sqlite():
         """CREATE TABLE IF NOT EXISTS deepprobe_hosts(
                request_id TEXT PRIMARY KEY,
                hosts_json TEXT)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS black_reaudit(
+               user_id INTEGER PRIMARY KEY,
+               enabled INTEGER DEFAULT 0,
+               period_days INTEGER DEFAULT 30,
+               baseline_json TEXT,
+               baseline_ts REAL,
+               last_check_ts REAL,
+               last_alert_ts REAL)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS black_traps(
+               user_id INTEGER, kind TEXT,
+               platform TEXT, masked TEXT,
+               idhash TEXT, state TEXT,
+               detail TEXT,
+               created_ts REAL,
+               last_check_ts REAL,
+               PRIMARY KEY (user_id, kind,
+               platform, masked))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS black_deleted(
+               user_id INTEGER, platform TEXT,
+               handle TEXT,
+               declared_ts REAL,
+               last_state TEXT,
+               last_check_ts REAL,
+               PRIMARY KEY (user_id, platform,
+               handle))"""
     )
     conn.execute(
         """CREATE TABLE IF NOT EXISTS honor_results(
@@ -4133,6 +4190,7 @@ MAIN_KB = kb([
     [("🔗 فحص حساب تواصل", "social_card")],
     [("👻 عائلة الظل والشبح", "ghost_family")],
     [("🔴 الشبح الأحمر", "redghost_family")],
+    [("🖤 الشبح الأسود", "blackghost_family")],
     [("🪣 الدلاء السحابية", "buckets_card")],
     [("🐳 أسرار Docker", "docker_card")],
     [("📋 صيد مواقع اللصق", "pastes_card")],
@@ -31672,6 +31730,2360 @@ def redghost_archive_step(msg, chat_id, user_id,
                       "facts": facts}
     send_long(chat_id, redghost_archive_card(facts),
               MAIN_KB)
+
+
+# ---------------------------------------------------------------- v12.102
+# «🖤 الشبح الأسود» (bot v12.102): the Black Ghost —
+# the eighth and LAST tier of the social chain
+# Mohammed approved on 2026-12-02, and the last
+# lawful floor of the whole ghost programme: he
+# was told plainly that anything above Black is
+# either passwords (forbidden absolutely) or other
+# people's systems (no authorization), and his
+# answer was «نكتفي» — we stop at Black. This
+# tier never proposes a further colour.
+# Black works one floor above Red: where Red
+# audits ONE exported archive in memory, Black
+# works over the owner's Red-session FACTS (the
+# derived counts + MASKED identifiers Red already
+# computed — raw values do not exist at this
+# layer and none are ever created here), over
+# SEVERAL archives merged, and over three small
+# owner registries that persist ONLY what the
+# published schemas below declare: masked
+# previews, one-way hashes OF THE MASKED FORM,
+# counts and states. A raw email, phone, handle
+# password or any credential value is never
+# stored by this tier — the storage test scans
+# every Black table for the fixtures' raw
+# values and finds none.
+# The eight components of the tier:
+#   /blackghost      tier home (the menu below)
+#   /blackmerge      دمج الأرواح — merge two or
+#                    three Red analyses into one
+#                    combined view: union of the
+#                    masked identifiers, the core
+#                    present in ALL archives, and
+#                    what each archive alone
+#                    carries. Files ride the Red
+#                    analyzer (deleted on every
+#                    path); facts live in the
+#                    chat's memory only.
+#   /blackbox        تدقيق الصندوق الأسود — the
+#                    hidden mail rules audit:
+#                    forwarding addresses, filter
+#                    rules that silently forward
+#                    or skip the inbox, account
+#                    delegation and send-as
+#                    aliases. The bot cannot see
+#                    inside a mailbox, so this is
+#                    a GUIDED audit the owner runs
+#                    BY HIS OWN HAND inside his
+#                    own mail settings, aimed by
+#                    what his archive shows (hub
+#                    provider, recovery ring).
+#   /blacktraps      مصائد الهوية — the owner's
+#                    OWN canary identifiers: a
+#                    unique email alias per
+#                    platform (registered here,
+#                    breach-checked ONCE at
+#                    registration with the raw
+#                    alias used transiently and
+#                    never stored; afterwards the
+#                    trap is a masked preview +
+#                    hash, matched against future
+#                    archive snapshots) and unique
+#                    handles he invented (baselined
+#                    through the public ghost legs;
+#                    a free canary handle that
+#                    becomes TAKEN is the trip).
+#                    Nothing is planted on anyone
+#                    else's service or account,
+#                    and no third party is lured
+#                    anywhere — a trap only ever
+#                    watches the owner's own names.
+#   /blackpurge      تطهير المفاتيح — an
+#                    inventory + rotation
+#                    CHECKLIST over the
+#                    credential-shaped categories
+#                    and granted-permissions
+#                    surfaces his archive
+#                    inventories. The bot rotates
+#                    and revokes NOTHING itself;
+#                    every step is the owner's
+#                    hand inside the issuer's own
+#                    settings.
+#   /blackundying    «ما لم يمت» — the accounts
+#                    the owner declares he
+#                    deleted, re-measured through
+#                    the public legs: what still
+#                    resolves publicly has not
+#                    died, whatever the deletion
+#                    screen promised.
+#   /blackbook       الكتاب الأسود — the final
+#                    compiled record of the whole
+#                    ghost programme for this
+#                    owner (snapshot, traps,
+#                    undying registry, purge
+#                    summary, emergency outline,
+#                    re-audit state) as one PDF
+#                    on the v12.43 stack, for the
+#                    owner only.
+#   /blackemergency  خطة الطوارئ السوداء — the
+#                    freeze order for the day the
+#                    hub falls, filled with his
+#                    own masked identifiers.
+#   /blackreaudit    إعادة التدقيق الدورية —
+#                    a stored masked BASELINE
+#                    snapshot of an archive (or a
+#                    merge), a schedule, a lazy
+#                    reminder when the period
+#                    passes (the bot holds no
+#                    archive, so a re-audit always
+#                    needs a fresh upload), and a
+#                    DIFF card when a new export
+#                    is uploaded against the
+#                    baseline: new identifiers,
+#                    vanished identifiers, count
+#                    and credential deltas.
+# THE GATE IS THE RED GATE, reused exactly:
+# _redghost_owner (ADMIN_ID, the codebase's one
+# admin constant) is checked FIRST at every
+# entry point — every command, the menu
+# callback, and every upload/text step itself,
+# including a forged Black state planted in a
+# non-owner chat. A non-owner gets the tier's
+# refusal and ZERO processing: no state, no
+# download, no registry row.
+# The standing line is absolute and unchanged:
+# the bot NEVER asks for a password, a session
+# token or a verification code — not here, not
+# anywhere. What needs a login is done by the
+# owner, by hand, inside his own accounts.
+
+_BLACK_MERGE_MAX = 3          # archives per merge
+_BLACK_TRAP_CAP = 20          # traps per owner
+_BLACK_DELETED_CAP = 20       # undying rows
+_BLACK_TRAP_INTERVAL = 24 * 3600
+_BLACK_REAUDIT_PERIODS = (7, 30, 90)
+_BLACK_ID_KINDS = (
+    ("email", "emails", "بريد"),
+    ("phone", "phones", "هاتف"),
+    ("handle", "handles", "معرّف"))
+
+_BLACK_REFUSAL = (
+    "🖤 هذا الطابق لمالك البوت فقط — «الشبح "
+    "الأسود» يعمل على أرشيفات المالك وسجلّاته "
+    "هو، فلا يُفتح لغيره ولا يقبل منه أي ملف "
+    "أو سجلّ.")
+_BLACK_FOOTER = (
+    "🖤 قاعدة الطابق الأسود: كل ما يُحفظ هنا "
+    "معرّفات مقنّعة وبصمات أحادية الاتجاه منها "
+    "وأعداد وحالات فقط — لا قيمة خام تُخزَّن "
+    "أبداً، والملفات تُحذف فور تحليلها. البوت "
+    "لا يطلب كلمة مرور ولا رمز جلسة ولا كود "
+    "تحقق لأي حساب — أبداً. والأسود هو الطابق "
+    "الأخير: لا لون فوقه.")
+_BLACK_NO_SESSION = (
+    "🖤 لا وقائع عمل بعد في هذه المحادثة: ارفع "
+    "أرشيفاً أولاً بـ /redarchive (جلسة حمراء) "
+    "أو ادمج أرشيفات بـ /blackmerge — الطابق "
+    "الأسود يعمل على وقائع الأحمر لا على فراغ.")
+
+BLACKGHOST_HOME = (
+    "🖤 الشبح الأسود — طبقة المالك فقط، "
+    "والطابق الأخير\n"
+    "فوق الأحمر درجة واحدة: دمج أرشيفات، "
+    "وسجلّات دائمة مقنّعة (مصائد هوية، وحسابات "
+    "أعلنتَ حذفها، وخطّ أساس لإعادة تدقيق "
+    "دورية)، وكتاب أسود واحد يجمع البرنامج "
+    "كله. لا قيمة خام تُخزَّن هنا أبداً — "
+    "معرّفات مقنّعة وبصمات منها وأعداد "
+    "وحالات فقط.\n\n"
+    "المكوّنات الثمانية:\n"
+    "• /blackmerge — دمج الأرواح: ارفع "
+    "أرشيفين أو ثلاثة تباعاً فتندمج وقائعها "
+    "(و/blackmergedone للإنهاء والعرض)\n"
+    "• /blackbox — تدقيق الصندوق الأسود: "
+    "قواعد إعادة التوجيه والتفويض الخفية في "
+    "بريدك — جولة موجَّهة بيدك داخل إعدادات "
+    "بريدك، موجَّهة بما أظهره أرشيفك\n"
+    "• /blacktraps — مصائد الهوية: بريد فريد "
+    "لكل منصة ومعرّفات طُعم من اختراعك، "
+    "تُراقب ولا تُخزَّن خاماً (و/blacktrapadd "
+    "و/blacktrapcheck و/blacktrapdel)\n"
+    "• /blackpurge — تطهير المفاتيح: جرد "
+    "فئات الاعتماد والصلاحيات الممنوحة "
+    "وقائمة تدوير بيدك — البوت لا يدير ولا "
+    "يبطل شيئاً بنفسه\n"
+    "• /blackundying — «ما لم يمت»: حسابات "
+    "أعلنتَ حذفها تُعاد قياسها علناً "
+    "(و/blackundyingadd و/blackundyingcheck "
+    "و/blackundyingdel)\n"
+    "• /blackbook — الكتاب الأسود: السجلّ "
+    "المجمّع النهائي PDF للمالك فقط\n"
+    "• /blackemergency — خطة الطوارئ "
+    "السوداء: ترتيب التجميد يوم يسقط "
+    "المحور، بمعرّفاتك المقنّعة\n"
+    "• /blackreaudit — إعادة التدقيق "
+    "الدورية: خطّ أساس مقنّع + موعد + فروق "
+    "عند رفع تصدير جديد (و/blackreauditbase "
+    "و/blackreauditcheck و/blackreauditset "
+    "و/blackreauditoff)\n\n"
+    + _BLACK_FOOTER)
+
+BLACKMERGE_PROMPT = (
+    "🖤 دمج الأرواح: أرسل ملف التصدير الأول "
+    "كمستند (ZIP أو ملف واحد حتى 20MB) — "
+    "سأحلّله كما يفعل /redarchive وأحتفظ "
+    "بوقائعه في ذاكرة الدمج، ثم أرسل الثاني "
+    "(والثالث اختياري، حتى "
+    f"{_BLACK_MERGE_MAX} أرشيفات)، وبعد "
+    "الثاني تعرض بطاقة الدمج تلقائياً. كل "
+    "ملف يُحذف فور تحليله ولا يُخزَّن.\n"
+    "لن أطلب منك كلمة مرور ولا رمز جلسة ولا "
+    "كود تحقق — ملفات التصدير وحدها تكفي، أو "
+    "/start للإلغاء.")
+
+BLACKTRAP_PROMPT = (
+    "🪤 إضافة مصيدة هوية — أرسل سطراً واحداً "
+    "بصيغة: المنصة | القيمة\n"
+    "• مصيدة بريد: منصة | بريدك الفريد لها — "
+    "مثال: github | "
+    "you+github@example.com\n"
+    "البريد الفريد هو بريد لا تستعمله إلا "
+    "لحساب تلك المنصة وحده: إن ظهر يوماً في "
+    "تسرّب أو وصله سبام عرفتَ أيّ منصة "
+    "سرّبته. يُفحص البريد عند التسجيل عبر "
+    "XposedOrNot بالعنوان كما ترسله الآن، "
+    "ثم لا يُحفظ منه إلا قناعه وبصمته — "
+    "العنوان الخام لا يُخزَّن أبداً.\n"
+    "• مصيدة معرّف: منصة مقاسة | معرّف من "
+    "اختراعك لم يُسجَّل بعد — مثال: github "
+    "| qz9harbor77\n"
+    "يُبنى خطّ أساسه العلني اليوم، وإن صار "
+    "مأخوذاً يوماً انطلقت المصيدة. المنصات "
+    "المقاسة للمعرّفات: " + "، ".join(
+        _SOCIAL_LABELS[p]
+        for p in _GHOST_PLATFORMS) + "\n"
+    "أو /start للإلغاء.")
+
+BLACKUNDYING_PROMPT = (
+    "⚰️ «ما لم يمت» — أرسل الحساب الذي "
+    "حذفته: رابط ملفه العام، أو اسم المنصة "
+    "المقاسة ثم المعرّف (مثال: github "
+    "oldname77).\n"
+    "سأقيسه علناً الآن وأسجّل حالته، وكل "
+    "فحص لاحق بـ /blackundyingcheck يعيد "
+    "قياسه: ما زال يُحَلّ علناً = لم يمت، "
+    "مهما وعدت شاشة الحذف.\n"
+    "أو /start للإلغاء.")
+
+
+def _black_gate(chat_id, user_id):
+    """The Black gate IS the Red gate
+    (_redghost_owner over ADMIN_ID — no second
+    predicate, no second copy of the number).
+    Sends the tier's refusal and returns False
+    for anyone else."""
+    if _redghost_owner(user_id):
+        return True
+    send(chat_id, _BLACK_REFUSAL, MAIN_KB)
+    return False
+
+
+def _black_id_hash(masked):
+    """One-way fingerprint OF THE MASKED FORM
+    of an identifier. Raw values never reach
+    this layer (Red facts are masked by
+    construction), so the hash keys on the
+    masked preview itself — deterministic, and
+    enough to recognise the same masked
+    identifier across archives."""
+    return hashlib.sha256(
+        (masked or "").strip().lower().encode(
+            "utf-8")).hexdigest()[:16]
+
+
+def _black_working_facts_list(chat_id):
+    """The Black working set for this chat: the
+    merge state's fact list when a merge is
+    open or finished, else the Red session's
+    single facts, else []."""
+    st = STATE.get(chat_id) or {}
+    if st.get("step") in (
+            "blackmerge_await_archive",
+            "blackghost_merged"):
+        lst = st.get("facts_list") or []
+        if lst:
+            return list(lst)
+    facts = _redghost_session_facts(chat_id)
+    if facts is not None:
+        return [facts]
+    return []
+
+
+def black_view(facts_list):
+    """1..N Red facts dicts -> the Black
+    working VIEW (JSON-safe): summed counts,
+    per-kind identifier unions keyed by masked
+    value ({m, n, in} — n = total appearances,
+    in = in how many archives), the hub, the
+    recovery ring, breach states and the date
+    span. Computed from masked facts only."""
+    view = {
+        "n_archives": len(facts_list),
+        "sources": [f["source_name"]
+                    for f in facts_list],
+        "platforms": [f["platform"]
+                      for f in facts_list],
+        "counts": {},
+        "cred": {key: 0 for key, _rx, _l in
+                 _RED_CRED_PATTERNS},
+        "ids": {},
+        "hub": None,
+        "recovery_emails": [],
+        "recovery_phones": [],
+        "recovery_files": [],
+        "breaches": {},
+        "span": [None, None],
+        "sessions_total": 0,
+        "devices": [],
+        "places": [],
+    }
+    sums = {"files": 0, "bytes": 0,
+            "messages": None, "chats": None,
+            "contacts": None, "emails": 0,
+            "phones": 0, "handles": 0, "ips": 0,
+            "media": 0}
+    devices, places = set(), set()
+    rec_e, rec_p, rec_f = set(), set(), set()
+    for facts in facts_list:
+        sums["files"] += facts["total_files"]
+        sums["bytes"] += facts["total_bytes"]
+        for key, fkey in (
+                ("messages", "messages"),
+                ("chats", "chats"),
+                ("contacts", "contacts")):
+            if facts[fkey] is not None:
+                sums[key] = (sums[key] or 0) \
+                    + facts[fkey]
+        sums["emails"] += facts["emails_total"]
+        sums["phones"] += facts["phones_total"]
+        sums["handles"] += facts["handles_total"]
+        sums["ips"] += facts["ips_total"]
+        sums["media"] += facts["media_files"]
+        for key in view["cred"]:
+            view["cred"][key] += facts[
+                "cred"].get(key, 0)
+        view["sessions_total"] += facts[
+            "sessions_total"]
+        for s in facts["sessions"]:
+            if s["device"]:
+                devices.add(s["device"])
+            if s["place"]:
+                places.add(s["place"])
+        rec_e.update(facts["recovery_emails"])
+        rec_p.update(facts["recovery_phones"])
+        rec_f.update(facts["recovery_files"])
+        for masked, br in (
+                facts["breaches"] or {}).items():
+            old = view["breaches"].get(masked)
+            rank = {"breached": 3, "down": 2,
+                    "clean": 1}
+            if old is None or rank.get(
+                    br["state"], 0) > rank.get(
+                    old["state"], 0):
+                view["breaches"][masked] = {
+                    "state": br["state"],
+                    "count": br["count"]}
+            elif br["state"] == old["state"]:
+                old["count"] = max(
+                    old["count"], br["count"])
+        for lo, val in ((0, facts["date_min"]),
+                        (1, facts["date_max"])):
+            if val and (view["span"][lo] is None
+                        or (lo == 0 and
+                            val < view["span"][0])
+                        or (lo == 1 and
+                            val > view["span"][1])):
+                view["span"][lo] = val
+    view["counts"] = sums
+    for kind, rows_key, _label in _BLACK_ID_KINDS:
+        merged = {}
+        for facts in facts_list:
+            for row in facts[rows_key]:
+                ent = merged.setdefault(
+                    row["v"], {"m": row["v"],
+                               "n": 0, "in": 0})
+                ent["n"] += row["n"]
+                ent["in"] += 1
+        view["ids"][kind] = sorted(
+            merged.values(),
+            key=lambda e: (-e["in"], -e["n"],
+                           e["m"]))
+    if view["ids"]["email"]:
+        view["hub"] = view["ids"]["email"][0]["m"]
+    view["recovery_emails"] = sorted(rec_e)
+    view["recovery_phones"] = sorted(rec_p)
+    view["recovery_files"] = sorted(rec_f)
+    view["devices"] = sorted(devices)
+    view["places"] = sorted(places)
+    return view
+
+
+def black_snapshot(view, taken_ts=None):
+    """A working view -> the STORABLE snapshot:
+    counts, credential counts, the date span,
+    breach states, and per-kind identifier
+    entries keyed by the one-way hash of the
+    masked form ({h: {m, n}}). This — and only
+    this class of data — is what the re-audit
+    baseline persists."""
+    ids = {}
+    for kind, _rk, _label in _BLACK_ID_KINDS:
+        ids[kind] = {
+            _black_id_hash(ent["m"]):
+                {"m": ent["m"], "n": ent["n"]}
+            for ent in view["ids"][kind]}
+    return {
+        "v": 1,
+        "taken_ts": taken_ts,
+        "sources": list(view["sources"]),
+        "platforms": list(view["platforms"]),
+        "counts": dict(view["counts"]),
+        "cred": dict(view["cred"]),
+        "span": list(view["span"]),
+        "sessions_total":
+            view["sessions_total"],
+        "ids": ids,
+        "breaches": {
+            m: {"state": b["state"],
+                "count": b["count"]}
+            for m, b in view["breaches"].items()},
+    }
+
+
+def _black_span_text(span):
+    if span and span[0] and span[1]:
+        return f"{span[0]} ← {span[1]}"
+    return "غير مقروء"
+
+
+def black_merge_card(view):
+    """دمج الأرواح — the merged view card.
+    Needs >= 2 archives by construction of the
+    flow; the core/unique analysis is the
+    component's heart."""
+    n = view["n_archives"]
+    lines = [
+        "🖤 الشبح الأسود — دمج الأرواح",
+        f"دُمجت وقائع {n} أرشيفات: "
+        + " · ".join(
+            f"«{s}»" for s in view["sources"]),
+        "المنصات المرجّحة: "
+        + " · ".join(view["platforms"]),
+        f"المجموع: {view['counts']['files']} "
+        f"ملفاً "
+        f"({_app_fmt_bytes(view['counts']['bytes'])})"
+        f" · المدى الزمني المدمج: "
+        f"{_black_span_text(view['span'])}",
+    ]
+    struct = []
+    for key, label in (("chats", "محادثات"),
+                       ("messages", "رسائل"),
+                       ("contacts", "جهات اتصال")):
+        if view["counts"][key] is not None:
+            struct.append(
+                f"{label} {view['counts'][key]}")
+    if struct:
+        lines.append("البنية المدمجة: "
+                     + " · ".join(struct))
+    for kind, _rk, label in _BLACK_ID_KINDS:
+        rows = view["ids"][kind]
+        core = [e for e in rows if e["in"] == n]
+        solo = [e for e in rows if e["in"] == 1]
+        lines.append(
+            f"\n{label}: {len(rows)} فريداً "
+            "مقنّعاً عبر الأرشيفات")
+        if core:
+            lines.append(
+                "  النواة — في كل الأرشيفات "
+                f"({len(core)}):")
+            lines += [
+                f"  • {e['m']} "
+                f"({e['n']} مرة)"
+                for e in core[:8]]
+        if solo and n > 1:
+            lines.append(
+                "  في أرشيف واحد فقط "
+                f"({len(solo)}):")
+            lines += [
+                f"  • {e['m']} "
+                f"({e['n']} مرة)"
+                for e in solo[:5]]
+    if view["hub"]:
+        lines.append(
+            f"\nالمحور المدمج: {view['hub']}")
+        br = view["breaches"].get(view["hub"])
+        if br and br["state"] == "breached":
+            lines.append(
+                f"⚠️ المحور ظهر في "
+                f"{br['count']} تسرّباً معروفاً "
+                "— هو أخطر حلقة في روحك "
+                "المدمجة كلها.")
+    cred_total = sum(view["cred"].values())
+    if cred_total:
+        lines.append(
+            f"أسطر بيانات اعتماد الشكل عبر "
+            f"الأرشيفات: {cred_total} — جردها "
+            "وخطوات تدويرها في /blackpurge.")
+    lines.append(
+        "الدمج وقائع مشتقّة في ذاكرة هذه "
+        "المحادثة فقط — احفظه خطّ أساس "
+        "لإعادة التدقيق بـ /blackreauditbase "
+        "إن أردته أن يبقى (بقناعه وبصماته "
+        "فقط).")
+    lines.append(_BLACK_FOOTER)
+    return "\n".join(lines)
+
+
+def _black_read_upload(msg, chat_id):
+    """The shared Black upload read (merge +
+    re-audit steps): document presence, the
+    20MB cap, the download. Returns (data,
+    filename) or None after sending the reason.
+    The gate is the CALLER's first act, before
+    this is ever reached."""
+    doc = msg.get("document")
+    if not doc:
+        send(chat_id,
+             "❌ أرسل ملف التصدير كمستند (ZIP أو "
+             "ملف JSON/HTML/CSV/TXT)، أو /start "
+             "للإلغاء.")
+        return None
+    if (doc.get("file_size") or 0) \
+            > _APP_MAX_BYTES:
+        send(chat_id,
+             "❌ حجم الملف يتجاوز حد التحليل "
+             "(20MB) — وهو حدّ واجهة تيليجرام "
+             "لتنزيل ملفات البوتات. قسّم التصدير "
+             "أو أعد الإرسال، أو /start للإلغاء.")
+        return None
+    try:
+        data = download_app_bytes(doc["file_id"])
+    except Exception as exc:
+        send(chat_id,
+             f"❌ تعذّر تنزيل الملف: {exc} أعد "
+             "الإرسال أو /start للإلغاء.")
+        return None
+    return data, doc.get("file_name") or "تصدير"
+
+
+def blackmerge_archive_step(msg, chat_id,
+                            user_id, state):
+    """One merge upload. The gate is re-checked
+    HERE, before any download: a forged or
+    inherited merge state in a non-owner chat
+    is refused and dropped, and the file is
+    never fetched. A failed input keeps the
+    step alive; each analyzed archive appends
+    its facts to the in-memory merge list (the
+    file itself is deleted by the Red analyzer
+    on every path)."""
+    if not _redghost_owner(user_id):
+        STATE.pop(chat_id, None)
+        send(chat_id, _BLACK_REFUSAL, MAIN_KB)
+        return
+    got = _black_read_upload(msg, chat_id)
+    if got is None:
+        return
+    data, filename = got
+    send(chat_id, "🖤 جارٍ تحليل الأرشيف "
+                  "لدمجه…")
+    try:
+        facts = redghost_analyze_bytes(
+            data, filename)
+    except Exception as exc:
+        send(chat_id,
+             f"❌ تعذّر تحليل الأرشيف: {exc} أعد "
+             "الإرسال أو /start للإلغاء.")
+        return
+    lst = list(state.get("facts_list") or [])
+    lst.append(facts)
+    if len(lst) >= _BLACK_MERGE_MAX:
+        STATE[chat_id] = {
+            "step": "blackghost_merged",
+            "facts_list": lst}
+        send_long(
+            chat_id,
+            f"🖤 اكتمل الدمج عند الحدّ "
+            f"({_BLACK_MERGE_MAX} أرشيفات).\n\n"
+            + black_merge_card(black_view(lst)),
+            MAIN_KB)
+        return
+    STATE[chat_id] = {
+        "step": "blackmerge_await_archive",
+        "facts_list": lst}
+    if len(lst) >= 2:
+        send_long(
+            chat_id,
+            f"🖤 أُضيف الأرشيف رقم {len(lst)} "
+            "— هذه بطاقة الدمج الحالية؛ أرسل "
+            "أرشيفاً آخر للدمج الأوسع أو "
+            "/blackmergedone للإنهاء.\n\n"
+            + black_merge_card(black_view(lst)),
+            MAIN_KB)
+    else:
+        send(chat_id,
+             "🖤 حُفظت وقائع الأرشيف الأول في "
+             "ذاكرة الدمج. أرسل الأرشيف الثاني "
+             "كمستند — الدمج يحتاج أرشيفين على "
+             "الأقل.", MAIN_KB)
+
+
+_BLACK_MAIL_PROVIDERS = (
+    (("gmail.com", "googlemail.com"),
+     "Google — Gmail", "gmail"),
+    (("outlook.com", "hotmail.com",
+      "live.com", "msn.com"),
+     "Microsoft — Outlook", "outlook"),
+    (("yahoo.com", "yahoo.co.uk",
+      "ymail.com"), "Yahoo Mail", "yahoo"),
+    (("icloud.com", "me.com", "mac.com"),
+     "Apple — iCloud Mail", "icloud"),
+    (("proton.me", "protonmail.com",
+      "pm.me"), "Proton Mail", "proton"),
+)
+
+_BLACK_BOX_ROUTES = {
+    "gmail": (
+        "الإعدادات ← «عرض جميع الإعدادات» ← "
+        "«إعادة التوجيه والوصول عبر POP/IMAP»: "
+        "أي عنوان إعادة توجيه لا تعرفه، وخيار "
+        "«حذف نسخة Gmail» بعده، هو الصندوق "
+        "الأسود بعينه",
+        "الإعدادات ← «الفلاتر والعناوين "
+        "المحظورة»: ابحث عن فلتر فيه «تخطّي "
+        "البريد الوارد» + «إعادة التوجيه إلى» "
+        "أو «حذفها» — الفلتر الخفي الكلاسيكي",
+        "الإعدادات ← «الحسابات والاستيراد» ← "
+        "«منح الوصول إلى حسابك»: أي مفوَّض لا "
+        "تعرفه يقرأ بريدك كأنه أنت",
+        "الإعدادات ← «الحسابات والاستيراد» ← "
+        "«إرسال البريد باسم»: أي عنوان غريب "
+        "يرسل باسمك",
+        "myaccount.google.com/permissions: "
+        "تطبيقات الطرف الثالث التي تصل إلى "
+        "بريدك — أبطل ما لا تستعمله فعلاً",
+    ),
+    "outlook": (
+        "الإعدادات ← «عرض جميع إعدادات "
+        "Outlook» ← «البريد» ← «إعادة "
+        "التوجيه»: إن كانت مفعّلة لوجهة لا "
+        "تعرفها فهذا هو التسرّب",
+        "الإعدادات ← «البريد» ← «القواعد»: "
+        "قاعدة تنقل أو تعيد توجيه كل وارد "
+        "إلى عنوان خارجي هي القاعدة الخفية "
+        "الأشهر",
+        "الإعدادات ← «عام» ← «الحسابات "
+        "المتصلة» و«التفويض»: من يقرأ علبتك "
+        "بتفويض منك — أو كان منك ونسيته",
+        "account.microsoft.com ← الخصوصية "
+        "والتطبيقات المتصلة: أبطل وصول "
+        "التطبيقات التي لا تستعملها",
+    ),
+    "yahoo": (
+        "الإعدادات ← «مزيد من الإعدادات» ← "
+        "«علب البريد» ← حسابك ← «إعادة "
+        "التوجيه التلقائي»: وجهة لا تعرفها = "
+        "نسخة من كل بريدك تخرج بصمت",
+        "الإعدادات ← «الفلاتر»: فلتر يحوّل "
+        "أو يحذف فئات كاملة من الوارد",
+        "أمان الحساب ← «التطبيقات المتصلة» "
+        "وكلمات مرور التطبيقات القديمة — "
+        "أبطل ما لا تعرفه",
+    ),
+    "icloud": (
+        "iCloud.com/mail ← الإعدادات ← "
+        "«إعادة التوجيه»: «إعادة توجيه "
+        "بريدي إلى» أي عنوان — وتحته خيار حذف "
+        "الرسالة بعد التوجيه",
+        "iCloud.com/mail ← الإعدادات ← "
+        "«القواعد»: قاعدة «إعادة توجيه إلى» "
+        "أو «حذف» على وارد بعينه",
+        "appleid.apple.com ← «تسجيل الدخول "
+        "والأمان» ← «التطبيقات التي تستخدم "
+        "معرّف Apple»: أبطل الغريب",
+    ),
+    "proton": (
+        "الإعدادات ← «الفلاتر»: أي فلتر فيه "
+        "إجراء إعادة توجيه أو نقل دائم",
+        "الإعدادات ← «الهوية والعناوين» ← "
+        "«إرسال باسم»: عناوين لا تعرفها",
+        "الإعدادات ← «الأمان» ← الجلسات "
+        "النشطة ومفاتيح الوصول: أنهِ ما لا "
+        "تعرفه",
+    ),
+    "generic": (
+        "إعدادات البريد ← «إعادة التوجيه»: "
+        "أي وجهة لا تعرفها، خاصة مع خيار حذف "
+        "الأصل بعد التوجيه",
+        "إعدادات البريد ← «القواعد / "
+        "الفلاتر»: قاعدة تعيد التوجيه أو "
+        "تتخطى علبة الوارد أو تحذف فئة كاملة",
+        "إعدادات الحساب ← «التفويض / منح "
+        "الوصول»: أي شخص أو تطبيق يقرأ "
+        "بريدك بصلاحية دائمة",
+        "إعدادات الحساب ← «إرسال باسم»: "
+        "عناوين إضافية ترسل باسمك",
+        "صفحة أمان المزوّد ← «تطبيقات الطرف "
+        "الثالث»: أبطل وصول ما لا تستعمله",
+    ),
+}
+
+
+def _black_mail_provider(hub_masked):
+    """The hub's mail provider family from its
+    (masked) domain — the mask keeps the
+    domain whole, so the family reads off it
+    directly."""
+    if not hub_masked or "@" not in hub_masked:
+        return None, None
+    dom = hub_masked.rsplit("@", 1)[-1].lower()
+    for domains, label, fam in \
+            _BLACK_MAIL_PROVIDERS:
+        if dom in domains:
+            return label, fam
+    return None, None
+
+
+def black_box_card(view):
+    """تدقيق الصندوق الأسود — a guided audit
+    of the hidden mail rules, aimed by the
+    archive's own facts. The bot cannot see
+    inside a mailbox and says so: every check
+    is the owner's hand in his own settings."""
+    lines = [
+        "🖤 الشبح الأسود — تدقيق الصندوق "
+        "الأسود",
+        "الصندوق الأسود هو ما يعمل داخل "
+        "بريدك بصمت بعد أي اختراق قديم: عنوان "
+        "إعادة توجيه خفي، أو فلتر يسرّب كل "
+        "وارد، أو تفويض قراءة نسيتَه. البوت لا "
+        "يرى داخل علبة بريدك — هذه جولة "
+        "موجَّهة تنفّذها بيدك داخل إعدادات "
+        "بريدك، موجَّهة بما أظهره أرشيفك:",
+    ]
+    fam = "generic"
+    if view is not None and view["hub"]:
+        label, fam_found = _black_mail_provider(
+            view["hub"])
+        if fam_found:
+            fam = fam_found
+            lines.append(
+                f"محورك {view['hub']} على "
+                f"{label} — وهذه مساراته "
+                "الدقيقة:")
+        else:
+            lines.append(
+                f"محورك {view['hub']} ليس على "
+                "مزوّد من القائمة المعروفة — "
+                "خذ القائمة العامة أدناه وطبّقها "
+                "على إعدادات مزوّدك:")
+        if view["recovery_emails"]:
+            lines.append(
+                "حلقة استردادك المعلنة: "
+                + "، ".join(
+                    view["recovery_emails"][:3])
+                + " — افحص صناديقها بنفس "
+                  "الجولة؛ قاعدة خفية فيها "
+                  "تعني أن الاسترداد نفسه "
+                  "مخترق.")
+    else:
+        lines.append(
+            "لا جلسة عمل سوداء بعد — هذه "
+            "القائمة العامة؛ ارفع أرشيفاً بـ "
+            "/redarchive لتوجيهها بمحورك "
+            "ومزوّده بدقة.")
+    lines.append("\nمسارات الفحص — افتح كل "
+                 "واحد وقارن بما تعرفه عن نفسك:")
+    for i, route in enumerate(
+            _BLACK_BOX_ROUTES[fam], 1):
+        lines.append(f"{i}. {route}")
+    lines.append(
+        "\nإن وجدت قاعدة أو وجهة لا تعرفها: "
+        "وثّقها بلقطة وتاريخ أولاً، ثم احذفها، "
+        "ثم بدّل كلمة مرور البريد من جهاز تثق "
+        "به وفعّل التحقق بخطوتين وأنهِ كل "
+        "الجلسات الأخرى — بهذا الترتيب، لأن "
+        "حذف القاعدة وحده لا يطرد من زرعها إن "
+        "بقيت جلسته حيّة.")
+    lines.append(_BLACK_FOOTER)
+    return "\n".join(lines)
+
+
+_BLACK_PURGE_CRED_STEPS = {
+    "password": (
+        "أسطر «كلمة مرور» بصيغة مفتاح:قيمة: "
+        "عامِل كل قيمة فيها كأنها معروفة الآن "
+        "— بدّلها عند مصدرها من جهاز تثق به، "
+        "وانقلها إلى مدير كلمات مرور، واحذف "
+        "السطر من ملفاتك"),
+    "api_key": (
+        "أسطر مفاتيح API / أسرار عميل: أعد "
+        "إصدار كل مفتاح عند مُصدِره وأبطل "
+        "القديم في الجلسة نفسها — المفتاح "
+        "القديم لا يموت بتوليد الجديد وحده"),
+    "token": (
+        "أسطر رموز وصول / جلسات: أنهِ الجلسات "
+        "النشطة عند المُصدِر وبدّل الرموز — "
+        "الرمز المسروق يعمل حتى يُبطَل، لا "
+        "حتى يتغيّر غيره"),
+}
+
+_BLACK_PURGE_APPS = (
+    "Google: myaccount.google.com/"
+    "permissions — تطبيقات تصل إلى حسابك",
+    "Microsoft: account.microsoft.com ← "
+    "«الخصوصية» ← التطبيقات والخدمات "
+    "المتصلة",
+    "GitHub: Settings ← Applications ← "
+    "Authorized OAuth Apps",
+    "X: الإعدادات ← «الأمان والوصول إلى "
+    "الحساب» ← «التطبيقات والجلسات»",
+    "Facebook: الإعدادات ← «التطبيقات "
+    "ومواقع الويب»",
+    "Apple: appleid.apple.com ← «تسجيل "
+    "الدخول والأمان» ← «التطبيقات التي "
+    "تستخدم معرّف Apple»",
+)
+
+
+def black_purge_card(view):
+    """تطهير المفاتيح — inventory + rotation
+    checklist over the view's credential
+    categories and granted surfaces. The bot
+    rotates/revokes nothing; every step is the
+    owner's hand at the issuer."""
+    lines = [
+        "🖤 الشبح الأسود — تطهير المفاتيح",
+        "جرد ما عندك من اعتماد وصلاحيات "
+        "ممنوحة، وقائمة تدوير تنفّذها بيدك "
+        "عند كل مُصدِر — البوت لا يدير مفتاحاً "
+        "ولا يبطل صلاحية بنفسه أبداً:",
+    ]
+    labels = {key: label for key, _rx, label in
+              _RED_CRED_PATTERNS}
+    any_cred = False
+    for key, _rx, _label in _RED_CRED_PATTERNS:
+        n = view["cred"].get(key, 0)
+        if n:
+            any_cred = True
+            lines.append(
+                f"\n• {labels[key]}: {n} سطراً "
+                "داخل الأرشيف")
+            lines.append(
+                "  " + _BLACK_PURGE_CRED_STEPS[
+                    key])
+    if not any_cred:
+        lines.append(
+            "\nلا أسطر بيانات اعتماد الشكل "
+            "داخل هذا الأرشيف — فئة نظيفة هنا، "
+            "ولا يعني ذلك غيابها من حساباتك "
+            "خارج التصدير.")
+    reused = [
+        e for kind in ("email", "phone",
+                       "handle")
+        for e in view["ids"][kind]
+        if e["n"] >= 3]
+    if reused:
+        lines.append(
+            "\nمعرّفات شديدة التكرار (أهداف "
+            "تدوير أولى — أي اعتماد يعتمد "
+            "عليها يُبدَّل أولاً):")
+        lines += [f"• {e['m']} ({e['n']} مرة)"
+                  for e in reused[:8]]
+    if view["sessions_total"]:
+        lines.append(
+            f"\nجلسات مسجّلة في التصدير: "
+            f"{view['sessions_total']} على "
+            f"{len(view['devices'])} جهازاً — "
+            "عند كل منصة: الإعدادات ← الأمان ← "
+            "الجلسات النشطة، وأنهِ ما لا "
+            "تعرفه (الجولة الكاملة في "
+            "/redsessions).")
+    lines.append(
+        "\nالصلاحيات الممنوحة — راجِع كل "
+        "سطح وأبطل ما لا تستعمله فعلاً "
+        "(وصول قديم منسي هو باب لا يراقبه "
+        "أحد):")
+    lines += [f"• {row}" for row in
+              _BLACK_PURGE_APPS]
+    lines.append(
+        "\nترتيب التطهير: ١) كلمة مرور "
+        "المحور والتحقق بخطوتين، ٢) حلقة "
+        "الاسترداد، ٣) فئات الاعتماد أعلاه "
+        "بعددها، ٤) التطبيقات الممنوحة، ٥) "
+        "الجلسات الغريبة.")
+    lines.append(_BLACK_FOOTER)
+    return "\n".join(lines)
+
+
+def black_emergency_card(view):
+    """خطة الطوارئ السوداء — the freeze
+    order for the day the hub falls, filled
+    with the owner's own masked identifiers
+    when a working view exists."""
+    lines = [
+        "🖤 الشبح الأسود — خطة الطوارئ "
+        "السوداء",
+        "لو سقط محورك اليوم، نفّذ بهذا "
+        "الترتيب — كله بيدك داخل المنصات، "
+        "والسرعة هنا أهم من الكمال:",
+    ]
+    if view is not None and view["hub"]:
+        hub = view["hub"]
+        lines.append(
+            f"١) أمّن المحور أولاً: {hub} — "
+            "من جهاز تثق به: بدّل كلمة المرور، "
+            "فعّل التحقق بخطوتين بمفتاح أو "
+            "تطبيق مصادقة، وأنهِ كل الجلسات "
+            "الأخرى. المحور ساقطاً يعني أن كل "
+            "حساب خلفه في الطابور.")
+        br = view["breaches"].get(hub)
+        if br and br["state"] == "breached":
+            lines.append(
+                f"   تنبيه سابق: المحور ظهر "
+                f"في {br['count']} تسرّباً "
+                "معروفاً — عامِله كمكشوف "
+                "أصلاً لا كمشتبه.")
+        if view["recovery_emails"] or \
+                view["recovery_phones"]:
+            ring = view["recovery_emails"][:3] \
+                + view["recovery_phones"][:2]
+            lines.append(
+                "٢) أمّن حلقة الاسترداد: "
+                + "، ".join(ring)
+                + " — من يملكها يستردّ المحور "
+                  "ولو بدّلتَه؛ بدّل اعتمادها "
+                  "وأنهِ جلساتها.")
+        else:
+            lines.append(
+                "٢) أمّن حلقة الاسترداد: "
+                "بريد وهاتف الاسترداد المعلنان "
+                "في إعدادات المحور — من يملكهما "
+                "يستردّه ولو بدّلتَه.")
+        tops = [e["m"] for e in
+                view["ids"]["handle"][:5]]
+        if tops:
+            lines.append(
+                "٣) الحسابات الأعلى ظهوراً في "
+                "أرشيفك: " + "، ".join(tops)
+                + " — بدّل اعتمادها وفعّل "
+                  "خطوتين فيها، وابدأ بما "
+                  "يمسّ مالك أو عملك.")
+        else:
+            lines.append(
+                "٣) الحسابات المرتبطة بالمحور: "
+                "بدّل اعتمادها وفعّل خطوتين "
+                "فيها، وابدأ بما يمسّ مالك أو "
+                "عملك.")
+    else:
+        lines.append(
+            "١) أمّن بريد المحور أولاً من جهاز "
+            "تثق به: كلمة مرور جديدة + تحقق "
+            "بخطوتين + إنهاء كل الجلسات "
+            "الأخرى.")
+        lines.append(
+            "٢) أمّن بريد وهاتف الاسترداد "
+            "المعلنين في إعداداته — من "
+            "يملكهما يستردّه ولو بدّلتَه.")
+        lines.append(
+            "٣) بدّل اعتماد الحسابات "
+            "المرتبطة بالمحور، وابدأ بما يمسّ "
+            "مالك أو عملك.")
+        lines.append(
+            "(خطة عامة — ارفع أرشيفاً بـ "
+            "/redarchive أو ادمج بـ "
+            "/blackmerge لتُملأ بمعرّفاتك "
+            "المقنّعة وأولويات أرشيفك.)")
+    lines.append(
+        "٤) جمّد وسائل الدفع المرتبطة "
+        "بالحسابات الساقطة واتصل ببنكك قبل "
+        "أي شيء آخر إن مسّ السقوط مالاً.")
+    lines.append(
+        "٥) وثّق كل خطوة بالتاريخ واللقطات، "
+        "وخاطب دعم كل منصة ومعك «الكتاب "
+        "الأسود» (/blackbook) — سجلّك "
+        "المجمّع هو أسرع إثبات ملكية.")
+    lines.append(
+        "٦) بعد الاستقرار: افحص الصندوق "
+        "الأسود (/blackbox) قبل أن تثق "
+        "بالبريد من جديد، ثم أعد التدقيق "
+        "بتصدير جديد (/blackreauditcheck).")
+    lines.append(_BLACK_FOOTER)
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- traps
+# مصائد الهوية. Two kinds, both the owner's
+# OWN canaries:
+#  * email — a unique alias he uses for ONE
+#    platform's account. At registration the
+#    raw alias is breach-checked ONCE through
+#    XposedOrNot (transient in memory, exactly
+#    the Red /pwned posture) and then dropped:
+#    the row keeps the masked preview, the
+#    one-way hash OF THE MASKED FORM, and the
+#    check's verdict. A stored trap can later
+#    be matched — by that hash — against any
+#    new archive snapshot: the alias surfacing
+#    inside an export means it is in
+#    circulation. Re-checking the breach state
+#    needs the raw alias again, so the card
+#    says so plainly (re-register to refresh).
+#  * handle — a unique handle he INVENTED and
+#    has not registered (or registered and
+#    watches). Baselined through the public
+#    ghost legs; a free canary that becomes
+#    TAKEN is the trip, alerted by the lazy
+#    tick and by /blacktrapcheck.
+# Nothing is planted on anyone else's service
+# or account; no third party is lured — the
+# traps watch the owner's own names only.
+
+def black_traps_for(user_id):
+    with db() as c:
+        rows = c.execute(
+            "SELECT kind, platform, masked,"
+            " idhash, state, detail,"
+            " created_ts, last_check_ts"
+            " FROM black_traps WHERE user_id=?"
+            " ORDER BY created_ts, platform,"
+            " masked", (user_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _black_measure_one(platform, handle,
+                       fetch=None):
+    """One handle on one ghost platform ->
+    found / not_found / unknown, mirroring
+    ghost_measure's per-platform handling
+    (Bluesky suffix, reserved names, leg
+    failure = unknown)."""
+    h = handle
+    if platform == "bluesky" and "." not in h:
+        h = h + ".bsky.social"
+    if h.lower() in _SOCIAL_RESERVED.get(
+            platform, set()):
+        return "unknown"
+    try:
+        ident = social_identity(
+            _ghost_sub_parsed(platform, h),
+            fetch=fetch)
+    except Exception:
+        return "unknown"
+    state = ident.get("state")
+    return state if state in (
+        "found", "not_found") else "unknown"
+
+
+def black_trap_add_email(user_id, platform,
+                         raw_email, fetch=None,
+                         now=None):
+    """Register an email trap. The raw alias
+    is used ONLY for the one registration
+    breach check and the mask/hash derivation;
+    it is never stored and never printed."""
+    now = time.time() if now is None else now
+    label = (platform or "").strip()[:24]
+    email = (raw_email or "").strip()
+    if not label:
+        return {"ok": False,
+                "reason": "اسم المنصة فارغ"}
+    if not _SOCIAL_EMAIL_FULL_RE.match(email):
+        return {"ok": False,
+                "reason": "صيغة البريد غير "
+                          "صالحة"}
+    masked = social_mask_email(email)
+    rows = black_traps_for(user_id)
+    if len(rows) >= _BLACK_TRAP_CAP:
+        return {"ok": False,
+                "reason": f"سجلّ المصائد ممتلئ "
+                          f"({_BLACK_TRAP_CAP})"}
+    if any(r["kind"] == "email"
+           and r["platform"] == label
+           and r["masked"] == masked
+           for r in rows):
+        return {"ok": False,
+                "reason": "هذه المصيدة مسجّلة "
+                          "أصلاً لهذه المنصة"}
+    res = social_xon_check(email, fetch=fetch)
+    with db() as c:
+        c.execute(
+            "INSERT OR REPLACE INTO"
+            " black_traps (user_id, kind,"
+            " platform, masked, idhash, state,"
+            " detail, created_ts,"
+            " last_check_ts) VALUES"
+            " (?,?,?,?,?,?,?,?,?)",
+            (user_id, "email", label, masked,
+             _black_id_hash(masked),
+             res["state"], str(res["count"]),
+             float(now), float(now)))
+    return {"ok": True, "masked": masked,
+            "state": res["state"],
+            "count": res["count"],
+            "names": res["names"][:5]}
+
+
+def black_trap_add_handle(user_id, platform,
+                          handle, fetch=None,
+                          now=None):
+    """Register a handle trap and baseline it
+    through the public leg."""
+    now = time.time() if now is None else now
+    plat = (platform or "").strip().lower()
+    h = (handle or "").strip().lstrip("@")
+    if plat not in _GHOST_PLATFORMS:
+        return {"ok": False,
+                "reason": "المنصة ليست من "
+                          "المنصات المقاسة "
+                          "للمعرّفات"}
+    if not h or not _SOCIAL_HANDLE_RE.match(h):
+        return {"ok": False,
+                "reason": "صيغة المعرّف غير "
+                          "صالحة"}
+    rows = black_traps_for(user_id)
+    if len(rows) >= _BLACK_TRAP_CAP:
+        return {"ok": False,
+                "reason": f"سجلّ المصائد ممتلئ "
+                          f"({_BLACK_TRAP_CAP})"}
+    masked = "@" + h
+    if any(r["kind"] == "handle"
+           and r["platform"] == plat
+           and r["masked"] == masked
+           for r in rows):
+        return {"ok": False,
+                "reason": "هذه المصيدة مسجّلة "
+                          "أصلاً لهذه المنصة"}
+    state = _black_measure_one(plat, h,
+                               fetch=fetch)
+    with db() as c:
+        c.execute(
+            "INSERT OR REPLACE INTO"
+            " black_traps (user_id, kind,"
+            " platform, masked, idhash, state,"
+            " detail, created_ts,"
+            " last_check_ts) VALUES"
+            " (?,?,?,?,?,?,?,?,?)",
+            (user_id, "handle", plat, masked,
+             _black_id_hash(masked.lower()),
+             state, "", float(now),
+             float(now)))
+    return {"ok": True, "masked": masked,
+            "state": state, "platform": plat}
+
+
+def black_trap_delete(user_id, index):
+    """Delete the owner's trap by its 1-based
+    position in the published list order."""
+    rows = black_traps_for(user_id)
+    if index < 1 or index > len(rows):
+        return None
+    row = rows[index - 1]
+    with db() as c:
+        c.execute(
+            "DELETE FROM black_traps WHERE"
+            " user_id=? AND kind=? AND"
+            " platform=? AND masked=?",
+            (user_id, row["kind"],
+             row["platform"], row["masked"]))
+    return row
+
+
+_TRAP_STATE_LABELS = {
+    "breached": "ظهر في تسرّب معروف",
+    "clean": "لم يظهر في تسرّب معروف",
+    "down": "تعذّر فحص التسرّب عند التسجيل",
+    "found": "مأخوذ (موجود علناً)",
+    "not_found": "حرّ (غير مسجّل)",
+    "unknown": "تعذّر القياس",
+}
+
+
+def black_traps_card(user_id, view=None):
+    """The traps registry card. When a working
+    view is supplied, email traps whose masked
+    hash appears in the view's snapshot are
+    marked as surfaced in the current
+    archive(s)."""
+    rows = black_traps_for(user_id)
+    lines = ["🖤 الشبح الأسود — مصائد الهوية"]
+    if not rows:
+        lines.append(
+            "لا مصائد مسجّلة بعد. سجّل أول "
+            "مصيدة بـ /blacktrapadd: بريد فريد "
+            "لكل منصة، أو معرّف طُعم من "
+            "اختراعك.")
+        lines.append(_BLACK_FOOTER)
+        return "\n".join(lines)
+    snap_ids = None
+    if view is not None:
+        snap_ids = black_snapshot(view)["ids"]
+    for i, row in enumerate(rows, 1):
+        state = _TRAP_STATE_LABELS.get(
+            row["state"], row["state"])
+        if row["kind"] == "email":
+            head = (f"{i}. 📧 بريد لمنصة "
+                    f"«{row['platform']}»: "
+                    f"{row['masked']} — {state}")
+            if row["state"] == "breached":
+                head += (f" ({row['detail']} "
+                         "تسرّباً عند التسجيل)")
+            if snap_ids is not None and \
+                    row["idhash"] in \
+                    snap_ids["email"]:
+                head += (" — ⚠️ ظهر هذا "
+                         "القناع داخل أرشيف "
+                         "جلستك الحالية: البريد "
+                         "الفريد في التداول")
+            lines.append(head)
+        else:
+            lines.append(
+                f"{i}. 🪤 معرّف على "
+                f"{_SOCIAL_LABELS.get(row['platform'], row['platform'])}: "
+                f"{row['masked']} — {state}")
+    lines.append(
+        "\nفحص المعرّفات من جديد: "
+        "/blacktrapcheck · حذف برقم القائمة: "
+        "/blacktrapdel <الرقم> · بريد المصيدة "
+        "لا يُعاد فحص تسرّبه إلا بإعادة "
+        "تسجيله (عنوانه الخام لا يُحفظ عندنا "
+        "أبداً).")
+    lines.append(_BLACK_FOOTER)
+    return "\n".join(lines)
+
+
+def black_trap_check(user_id, fetch=None,
+                     now=None):
+    """Re-measure every handle trap; flip
+    detection is the component's core: a free
+    canary that became TAKEN is reported (and
+    is also what the lazy tick alerts on).
+    Email traps are not re-checkable from
+    storage — the card says why."""
+    now = time.time() if now is None else now
+    rows = black_traps_for(user_id)
+    lines = ["🖤 الشبح الأسود — فحص المصائد"]
+    if not rows:
+        lines.append("لا مصائد مسجّلة بعد — "
+                     "/blacktrapadd أولاً.")
+        lines.append(_BLACK_FOOTER)
+        return "\n".join(lines)
+    tripped, quiet, unknown, emails = [], 0, 0, 0
+    for row in rows:
+        if row["kind"] == "email":
+            emails += 1
+            continue
+        handle = row["masked"].lstrip("@")
+        state = _black_measure_one(
+            row["platform"], handle,
+            fetch=fetch)
+        with db() as c:
+            if state in ("found", "not_found"):
+                c.execute(
+                    "UPDATE black_traps SET"
+                    " state=?, last_check_ts=?"
+                    " WHERE user_id=? AND"
+                    " kind='handle' AND"
+                    " platform=? AND masked=?",
+                    (state, float(now), user_id,
+                     row["platform"],
+                     row["masked"]))
+            else:
+                c.execute(
+                    "UPDATE black_traps SET"
+                    " last_check_ts=? WHERE"
+                    " user_id=? AND"
+                    " kind='handle' AND"
+                    " platform=? AND masked=?",
+                    (float(now), user_id,
+                     row["platform"],
+                     row["masked"]))
+        if state == "unknown":
+            unknown += 1
+        elif state == "found" and \
+                row["state"] == "not_found":
+            tripped.append(row)
+        else:
+            quiet += 1
+    if tripped:
+        lines.append("🪤 انطلقت مصائد:")
+        for row in tripped:
+            lines.append(
+                f"• {row['masked']} على "
+                f"{_SOCIAL_LABELS.get(row['platform'], row['platform'])}"
+                " — كان حراً في خطّ الأساس "
+                "وصار مأخوذاً. إن سجّلتَه أنت "
+                "فهو لك؛ وإن لم تفعل فاسمك "
+                "الطُعم صار هدفاً أو صدفة "
+                "تسجيل — وثّق وانتبه.")
+    if quiet:
+        lines.append(
+            f"مصائد معرّفات هادئة: {quiet} "
+            "على حالها.")
+    if unknown:
+        lines.append(
+            f"تعذّر قياس {unknown} مصيدة "
+            "معرّف في هذه الجولة — حالاتها "
+            "المحفوظة لم تتغيّر.")
+    if emails:
+        lines.append(
+            f"مصائد البريد ({emails}): لا "
+            "تُقاس من التخزين — عنوانها الخام "
+            "لا يُحفظ؛ تُراجَع بظهور قناعها "
+            "في أرشيف جديد (تظهر العلامة في "
+            "/blacktraps عند وجود جلسة)، أو "
+            "بإعادة تسجيلها بـ /blacktrapadd "
+            "لفحص تسرّب جديد.")
+    lines.append(_BLACK_FOOTER)
+    return "\n".join(lines)
+
+
+def black_trap_text_step(msg, chat_id, user_id,
+                         state, text):
+    """The /blacktrapadd input step. Gate
+    re-checked first (a forged state in a
+    non-owner chat is refused and dropped).
+    Format: «المنصة | القيمة» — an @ in the
+    value makes it an email trap, otherwise a
+    handle trap on a measured platform."""
+    if not _redghost_owner(user_id):
+        STATE.pop(chat_id, None)
+        send(chat_id, _BLACK_REFUSAL, MAIN_KB)
+        return
+    raw = (text or "").strip()
+    parts = [p.strip() for p in
+             raw.replace("\n", "|").split("|")]
+    parts = [p for p in parts if p]
+    if len(parts) != 2:
+        send(chat_id,
+             "❌ الصيغة: المنصة | القيمة — "
+             "مثال: github | "
+             "you+github@example.com أو "
+             "github | qz9harbor77. أعد "
+             "الإرسال أو /start للإلغاء.")
+        return
+    platform, value = parts
+    if "@" in value:
+        res = black_trap_add_email(
+            user_id, platform, value)
+        if not res["ok"]:
+            send(chat_id,
+                 f"❌ {res['reason']}. أعد "
+                 "الإرسال أو /start للإلغاء.")
+            return
+        STATE.pop(chat_id, None)
+        lines = [
+            f"🪤 سُجّلت مصيدة بريد لمنصة "
+            f"«{platform}»: {res['masked']}"]
+        if res["state"] == "breached":
+            lines.append(
+                f"⚠️ البريد الفريد ظهر أصلاً "
+                f"في {res['count']} تسرّباً "
+                "معروفاً ("
+                + "، ".join(res["names"])
+                + ") — إن كان هذا قبل تسجيلك "
+                  "الحساب فالقناع وحده لا "
+                  "يُدين المنصة؛ وإن كان بعده "
+                  "فقد سرّبته أو سرّبه من "
+                  "وصل إليه.")
+        elif res["state"] == "clean":
+            lines.append(
+                "لم يظهر في قاعدة XposedOrNot "
+                "عند التسجيل — غياب الظهور "
+                "ليس براءة، لكنه خطّ أساسك.")
+        else:
+            lines.append(
+                "تعذّر فحص التسرّب عند "
+                "التسجيل — سُجّلت المصيدة "
+                "وسيظهر قناعها في أي أرشيف "
+                "قادم.")
+        lines.append(
+            "من الآن: لا يُحفظ عندنا إلا "
+            "القناع والبصمة والحكم.")
+        lines.append(_BLACK_FOOTER)
+        send_long(chat_id, "\n".join(lines),
+                  MAIN_KB)
+        return
+    res = black_trap_add_handle(
+        user_id, platform, value)
+    if not res["ok"]:
+        send(chat_id,
+             f"❌ {res['reason']}. أعد "
+             "الإرسال أو /start للإلغاء.")
+        return
+    STATE.pop(chat_id, None)
+    state_label = _TRAP_STATE_LABELS.get(
+        res["state"], res["state"])
+    send(chat_id,
+         f"🪤 سُجّلت مصيدة معرّف: "
+         f"{res['masked']} على "
+         f"{_SOCIAL_LABELS.get(res['platform'], res['platform'])}"
+         f" — خطّ الأساس: {state_label}. "
+         "إن صار مأخوذاً انطلقت المصيدة "
+         "(فحص يدوي /blacktrapcheck، "
+         "وتنبيه تلقائي عند نشاط الخدمة).",
+         MAIN_KB)
+
+
+# ---------------------------------------------------------------- undying
+# «ما لم يمت»: the owner declares accounts he
+# deleted; the registry re-measures them
+# through the public legs. found = it has NOT
+# died (still resolves publicly), not_found =
+# it is really gone from the public surface,
+# unknown = declared, never dressed as either.
+
+def black_deleted_for(user_id):
+    with db() as c:
+        rows = c.execute(
+            "SELECT platform, handle,"
+            " declared_ts, last_state,"
+            " last_check_ts FROM black_deleted"
+            " WHERE user_id=? ORDER BY"
+            " declared_ts, platform, handle",
+            (user_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def black_deleted_add(user_id, platform,
+                      handle, fetch=None,
+                      now=None):
+    now = time.time() if now is None else now
+    plat = (platform or "").strip().lower()
+    h = (handle or "").strip().lstrip("@")
+    if plat not in _GHOST_PLATFORMS:
+        return {"ok": False,
+                "reason": "المنصة ليست من "
+                          "المنصات المقاسة"}
+    if not h or not _SOCIAL_HANDLE_RE.match(h):
+        return {"ok": False,
+                "reason": "صيغة المعرّف غير "
+                          "صالحة"}
+    rows = black_deleted_for(user_id)
+    if len(rows) >= _BLACK_DELETED_CAP:
+        return {"ok": False,
+                "reason": f"سجلّ «ما لم يمت» "
+                          f"ممتلئ "
+                          f"({_BLACK_DELETED_CAP})"}
+    state = _black_measure_one(plat, h,
+                               fetch=fetch)
+    with db() as c:
+        c.execute(
+            "INSERT OR REPLACE INTO"
+            " black_deleted (user_id,"
+            " platform, handle, declared_ts,"
+            " last_state, last_check_ts)"
+            " VALUES (?,?,?,?,?,?)",
+            (user_id, plat, h, float(now),
+             state, float(now)))
+    return {"ok": True, "state": state,
+            "platform": plat, "handle": h}
+
+
+def black_deleted_delete(user_id, index):
+    rows = black_deleted_for(user_id)
+    if index < 1 or index > len(rows):
+        return None
+    row = rows[index - 1]
+    with db() as c:
+        c.execute(
+            "DELETE FROM black_deleted WHERE"
+            " user_id=? AND platform=? AND"
+            " handle=?",
+            (user_id, row["platform"],
+             row["handle"]))
+    return row
+
+
+_UNDYING_LABELS = {
+    "found": "⚠️ ما زال حياً — يُحَلّ علناً "
+             "رغم الحذف",
+    "not_found": "💀 مات فعلاً — لا يُحَلّ "
+                 "علناً",
+    "unknown": "تعذّر القياس — لا حكم",
+}
+
+
+def black_undying_card(user_id, rows=None):
+    rows = black_deleted_for(user_id) \
+        if rows is None else rows
+    lines = ["🖤 الشبح الأسود — «ما لم يمت»"]
+    if not rows:
+        lines.append(
+            "لا حسابات معلنة الحذف بعد. أعلن "
+            "أول حساب بـ /blackundyingadd "
+            "(رابط ملفه أو منصته ومعرّفه).")
+        lines.append(_BLACK_FOOTER)
+        return "\n".join(lines)
+    for i, row in enumerate(rows, 1):
+        lines.append(
+            f"{i}. @{row['handle']} على "
+            f"{_SOCIAL_LABELS.get(row['platform'], row['platform'])}"
+            f" — أُعلن حذفه "
+            f"{_watch_fmt_ts(row['declared_ts'])}"
+            f" · آخر قياس: "
+            f"{_UNDYING_LABELS.get(row['last_state'], row['last_state'])}")
+    alive = sum(1 for r in rows
+                if r["last_state"] == "found")
+    if alive:
+        lines.append(
+            f"\n{alive} من حساباتك «المحذوفة» "
+            "ما زالت تحلّ علناً: إما أن الحذف "
+            "لم يكتمل، أو أن المنصة تحتفظ "
+            "بالملف في فترة سماح، أو أن الاسم "
+            "أُعيد تسجيله من غيرك — والثالثة "
+            "وحدها ليست ذنب المنصة؛ وثّق "
+            "بالتاريخ وراجع /burialplan "
+            "للمسار الرسمي.")
+    lines.append(
+        "\nإعادة قياس الكل الآن: "
+        "/blackundyingcheck · حذف سجلّ "
+        "برقمه: /blackundyingdel <الرقم>")
+    lines.append(_BLACK_FOOTER)
+    return "\n".join(lines)
+
+
+def black_undying_check(user_id, fetch=None,
+                        now=None):
+    """Re-measure every declared-deleted
+    account and persist the fresh states."""
+    now = time.time() if now is None else now
+    rows = black_deleted_for(user_id)
+    for row in rows:
+        state = _black_measure_one(
+            row["platform"], row["handle"],
+            fetch=fetch)
+        with db() as c:
+            if state in ("found", "not_found"):
+                c.execute(
+                    "UPDATE black_deleted SET"
+                    " last_state=?,"
+                    " last_check_ts=? WHERE"
+                    " user_id=? AND platform=?"
+                    " AND handle=?",
+                    (state, float(now), user_id,
+                     row["platform"],
+                     row["handle"]))
+            else:
+                c.execute(
+                    "UPDATE black_deleted SET"
+                    " last_check_ts=? WHERE"
+                    " user_id=? AND platform=?"
+                    " AND handle=?",
+                    (float(now), user_id,
+                     row["platform"],
+                     row["handle"]))
+        row["last_state"] = state \
+            if state in ("found", "not_found") \
+            else row["last_state"]
+        row["measured"] = state
+    return rows
+
+
+def black_undying_text_step(msg, chat_id,
+                            user_id, state,
+                            text):
+    """The /blackundyingadd input step. Gate
+    re-checked first. Accepts a public
+    profile link (the ghost parser) or
+    «platform handle»."""
+    if not _redghost_owner(user_id):
+        STATE.pop(chat_id, None)
+        send(chat_id, _BLACK_REFUSAL, MAIN_KB)
+        return
+    raw = (text or "").strip()
+    parsed = ghost_parse_input(raw)
+    platform = handle = None
+    if parsed and parsed["platform"]:
+        platform, handle = parsed["platform"], \
+            parsed["handle"]
+    else:
+        tokens = raw.replace("|", " ").split()
+        if len(tokens) == 2:
+            platform, handle = tokens
+    if not platform or not handle:
+        send(chat_id,
+             "❌ أرسل رابط الملف العام، أو "
+             "المنصة ثم المعرّف (مثال: github "
+             "oldname77). أعد الإرسال أو "
+             "/start للإلغاء.")
+        return
+    res = black_deleted_add(user_id, platform,
+                            handle)
+    if not res["ok"]:
+        send(chat_id,
+             f"❌ {res['reason']}. أعد "
+             "الإرسال أو /start للإلغاء.")
+        return
+    STATE.pop(chat_id, None)
+    send(chat_id,
+         f"⚰️ سُجّل @{res['handle']} على "
+         f"{_SOCIAL_LABELS.get(res['platform'], res['platform'])}"
+         f" في «ما لم يمت» — قياسه الآن: "
+         f"{_UNDYING_LABELS.get(res['state'], res['state'])}."
+         " أعد القياس أي وقت بـ "
+         "/blackundyingcheck.", MAIN_KB)
+
+
+# ---------------------------------------------------------------- re-audit
+# إعادة التدقيق الدورية بالفروق. The baseline
+# is a black_snapshot: counts + credential
+# counts + per-kind {hash-of-masked: {m, n}}.
+# No raw value exists in it — the snapshot is
+# built from Red facts, which are masked by
+# construction, and the hashes key on the
+# masked forms. The schedule is a lazy
+# REMINDER only: the bot stores no archive,
+# so a re-audit always begins with the owner
+# uploading a fresh export.
+
+def black_reaudit_get(user_id):
+    with db() as c:
+        row = c.execute(
+            "SELECT user_id, enabled,"
+            " period_days, baseline_json,"
+            " baseline_ts, last_check_ts,"
+            " last_alert_ts FROM"
+            " black_reaudit WHERE user_id=?",
+            (user_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def _black_reaudit_save(user_id, row):
+    with db() as c:
+        c.execute(
+            "INSERT OR REPLACE INTO"
+            " black_reaudit (user_id, enabled,"
+            " period_days, baseline_json,"
+            " baseline_ts, last_check_ts,"
+            " last_alert_ts) VALUES"
+            " (?,?,?,?,?,?,?)",
+            (user_id, row["enabled"],
+             row["period_days"],
+             row["baseline_json"],
+             row["baseline_ts"],
+             row["last_check_ts"],
+             row["last_alert_ts"]))
+
+
+def _black_reaudit_row(user_id):
+    row = black_reaudit_get(user_id)
+    if row is None:
+        row = {"user_id": user_id,
+               "enabled": 0, "period_days": 30,
+               "baseline_json": None,
+               "baseline_ts": None,
+               "last_check_ts": None,
+               "last_alert_ts": None}
+    return row
+
+
+def black_reaudit_set_baseline(user_id, view,
+                               now=None):
+    """Save the current working view as the
+    re-audit baseline snapshot. Returns the
+    snapshot."""
+    now = time.time() if now is None else now
+    snap = black_snapshot(view, taken_ts=now)
+    row = _black_reaudit_row(user_id)
+    row["baseline_json"] = json.dumps(
+        snap, ensure_ascii=False)
+    row["baseline_ts"] = float(now)
+    row["last_check_ts"] = float(now)
+    _black_reaudit_save(user_id, row)
+    return snap
+
+
+def black_reaudit_baseline_snap(user_id):
+    row = black_reaudit_get(user_id)
+    if not row or not row["baseline_json"]:
+        return None
+    try:
+        return json.loads(row["baseline_json"])
+    except Exception:
+        return None
+
+
+def black_diff_snapshots(old, new):
+    """Baseline snapshot vs fresh snapshot ->
+    the diff the card prints. Identifiers are
+    compared by their masked-form hashes; a
+    'vanished' identifier means it is absent
+    from the NEW EXPORT — never a claim the
+    platform deleted anything."""
+    diff = {"new_ids": {}, "gone_ids": {},
+            "count_deltas": [],
+            "cred_deltas": [],
+            "span_changed": False}
+    for kind, _rk, _label in _BLACK_ID_KINDS:
+        old_ids = (old.get("ids") or {}).get(
+            kind, {})
+        new_ids = (new.get("ids") or {}).get(
+            kind, {})
+        diff["new_ids"][kind] = [
+            new_ids[h]["m"]
+            for h in sorted(new_ids)
+            if h not in old_ids]
+        diff["gone_ids"][kind] = [
+            old_ids[h]["m"]
+            for h in sorted(old_ids)
+            if h not in new_ids]
+    labels = {"files": "الملفات",
+              "messages": "الرسائل",
+              "chats": "المحادثات",
+              "contacts": "جهات الاتصال",
+              "emails": "عناوين البريد الفريدة",
+              "phones": "أرقام الهاتف الفريدة",
+              "handles": "المعرّفات الفريدة",
+              "sessions": "سجلّات الجلسات",
+              "media": "ملفات الوسائط"}
+    old_counts = dict(old.get("counts") or {})
+    old_counts["sessions"] = old.get(
+        "sessions_total")
+    new_counts = dict(new.get("counts") or {})
+    new_counts["sessions"] = new.get(
+        "sessions_total")
+    for key, label in labels.items():
+        o, n = old_counts.get(key), \
+            new_counts.get(key)
+        if o is not None and n is not None \
+                and o != n:
+            diff["count_deltas"].append(
+                (label, o, n))
+    cred_labels = {key: label for key, _rx,
+                   label in _RED_CRED_PATTERNS}
+    for key, label in cred_labels.items():
+        o = (old.get("cred") or {}).get(key, 0)
+        n = (new.get("cred") or {}).get(key, 0)
+        if o != n:
+            diff["cred_deltas"].append(
+                (label, o, n))
+    diff["span_changed"] = (
+        list(old.get("span") or []) !=
+        list(new.get("span") or []))
+    diff["unchanged"] = not (
+        any(diff["new_ids"].values())
+        or any(diff["gone_ids"].values())
+        or diff["count_deltas"]
+        or diff["cred_deltas"]
+        or diff["span_changed"])
+    return diff
+
+
+def black_diff_card(diff, old, new):
+    lines = [
+        "🖤 الشبح الأسود — فروق إعادة "
+        "التدقيق",
+        f"خطّ الأساس: "
+        f"{_watch_fmt_ts(old.get('taken_ts'))}"
+        f" من «"
+        + "، ".join(old.get("sources") or [])
+        + "» · الجديد: «"
+        + "، ".join(new.get("sources") or [])
+        + "»",
+    ]
+    if diff["unchanged"]:
+        lines.append(
+            "لا فروق: التعداد والأعداد "
+            "والمعرّفات المقنّعة مطابقة لخطّ "
+            "الأساس — الصمت هنا هو الخبر.")
+    else:
+        for kind, _rk, label in _BLACK_ID_KINDS:
+            for m in diff["new_ids"][kind]:
+                lines.append(
+                    f"➕ {label} جديد في "
+                    f"الأرشيف: {m}")
+            for m in diff["gone_ids"][kind]:
+                lines.append(
+                    f"➖ {label} غائب عن "
+                    f"الأرشيف الجديد: {m}")
+        for label, o, n in \
+                diff["count_deltas"]:
+            lines.append(
+                f"• {label}: {o} ← {n}")
+        for label, o, n in \
+                diff["cred_deltas"]:
+            lines.append(
+                f"• {label}: {o} ← {n}")
+        if diff["span_changed"]:
+            lines.append(
+                "• المدى الزمني: "
+                f"{_black_span_text(old.get('span'))}"
+                " ← "
+                f"{_black_span_text(new.get('span'))}")
+        lines.append(
+            "تنبيه الصدق: «غائب عن الأرشيف "
+            "الجديد» يعني أنه لم يظهر في هذا "
+            "التصدير — لا أن المنصة حذفته؛ "
+            "و«جديد» يعني أنه ظهر في التصدير "
+            "لا أنه وُلد اليوم.")
+    lines.append(
+        "خطّ الأساس لم يتغيّر — إن كانت "
+        "الفروق من فعلك أنت، حدّثه بـ "
+        "/blackreauditbase (والجلسة الحمراء "
+        "الآن على الأرشيف الجديد).")
+    lines.append(_BLACK_FOOTER)
+    return "\n".join(lines)
+
+
+def black_reaudit_card(user_id, now=None):
+    now = time.time() if now is None else now
+    row = black_reaudit_get(user_id)
+    lines = ["🖤 الشبح الأسود — إعادة "
+             "التدقيق الدورية"]
+    if row is None or not row["baseline_json"]:
+        lines.append(
+            "لا خطّ أساس محفوظاً بعد. ابنِ "
+            "واحداً: ارفع أرشيفاً بـ "
+            "/redarchive أو ادمج بـ "
+            "/blackmerge ثم /blackreauditbase "
+            "— يُحفظ تعداد وقائعها ومعرّفاتها "
+            "المقنّعة وبصماتها فقط.")
+        lines.append(_BLACK_FOOTER)
+        return "\n".join(lines)
+    snap = black_reaudit_baseline_snap(user_id)
+    counts = (snap or {}).get("counts") or {}
+    lines.append(
+        f"خطّ الأساس: "
+        f"{_watch_fmt_ts(row['baseline_ts'])}"
+        f" — {counts.get('files', 0)} ملفاً"
+        f" · بريد {counts.get('emails', 0)}"
+        f" · هاتف {counts.get('phones', 0)}"
+        f" · معرّفات "
+        f"{counts.get('handles', 0)}"
+        f" · جلسات "
+        f"{(snap or {}).get('sessions_total', 0)}")
+    if row["last_check_ts"]:
+        lines.append(
+            "آخر إعادة تدقيق: "
+            + _watch_fmt_ts(
+                row["last_check_ts"]))
+    if row["enabled"]:
+        anchor = max(
+            row["baseline_ts"] or 0,
+            row["last_check_ts"] or 0)
+        due_in = anchor + row["period_days"] \
+            * 86400 - now
+        if due_in <= 0:
+            lines.append(
+                f"التذكير: مفعّل كل "
+                f"{row['period_days']} يوماً — "
+                "والموعد قد حان: ارفع تصديراً "
+                "جديداً بـ /blackreauditcheck.")
+        else:
+            lines.append(
+                f"التذكير: مفعّل كل "
+                f"{row['period_days']} يوماً — "
+                f"الموعد القادم بعد "
+                f"{int(due_in // 86400) + 1} "
+                "يوماً تقريباً.")
+    else:
+        lines.append(
+            "التذكير: متوقّف — فعّله بـ "
+            "/blackreauditset <7|30|90>.")
+    lines.append(
+        "إعادة التدقيق الآن: "
+        "/blackreauditcheck ثم ارفع التصدير "
+        "الجديد — تصلك بطاقة الفروق فوراً.")
+    lines.append(_BLACK_FOOTER)
+    return "\n".join(lines)
+
+
+def blackreaudit_archive_step(msg, chat_id,
+                              user_id, state):
+    """The re-audit upload: gate re-checked
+    before any download (forged state in a
+    non-owner chat is refused and dropped),
+    the fresh export is analyzed by the Red
+    analyzer (file deleted on every path),
+    diffed against the stored baseline, and
+    the chat's Red session moves onto the new
+    archive so the owner can keep working."""
+    if not _redghost_owner(user_id):
+        STATE.pop(chat_id, None)
+        send(chat_id, _BLACK_REFUSAL, MAIN_KB)
+        return
+    base = black_reaudit_baseline_snap(user_id)
+    if base is None:
+        STATE.pop(chat_id, None)
+        send(chat_id,
+             "🖤 لا خطّ أساس محفوظاً — ابنِه "
+             "أولاً بـ /blackreauditbase على "
+             "جلسة قائمة.", MAIN_KB)
+        return
+    got = _black_read_upload(msg, chat_id)
+    if got is None:
+        return
+    data, filename = got
+    send(chat_id, "🖤 جارٍ تحليل التصدير "
+                  "الجديد ومقارنته بخطّ "
+                  "الأساس…")
+    try:
+        facts = redghost_analyze_bytes(
+            data, filename)
+    except Exception as exc:
+        send(chat_id,
+             f"❌ تعذّر تحليل الأرشيف: {exc} "
+             "أعد الإرسال أو /start للإلغاء.")
+        return
+    new_snap = black_snapshot(
+        black_view([facts]),
+        taken_ts=time.time())
+    diff = black_diff_snapshots(base, new_snap)
+    row = _black_reaudit_row(user_id)
+    row["last_check_ts"] = time.time()
+    _black_reaudit_save(user_id, row)
+    STATE[chat_id] = {"step": "redghost_session",
+                      "facts": facts}
+    send_long(chat_id,
+              black_diff_card(diff, base,
+                              new_snap),
+              MAIN_KB)
+
+
+_BLACK_REAUDIT_REMINDER = (
+    "🖤 الشبح الأسود — حان موعد إعادة "
+    "التدقيق الدورية: مرّت مدة جدولك على "
+    "خطّ أساسك المقنّع. صدّر أرشيفاً جديداً "
+    "من منصتك ثم /blackreauditcheck وارفعه "
+    "— تصلك فروق ما تغيّر منذ الأساس. "
+    "(تذكير واحد لكل موعد؛ أوقفه بـ "
+    "/blackreauditoff.)")
+
+
+def black_reaudit_due(now=None):
+    """Owners whose re-audit reminder is due:
+    enabled, a baseline exists, the period
+    has passed since the later of baseline /
+    last check, and no reminder was sent for
+    this due window yet."""
+    now = time.time() if now is None else now
+    due = []
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, enabled,"
+            " period_days, baseline_json,"
+            " baseline_ts, last_check_ts,"
+            " last_alert_ts FROM"
+            " black_reaudit").fetchall()
+    for r in rows:
+        if not r["enabled"] or \
+                not r["baseline_json"]:
+            continue
+        period = (r["period_days"] or 30) \
+            * 86400
+        anchor = max(r["baseline_ts"] or 0,
+                     r["last_check_ts"] or 0)
+        if now - anchor < period:
+            continue
+        if r["last_alert_ts"] and \
+                now - r["last_alert_ts"] \
+                < period:
+            continue
+        due.append(r["user_id"])
+    return due
+
+
+def black_traps_due(now=None):
+    """Handle traps due a lazy re-measure
+    (24h since their last check)."""
+    now = time.time() if now is None else now
+    due = []
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, platform, masked,"
+            " state, last_check_ts FROM"
+            " black_traps WHERE"
+            " kind='handle'").fetchall()
+    for r in rows:
+        base = r["last_check_ts"]
+        if base is None or now - float(base) \
+                >= _BLACK_TRAP_INTERVAL:
+            due.append((r["user_id"],
+                        dict(r)))
+    return due
+
+
+def black_trap_alert_card(row):
+    lines = [
+        "🪤 الشبح الأسود — انطلقت مصيدة "
+        "هوية",
+        f"المعرّف الطُعم {row['masked']} على "
+        f"{_SOCIAL_LABELS.get(row['platform'], row['platform'])}"
+        " كان حراً في خطّ أساس مصيدتك وصار "
+        "مأخوذاً الآن.",
+        "إن سجّلتَه أنت فهو لك؛ وإن لم تفعل "
+        "فوثّقه بالتاريخ وراقب ما يُنشر منه "
+        "— اسم اخترعتَه أنت لا يأخذه غريب "
+        "صدفةً غالباً.",
+    ]
+    lines.append(_BLACK_FOOTER)
+    return "\n".join(lines)
+
+
+def black_run_due(now=None, fetch=None,
+                  notify=None):
+    """One lazy round: re-audit reminders +
+    due handle-trap re-measures. Silence is
+    the rule — only a due reminder and a
+    tripped trap ever notify."""
+    notify = notify or send
+    now = time.time() if now is None else now
+    results = {"reminded": [], "tripped": [],
+               "traps_checked": 0}
+    for user_id in black_reaudit_due(now):
+        row = _black_reaudit_row(user_id)
+        row["last_alert_ts"] = float(now)
+        _black_reaudit_save(user_id, row)
+        results["reminded"].append(user_id)
+        try:
+            notify(user_id,
+                   _BLACK_REAUDIT_REMINDER)
+        except Exception:
+            pass
+    for user_id, row in black_traps_due(now):
+        handle = row["masked"].lstrip("@")
+        state = _black_measure_one(
+            row["platform"], handle,
+            fetch=fetch)
+        results["traps_checked"] += 1
+        with db() as c:
+            if state in ("found", "not_found"):
+                c.execute(
+                    "UPDATE black_traps SET"
+                    " state=?, last_check_ts=?"
+                    " WHERE user_id=? AND"
+                    " kind='handle' AND"
+                    " platform=? AND masked=?",
+                    (state, float(now), user_id,
+                     row["platform"],
+                     row["masked"]))
+            else:
+                c.execute(
+                    "UPDATE black_traps SET"
+                    " last_check_ts=? WHERE"
+                    " user_id=? AND"
+                    " kind='handle' AND"
+                    " platform=? AND masked=?",
+                    (float(now), user_id,
+                     row["platform"],
+                     row["masked"]))
+        if state == "found" and \
+                row["state"] == "not_found":
+            results["tripped"].append(
+                (user_id, row["masked"]))
+            try:
+                notify(user_id,
+                       black_trap_alert_card(
+                           row))
+            except Exception:
+                pass
+    return results
+
+
+_BLACK_LAZY_LOCK = threading.Lock()
+_BLACK_LAZY_RUNNING = {"on": False}
+
+
+def black_lazy_tick(now=None):
+    """The Black lazy scheduler — the watch
+    family's pattern: due reminders and trap
+    checks run in a background daemon thread,
+    never blocking the update being handled.
+    Called on boot and on handled updates,
+    alongside ghost_radar_lazy_tick."""
+    try:
+        due = black_reaudit_due(now) or \
+            black_traps_due(now)
+    except Exception:
+        return False
+    if not due:
+        return False
+    with _BLACK_LAZY_LOCK:
+        if _BLACK_LAZY_RUNNING["on"]:
+            return False
+        _BLACK_LAZY_RUNNING["on"] = True
+
+    def _run():
+        try:
+            black_run_due(now=now)
+        finally:
+            with _BLACK_LAZY_LOCK:
+                _BLACK_LAZY_RUNNING["on"] = False
+
+    threading.Thread(target=_run,
+                     daemon=True).start()
+    return True
+
+
+# ---------------------------------------------------------------- black book
+# الكتاب الأسود: the compiled final record —
+# the stored baseline (or the live view), the
+# traps and undying registries, the purge
+# summary and the emergency outline, as one
+# PDF on the v12.43 reportlab stack.
+
+def _black_pdf_render(user_id, view, snap,
+                      traps, deleted, reaudit):
+    """The Black Book bytes. Raises on any
+    stack problem; the caller turns that into
+    an honest error card (the Red pattern)."""
+    from reportlab.lib.enums import TA_CENTER, \
+        TA_RIGHT
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import \
+        ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.platypus import (Paragraph,
+                                    SimpleDocTemplate,
+                                    Spacer)
+    font_path = _pdf_font_path()
+    if not os.path.exists(font_path):
+        raise FileNotFoundError(font_path)
+    if _PDF_FONT_NAME not in \
+            pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(
+            TTFont(_PDF_FONT_NAME, font_path))
+
+    def style(name, size, leading,
+              align=TA_RIGHT, space_after=4):
+        return ParagraphStyle(
+            name, fontName=_PDF_FONT_NAME,
+            fontSize=size, leading=leading,
+            alignment=align,
+            spaceAfter=space_after)
+
+    st_title = style("bt", 20, 30, TA_CENTER, 8)
+    st_h1 = style("bh1", 14.5, 23, TA_RIGHT, 6)
+    st_body = style("bb", 11, 18.5)
+    st_small = style("bs", 9.5, 15.5)
+
+    def P(st, text):
+        return Paragraph(_pdf_shape(text), st)
+
+    story = [
+        P(st_title, "الكتاب الأسود"),
+        P(st_body,
+          "السجلّ المجمّع النهائي لبرنامج "
+          "الأشباح كله — للمالك وحده، "
+          "والمعرّفات مقنّعة في كل سطر، ولا "
+          "قيمة خام في أي صفحة."),
+    ]
+    if snap is not None:
+        counts = snap.get("counts") or {}
+        story.append(P(st_h1, "لقطة الأساس"))
+        story.append(P(
+            st_body,
+            "المصادر: "
+            + "، ".join(snap.get("sources")
+                        or [])
+            + f" · الملفات: "
+              f"{counts.get('files', 0)}"
+            + f" · بريد "
+              f"{counts.get('emails', 0)}"
+            + f" · هواتف "
+              f"{counts.get('phones', 0)}"
+            + f" · معرّفات "
+              f"{counts.get('handles', 0)}"
+            + f" · جلسات "
+              f"{snap.get('sessions_total', 0)}"
+            + " · المدى: "
+            + _black_span_text(
+                snap.get("span"))))
+        for kind, _rk, label in _BLACK_ID_KINDS:
+            entries = (snap.get("ids") or {}
+                       ).get(kind, {})
+            story.append(P(
+                st_body,
+                f"{label} في الأساس: "
+                + ("، ".join(
+                    e["m"] for e in list(
+                        entries.values())[:10])
+                   if entries else "لا شيء")))
+    if view is not None:
+        story.append(P(st_h1, "وقائع الجلسة "
+                              "الحالية"))
+        if view["hub"]:
+            story.append(P(
+                st_body,
+                f"المحور: {view['hub']}"))
+        cred_total = sum(view["cred"].values())
+        story.append(P(
+            st_body,
+            f"أسطر بيانات اعتماد الشكل: "
+            f"{cred_total}"))
+        if view["recovery_emails"]:
+            story.append(P(
+                st_body,
+                "بريد الاسترداد: "
+                + "، ".join(
+                    view["recovery_emails"])))
+        if view["recovery_phones"]:
+            story.append(P(
+                st_body,
+                "هاتف الاسترداد: "
+                + "، ".join(
+                    view["recovery_phones"])))
+    story.append(P(st_h1, "مصائد الهوية"))
+    if traps:
+        for row in traps:
+            story.append(P(
+                st_body,
+                f"• {row['platform']} — "
+                f"{row['masked']} — "
+                + _TRAP_STATE_LABELS.get(
+                    row["state"],
+                    row["state"])))
+    else:
+        story.append(P(st_body,
+                       "لا مصائد مسجّلة."))
+    story.append(P(st_h1, "ما لم يمت"))
+    if deleted:
+        for row in deleted:
+            story.append(P(
+                st_body,
+                f"• @{row['handle']} على "
+                f"{row['platform']} — "
+                + _UNDYING_LABELS.get(
+                    row["last_state"],
+                    row["last_state"])))
+    else:
+        story.append(P(
+            st_body,
+            "لا حسابات معلنة الحذف."))
+    story.append(P(st_h1, "إعادة التدقيق"))
+    if reaudit and reaudit["baseline_json"]:
+        story.append(P(
+            st_body,
+            f"خطّ الأساس محفوظ · التذكير: "
+            + ("مفعّل كل "
+               f"{reaudit['period_days']} "
+               "يوماً" if reaudit["enabled"]
+               else "متوقّف")))
+    else:
+        story.append(P(
+            st_body, "لا خطّ أساس محفوظاً."))
+    story.append(P(st_h1, "خطة الطوارئ — "
+                          "الموجز"))
+    story.append(P(
+        st_body,
+        "١) تأمين المحور من جهاز موثوق "
+        "(كلمة مرور + خطوتين + إنهاء "
+        "الجلسات). ٢) تأمين حلقة الاسترداد. "
+        "٣) تبديل اعتماد الحسابات المرتبطة. "
+        "٤) تجميد وسائل الدفع عند مساس "
+        "مالي. ٥) التوثيق ومراسلة الدعم بهذا "
+        "الكتاب. ٦) فحص الصندوق الأسود ثم "
+        "إعادة التدقيق. النص الكامل: "
+        "/blackemergency"))
+    story.append(Spacer(1, 5 * mm))
+    story.append(P(
+        st_small,
+        "ملاحظة الصدق: جُمع هذا الكتاب "
+        "محلياً من وقائع أرشيفات رفعها "
+        "المالك بنفسه ومن سجلّات مقنّعة "
+        "حفظها بطلباته؛ لا أرشيف ولا قيمة "
+        "خام محفوظة في أي مكان، وغياب بند "
+        "يعني أنه لم يظهر في الوقائع — لا "
+        "أنه غير موجود في العالم."))
+    import io
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf, pagesize=A4, leftMargin=16 * mm,
+        rightMargin=16 * mm, topMargin=15 * mm,
+        bottomMargin=15 * mm,
+        title="الكتاب الأسود",
+        author="Haris AI — CyberSecAgent")
+    doc.build(story)
+    return buf.getvalue()
+
+
+def _black_view_tool(chat_id, user_id, kind):
+    """The view-based Black commands (box /
+    purge / emergency / book): gate first,
+    then the working view when one exists.
+    Box and emergency render their generic
+    form without a view; purge and book are
+    honest that they need facts or stored
+    records."""
+    if not _black_gate(chat_id, user_id):
+        return
+    facts_list = _black_working_facts_list(
+        chat_id)
+    view = black_view(facts_list) \
+        if facts_list else None
+    if kind == "box":
+        send_long(chat_id, black_box_card(view),
+                  MAIN_KB)
+        return
+    if kind == "emergency":
+        send_long(chat_id,
+                  black_emergency_card(view),
+                  MAIN_KB)
+        return
+    if kind == "purge":
+        if view is None:
+            send(chat_id, _BLACK_NO_SESSION,
+                 MAIN_KB)
+            return
+        send_long(chat_id,
+                  black_purge_card(view),
+                  MAIN_KB)
+        return
+    if kind == "book":
+        traps = black_traps_for(user_id)
+        deleted = black_deleted_for(user_id)
+        reaudit = black_reaudit_get(user_id)
+        snap = black_reaudit_baseline_snap(
+            user_id)
+        if view is None and snap is None \
+                and not traps and not deleted:
+            send(chat_id,
+                 "🖤 الكتاب الأسود فارغ بعد: "
+                 "لا خطّ أساس ولا جلسة ولا "
+                 "سجلّات — ارفع أرشيفاً بـ "
+                 "/redarchive أو سجّل مصيدة "
+                 "أو حساباً محذوفاً أولاً.",
+                 MAIN_KB)
+            return
+        try:
+            pdf = _black_pdf_render(
+                user_id, view, snap, traps,
+                deleted, reaudit)
+        except Exception as exc:
+            send(chat_id,
+                 "❌ تعذّر توليد ملف PDF في "
+                 f"بيئة البوت "
+                 f"({type(exc).__name__}) — "
+                 "البطاقات النصية متاحة من "
+                 "/blackghost.", MAIN_KB)
+            return
+        try:
+            send_document(
+                chat_id, "black-book.pdf", pdf,
+                caption="🖤 الكتاب الأسود — "
+                        "للمالك فقط")
+        except Exception as exc:
+            send(chat_id,
+                 f"❌ تعذّر إرسال المستند: "
+                 f"{exc}", MAIN_KB)
+        return
 
 
 # ---------------------------------------------------------------- v12.60
@@ -60655,6 +63067,277 @@ def handle_message(msg):
         _redghost_tool(chat_id, user.get("id"),
                        "report")
         return
+    if text.startswith("/blackghost"):
+        if not _redghost_owner(user.get("id")):
+            send(chat_id, _BLACK_REFUSAL, MAIN_KB)
+        else:
+            send_long(chat_id, BLACKGHOST_HOME,
+                      MAIN_KB)
+        return
+    if text.startswith("/blackmergedone"):
+        if not _black_gate(chat_id,
+                           user.get("id")):
+            return
+        st = STATE.get(chat_id) or {}
+        lst = st.get("facts_list") or []
+        if st.get("step") in (
+                "blackmerge_await_archive",
+                "blackghost_merged") \
+                and len(lst) >= 2:
+            STATE[chat_id] = {
+                "step": "blackghost_merged",
+                "facts_list": lst}
+            send_long(
+                chat_id,
+                black_merge_card(
+                    black_view(lst)), MAIN_KB)
+        elif st.get("step") in (
+                "blackmerge_await_archive",
+                "blackghost_merged"):
+            send(chat_id,
+                 "🖤 الدمج يحتاج أرشيفين على "
+                 "الأقل — أرسل أرشيفاً آخر "
+                 "كمستند، أو ابدأ من جديد بـ "
+                 "/blackmerge.", MAIN_KB)
+        else:
+            send(chat_id,
+                 "🖤 لا دمج مفتوحاً في هذه "
+                 "المحادثة — ابدأ بـ "
+                 "/blackmerge.", MAIN_KB)
+        return
+    if text.startswith("/blackmerge"):
+        if not _black_gate(chat_id,
+                           user.get("id")):
+            return
+        STATE[chat_id] = {
+            "step": "blackmerge_await_archive",
+            "facts_list": []}
+        send(chat_id, BLACKMERGE_PROMPT)
+        return
+    if text.startswith("/blackbox"):
+        _black_view_tool(chat_id,
+                         user.get("id"), "box")
+        return
+    if text.startswith("/blacktrapadd"):
+        if not _black_gate(chat_id,
+                           user.get("id")):
+            return
+        STATE[chat_id] = {
+            "step": "blacktrap_await_input"}
+        send(chat_id, BLACKTRAP_PROMPT)
+        return
+    if text.startswith("/blacktrapcheck"):
+        if not _black_gate(chat_id,
+                           user.get("id")):
+            return
+        send(chat_id, "🪤 جارٍ إعادة قياس "
+                      "مصائد المعرّفات علناً…")
+        try:
+            card = black_trap_check(
+                user.get("id"))
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if text.startswith("/blacktrapdel"):
+        if not _black_gate(chat_id,
+                           user.get("id")):
+            return
+        arg = text[len("/blacktrapdel"):].strip()
+        row = None
+        if arg.isdigit():
+            row = black_trap_delete(
+                user.get("id"), int(arg))
+        if row:
+            send(chat_id,
+                 f"🪤 حُذفت المصيدة: "
+                 f"{row['masked']} "
+                 f"({row['platform']}).", MAIN_KB)
+        else:
+            send(chat_id,
+                 "❌ رقم غير صالح — أرسل "
+                 "/blacktraps لترى القائمة "
+                 "بأرقامها.", MAIN_KB)
+        return
+    if text.startswith("/blacktraps"):
+        if not _black_gate(chat_id,
+                           user.get("id")):
+            return
+        facts_list = \
+            _black_working_facts_list(chat_id)
+        view = black_view(facts_list) \
+            if facts_list else None
+        send_long(
+            chat_id,
+            black_traps_card(user.get("id"),
+                             view=view), MAIN_KB)
+        return
+    if text.startswith("/blackpurge"):
+        _black_view_tool(chat_id,
+                         user.get("id"), "purge")
+        return
+    if text.startswith("/blackundyingadd"):
+        if not _black_gate(chat_id,
+                           user.get("id")):
+            return
+        STATE[chat_id] = {
+            "step": "blackundying_await_input"}
+        send(chat_id, BLACKUNDYING_PROMPT)
+        return
+    if text.startswith("/blackundyingcheck"):
+        if not _black_gate(chat_id,
+                           user.get("id")):
+            return
+        send(chat_id, "⚰️ جارٍ إعادة قياس "
+                      "الحسابات المعلنة "
+                      "الحذف علناً…")
+        try:
+            rows = black_undying_check(
+                user.get("id"))
+            card = black_undying_card(
+                user.get("id"), rows=rows)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال القياس: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if text.startswith("/blackundyingdel"):
+        if not _black_gate(chat_id,
+                           user.get("id")):
+            return
+        arg = text[len("/blackundyingdel"):].strip()
+        row = None
+        if arg.isdigit():
+            row = black_deleted_delete(
+                user.get("id"), int(arg))
+        if row:
+            send(chat_id,
+                 f"⚰️ حُذف سجلّ "
+                 f"@{row['handle']} من «ما لم "
+                 "يمت».", MAIN_KB)
+        else:
+            send(chat_id,
+                 "❌ رقم غير صالح — أرسل "
+                 "/blackundying لترى السجلّ "
+                 "بأرقامه.", MAIN_KB)
+        return
+    if text.startswith("/blackundying"):
+        if not _black_gate(chat_id,
+                           user.get("id")):
+            return
+        send_long(
+            chat_id,
+            black_undying_card(user.get("id")),
+            MAIN_KB)
+        return
+    if text.startswith("/blackbook"):
+        _black_view_tool(chat_id,
+                         user.get("id"), "book")
+        return
+    if text.startswith("/blackemergency"):
+        _black_view_tool(chat_id,
+                         user.get("id"),
+                         "emergency")
+        return
+    if text.startswith("/blackreauditbase"):
+        if not _black_gate(chat_id,
+                           user.get("id")):
+            return
+        facts_list = \
+            _black_working_facts_list(chat_id)
+        if not facts_list:
+            send(chat_id, _BLACK_NO_SESSION,
+                 MAIN_KB)
+            return
+        view = black_view(facts_list)
+        snap = black_reaudit_set_baseline(
+            user.get("id"), view)
+        send_long(
+            chat_id,
+            "🖤 حُفظ خطّ أساس إعادة التدقيق "
+            "من الجلسة الحالية: "
+            f"{snap['counts'].get('files', 0)} "
+            "ملفاً، بريد "
+            f"{snap['counts'].get('emails', 0)}، "
+            "هواتف "
+            f"{snap['counts'].get('phones', 0)}، "
+            "معرّفات "
+            f"{snap['counts'].get('handles', 0)}، "
+            f"جلسات {snap['sessions_total']} — "
+            "المحفوظ تعداد وأقنعة وبصمات فقط، "
+            "لا قيمة خام. فعّل التذكير بـ "
+            "/blackreauditset <7|30|90> أو "
+            "أعد التدقيق يدوياً بـ "
+            "/blackreauditcheck.", MAIN_KB)
+        return
+    if text.startswith("/blackreauditset"):
+        if not _black_gate(chat_id,
+                           user.get("id")):
+            return
+        arg = text[len("/blackreauditset"):].strip()
+        days = int(arg) if arg.isdigit() else None
+        if days not in _BLACK_REAUDIT_PERIODS:
+            send(chat_id,
+                 "❌ المدد المتاحة: 7 أو 30 أو "
+                 "90 يوماً — مثال: "
+                 "/blackreauditset 30.", MAIN_KB)
+            return
+        row = _black_reaudit_row(
+            user.get("id"))
+        row["enabled"] = 1
+        row["period_days"] = days
+        _black_reaudit_save(user.get("id"), row)
+        send(chat_id,
+             f"🖤 فُعّل تذكير إعادة التدقيق "
+             f"كل {days} يوماً — التذكير يأتي "
+             "عند نشاط الخدمة بعد الموعد، "
+             "وإيقافه بـ /blackreauditoff.",
+             MAIN_KB)
+        return
+    if text.startswith("/blackreauditcheck"):
+        if not _black_gate(chat_id,
+                           user.get("id")):
+            return
+        if black_reaudit_baseline_snap(
+                user.get("id")) is None:
+            send(chat_id,
+                 "🖤 لا خطّ أساس محفوظاً بعد — "
+                 "ابنِه بـ /blackreauditbase "
+                 "على جلسة قائمة أولاً.",
+                 MAIN_KB)
+            return
+        STATE[chat_id] = {
+            "step": "blackreaudit_await_archive"}
+        send(chat_id,
+             "🖤 إعادة التدقيق: أرسل ملف "
+             "التصدير الجديد كمستند (حتى "
+             "20MB) — سأحلّله وأقارنه بخطّ "
+             "أساسك المقنّع، والملف يُحذف فور "
+             "التحليل، أو /start للإلغاء.")
+        return
+    if text.startswith("/blackreauditoff"):
+        if not _black_gate(chat_id,
+                           user.get("id")):
+            return
+        row = _black_reaudit_row(
+            user.get("id"))
+        row["enabled"] = 0
+        _black_reaudit_save(user.get("id"), row)
+        send(chat_id,
+             "🖤 أُوقف تذكير إعادة التدقيق — "
+             "خطّ الأساس محفوظ كما هو، "
+             "والتدقيق اليدوي بـ "
+             "/blackreauditcheck متاح دائماً.",
+             MAIN_KB)
+        return
+    if text.startswith("/blackreaudit"):
+        if not _black_gate(chat_id,
+                           user.get("id")):
+            return
+        send_long(
+            chat_id,
+            black_reaudit_card(user.get("id")),
+            MAIN_KB)
+        return
     if text.startswith("/ghosthunt"):
         arg = text[len("/ghosthunt"):].strip()
         if arg:
@@ -63951,6 +66634,28 @@ def handle_message(msg):
             msg, chat_id, user.get("id"), state)
         return
     if state and state["step"] == \
+            "blackmerge_await_archive":
+        blackmerge_archive_step(
+            msg, chat_id, user.get("id"), state)
+        return
+    if state and state["step"] == \
+            "blackreaudit_await_archive":
+        blackreaudit_archive_step(
+            msg, chat_id, user.get("id"), state)
+        return
+    if state and state["step"] == \
+            "blacktrap_await_input":
+        black_trap_text_step(
+            msg, chat_id, user.get("id"), state,
+            text)
+        return
+    if state and state["step"] == \
+            "blackundying_await_input":
+        black_undying_text_step(
+            msg, chat_id, user.get("id"), state,
+            text)
+        return
+    if state and state["step"] == \
             "cloudbuckets_await_target":
         STATE.pop(chat_id, None)
         send(chat_id, "🔎 جارٍ اشتقاق أسماء "
@@ -64750,6 +67455,12 @@ def handle_callback(cb):
         else:
             send_long(chat_id, REDGHOST_HOME,
                       MAIN_KB)
+    elif data == "blackghost_family":
+        if not _redghost_owner(user.get("id")):
+            send(chat_id, _BLACK_REFUSAL, MAIN_KB)
+        else:
+            send_long(chat_id, BLACKGHOST_HOME,
+                      MAIN_KB)
     elif data == "ghosthunt_card":
         STATE[chat_id] = {
             "step": "ghosthunt_await_input"}
@@ -65406,6 +68117,7 @@ def process_update(update):
     ghradar_lazy_tick()
     brandwatch_lazy_tick()
     ghost_radar_lazy_tick()
+    black_lazy_tick()
     if "message" in update:
         handle_message(update["message"])
     elif "callback_query" in update:
@@ -65495,6 +68207,7 @@ def main():
     ghradar_lazy_tick()
     brandwatch_lazy_tick()
     ghost_radar_lazy_tick()
+    black_lazy_tick()
     if not TOKEN and not HELPER:
         raise SystemExit("Set TELEGRAM_BOT_TOKEN or TELEGRAM_API_HELPER (see .env.example)")
     if not ADMIN_ID:
