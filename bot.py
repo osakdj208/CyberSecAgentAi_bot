@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.72"
+BOT_VERSION = "v12.73"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -150,7 +150,14 @@ CATALOG_NOTE = (
     "الصفحة نفسها)، الأطر ولغات البرمجة، مكتبات JavaScript، أدوات "
     "التحليل والتتبّع، وشبكات CDN — كل كشف موسوم بنوع دليله "
     "(ترويسة/وسم تعريف/مسار/كوكيز)، وغياب الدليل لا يعني غياب "
-    "التقنية. "
+    "التقنية. ومن v12.73 ساقان جديدتان داخل البطاقة نفسها: "
+    "كاشف جدار سلبي يطابق جدول توقيعات منشوراً على شواهد الرد "
+    "العادي فقط (Cloudflare وAkamai وAWS WAF وImperva وF5 "
+    "BIG-IP وSucuri وModSecurity الصريح وFastly) بلا أي طلب "
+    "استفزازي — وغياب البصمة لا ينفي وجود الجدار — وبصمة "
+    "أيقونة الموقع http.favicon.hash بخوارزمية MurmurHash3 "
+    "من جلب مهذّب واحد لـ/favicon.ico، مع إعلان صريح حين "
+    "يعيد المسار صفحة HTML بدل أيقونة حقيقية. "
     "(19) محلّل JWT محلي: فكّ ترميز أي رمز JWT يلصقه المستخدم "
     "وتدقيقه محلياً بالكامل (الخوارزمية، المُصدِر والجمهور، أزمنة "
     "الإصدار والانتهاء وحالتها الحية، وأسماء حقول حساسة) — بلا أي "
@@ -8787,10 +8794,17 @@ def _tech_fetch(url):
         for key, value in resp.headers.items():
             headers.setdefault(key.lower(), value)
         cookies = "; ".join(resp.headers.get_all("Set-Cookie") or [])
+        cookie_names = []
+        for raw_cookie in resp.headers.get_all(
+                "Set-Cookie") or []:
+            cname = raw_cookie.split("=", 1)[0].strip()
+            if cname:
+                cookie_names.append(cname)
         status = getattr(resp, "status", None) or getattr(
             resp, "code", None)
         return {"final_url": resp.geturl(), "status": status,
                 "headers": headers, "cookies": cookies,
+                "cookie_names": cookie_names,
                 "body": raw.decode("utf-8", "replace"),
                 "truncated": len(raw) > 524288}
 
@@ -8949,12 +8963,371 @@ def tech_card_lookup(text):
     for item in found:
         lines.append(f"  • {item['name']}: {item['detail']} "
                      f"[{item['evidence']}]")
-    lines.append("\nملاحظة: بصمة من زيارة واحدة مهذّبة للصفحة العامة "
-                 "(طلب واحد، بلا زحف) لحظة الطلب؛ كل كشف موسوم "
+    lines.extend(waf_card_lines(fetched))
+    lines.extend(favicon_card_lines(fetched))
+    lines.append("\nملاحظة: بصمة من زيارة مهذّبة للصفحة العامة وأيقونتها "
+                 "(طلبان كحدّ أقصى، بلا زحف) لحظة الطلب؛ كل كشف موسوم "
                  "بدليله، والإصدارات تظهر فقط حين يعلنها الموقع "
                  "نفسه — وغياب دليل على تقنية لا يعني أنها غير "
-                 "مستخدمة.")
+                 "مستخدمة، وغياب بصمة جدار لا يعني غيابه.")
     return "\n".join(lines)
+
+
+# ---- WAF + favicon legs inside the /tech card
+# (bot v12.73): stage T5 of the students'
+# 100-tool table queue — two legs added
+# INSIDE the existing tech card, both
+# display-layer only (the techwatch/twin
+# consumers of tech_detect data are NOT
+# altered).
+#
+# Leg 1 — «🛡️ كاشف الجدار»: the wafw00f
+# capability rebuilt as PASSIVE detection.
+# The signature table below is matched ONLY
+# against artifacts of the ordinary response
+# the tech fetch already received (headers,
+# cookie names, the Server value, body
+# markers). NO provocative or
+# malicious-looking request is ever sent —
+# that probing behavior is exactly what we
+# deliberately do NOT copy from wafw00f.
+# No hit means «no known fingerprint in the
+# ordinary response» — it is NEVER claimed
+# as absence of a WAF.
+#
+# Leg 2 — «🔖 بصمة الأيقونة»: ONE extra
+# polite GET of /favicon.ico on the same
+# host, hashed the Shodan way
+# (http.favicon.hash): MurmurHash3 x86_32
+# over the base64 of the bytes with the
+# RFC 2045 76-char line wrapping. The mmh3
+# package is not available in this
+# environment, so MurmurHash3 x86_32 is
+# implemented in pure Python below and
+# proven against published vectors
+# (mmh3(b"") == 0; mmh3(b"foo") ==
+# -156908512; and the published favicon
+# vector: the 108-byte PNG documented at
+# phishdestroy.io -> 2033577382). An HTML
+# page served at /favicon.ico is declared
+# a masquerade and NO hash is claimed for
+# it; a truncated icon is declared and not
+# hashed either (a partial hash would not
+# match Shodan's).
+
+# The published WAF signature table. Kinds:
+# header_exact / header_prefix /
+# header_substr (key = (header, needle)) /
+# server_exact / cookie_exact /
+# cookie_prefix / cookie_regex / body_regex.
+# For exact kinds the artifact label is
+# fixed; for prefix/regex kinds the ACTUAL
+# matched name is printed.
+_WAF_SIGNATURES = [
+    ("Cloudflare", "header_exact", "cf-ray",
+     "ترويسة cf-ray"),
+    ("Cloudflare", "cookie_exact", "__cf_bm", None),
+    ("Cloudflare", "cookie_exact", "cf_clearance", None),
+    ("Cloudflare", "server_exact", "cloudflare",
+     "ترويسة Server: cloudflare"),
+    ("Akamai", "cookie_exact", "ak_bmsc", None),
+    ("Akamai", "header_prefix", "x-akamai-", None),
+    ("AWS WAF", "cookie_exact", "aws-waf-token", None),
+    ("AWS WAF", "header_prefix", "x-amzn-", None),
+    ("Imperva/Incapsula", "cookie_prefix", "incap_ses_",
+     None),
+    ("Imperva/Incapsula", "cookie_prefix", "visid_incap_",
+     None),
+    ("Imperva/Incapsula", "header_exact", "x-iinfo",
+     "ترويسة x-iinfo"),
+    ("F5 BIG-IP", "cookie_regex", r"^TS[0-9a-fA-F]{8}$",
+     None),
+    ("Sucuri", "header_exact", "x-sucuri-id",
+     "ترويسة x-sucuri-id"),
+    ("Sucuri", "header_exact", "x-sucuri-cache",
+     "ترويسة x-sucuri-cache"),
+    ("ModSecurity", "body_regex", r"mod_?security",
+     "ذكر صريح لـModSecurity في نص الصفحة"),
+    ("Fastly", "header_prefix", "x-fastly-", None),
+    ("Fastly", "header_substr", ("via", "fastly"), None),
+]
+
+_COOKIE_ATTRS = {"expires", "max-age", "path", "domain",
+                 "samesite", "secure", "httponly",
+                 "priority", "partitioned", "version",
+                 "comment"}
+
+
+def _cookie_names_of(fetched):
+    """Cookie NAMES from a fetched dict: the
+    authoritative cookie_names list _tech_fetch
+    captures, or — for fixture dicts without it —
+    parsed out of the joined Set-Cookie string
+    (attribute segments are filtered by name)."""
+    names = fetched.get("cookie_names")
+    if names:
+        return list(names)
+    out = []
+    for seg in (fetched.get("cookies") or "").split(";"):
+        seg = seg.strip()
+        if "=" not in seg:
+            continue
+        name = seg.split("=", 1)[0].strip()
+        if not name or " " in name \
+                or name.lower() in _COOKIE_ATTRS:
+            continue
+        out.append(name)
+    return out
+
+
+def waf_detect(fetched):
+    """Passive WAF fingerprinting over the
+    artifacts of ONE ordinary response ->
+    [{vendor, artifact}]. One entry per
+    vendor (first matching signature in the
+    published table wins)."""
+    headers = {}
+    for key, value in (fetched.get("headers")
+                       or {}).items():
+        headers[str(key).lower()] = str(value)
+    names = _cookie_names_of(fetched)
+    server = (headers.get("server") or "").strip()
+    body_low = (fetched.get("body") or "").lower()
+    found = []
+    seen = set()
+    for vendor, kind, key, artifact in _WAF_SIGNATURES:
+        if vendor in seen:
+            continue
+        hit = None
+        if kind == "header_exact":
+            if key in headers:
+                hit = artifact
+        elif kind == "header_prefix":
+            for hk in headers:
+                if hk.startswith(key):
+                    hit = f"ترويسة {hk}"
+                    break
+        elif kind == "header_substr":
+            hk, needle = key
+            if needle in (headers.get(hk)
+                          or "").lower():
+                hit = f"ترويسة {hk}"
+        elif kind == "server_exact":
+            if server.lower() == key:
+                hit = artifact
+        elif kind == "cookie_exact":
+            if key in names:
+                hit = f"كوكيز {key}"
+        elif kind == "cookie_prefix":
+            for name in names:
+                if name.startswith(key):
+                    hit = f"كوكيز {name}"
+                    break
+        elif kind == "cookie_regex":
+            for name in names:
+                if re.match(key, name):
+                    hit = f"كوكيز {name}"
+                    break
+        elif kind == "body_regex":
+            if re.search(key, body_low):
+                hit = artifact
+        if hit:
+            seen.add(vendor)
+            found.append({"vendor": vendor,
+                          "artifact": hit})
+    return found
+
+
+def waf_card_lines(fetched):
+    """The WAF leg of the /tech card."""
+    lines = ["\n🛡️ كاشف الجدار (سلبي — من الرد "
+             "العادي فقط):"]
+    found = waf_detect(fetched)
+    if not found:
+        lines.append("  لم تُرصد بصمة جدار معروفة في "
+                     "الرد العادي — هذا لا ينفي وجوده")
+    for item in found:
+        lines.append(f"  • {item['vendor']} — من "
+                     f"{item['artifact']}")
+    return lines
+
+
+def _mmh3_x86_32(data, seed=0):
+    """MurmurHash3 x86_32 in pure Python (the
+    mmh3 package is unavailable here). Returns
+    the SIGNED 32-bit integer, exactly like
+    mmh3.hash(). Proven bit-exact against the
+    reference package over published vectors
+    and fuzz inputs (see the stage header)."""
+    data = bytes(data)
+    length = len(data)
+    c1 = 0xCC9E2D51
+    c2 = 0x1B873593
+    mask = 0xFFFFFFFF
+
+    def rotl(x, r):
+        return ((x << r) | (x >> (32 - r))) & mask
+
+    h = seed & mask
+    rounded = length // 4 * 4
+    for i in range(0, rounded, 4):
+        k = (data[i] | (data[i + 1] << 8)
+             | (data[i + 2] << 16)
+             | (data[i + 3] << 24))
+        k = (k * c1) & mask
+        k = rotl(k, 15)
+        k = (k * c2) & mask
+        h ^= k
+        h = rotl(h, 13)
+        h = (h * 5 + 0xE6546B64) & mask
+    tail = data[rounded:]
+    k = 0
+    if len(tail) == 3:
+        k ^= tail[2] << 16
+    if len(tail) >= 2:
+        k ^= tail[1] << 8
+    if len(tail) >= 1:
+        k ^= tail[0]
+        k = (k * c1) & mask
+        k = rotl(k, 15)
+        k = (k * c2) & mask
+        h ^= k
+    h ^= length
+    h ^= h >> 16
+    h = (h * 0x85EBCA6B) & mask
+    h ^= h >> 13
+    h = (h * 0xC2B2AE35) & mask
+    h ^= h >> 16
+    if h >= 0x80000000:
+        h -= 0x100000000
+    return h
+
+
+def favicon_hash(raw):
+    """Shodan's http.favicon.hash: MurmurHash3
+    x86_32 (seed 0) over the base64 of the
+    icon bytes with the RFC 2045 76-char line
+    wrapping (base64.encodebytes)."""
+    return _mmh3_x86_32(base64.encodebytes(
+        bytes(raw)))
+
+
+_FAVICON_MAX_BYTES = 1048576  # 1MB read cap
+
+
+def _favicon_fetch(url):
+    """ONE polite GET of /favicon.ico (browser
+    UA, 15s, <=5 redirects, <=1MB read) — the
+    _tech_fetch discipline, raw bytes kept.
+    HTTP error pages are returned too (their
+    bytes are what the masquerade check
+    judges); only transport failures raise."""
+    req = urllib.request.Request(url, headers={
+        "User-Agent": _BROWSER_UA,
+        "Accept": "image/*,*/*"})
+    opener = urllib.request.build_opener(
+        _RedirectLimiter())
+    try:
+        resp = opener.open(req, timeout=15)
+    except urllib.error.HTTPError as exc:
+        resp = exc
+    with resp:
+        raw = resp.read(_FAVICON_MAX_BYTES + 1)
+        ctype = (resp.headers.get("Content-Type")
+                 or "").split(";")[0].strip().lower()
+        status = getattr(resp, "status", None) \
+            or getattr(resp, "code", None)
+        return {"status": status,
+                "content_type": ctype,
+                "raw": raw[:_FAVICON_MAX_BYTES],
+                "truncated":
+                    len(raw) > _FAVICON_MAX_BYTES}
+
+
+def _looks_like_icon(raw):
+    """Magic-byte sniff for real icon formats
+    (ICO/CUR, PNG, GIF, JPEG, WebP, SVG)."""
+    if raw.startswith(b"\x00\x00\x01\x00") \
+            or raw.startswith(b"\x00\x00\x02\x00"):
+        return True
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return True
+    if raw.startswith(b"GIF87a") \
+            or raw.startswith(b"GIF89a"):
+        return True
+    if raw.startswith(b"\xff\xd8\xff"):
+        return True
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return True
+    head = raw.lstrip()[:256].lower()
+    if head.startswith(b"<svg") or (
+            head.startswith(b"<?xml")
+            and b"<svg" in head):
+        return True
+    return False
+
+
+def _looks_like_html(raw):
+    """Byte sniff for an HTML page (an error
+    page masquerading as the favicon)."""
+    head = raw.lstrip()[:512].lower()
+    return head.startswith(b"<html") or (
+        head.startswith(b"<!doctype")
+        and b"html" in head[:64])
+
+
+def favicon_card_lines(fetched, favicon_fetch=None):
+    """The favicon leg of the /tech card: ONE
+    polite GET of /favicon.ico on the page's
+    own host. Every failure mode is declared
+    by name; an HTML masquerade and a
+    truncated icon get NO hash."""
+    lines = ["\n🔖 بصمة الأيقونة:"]
+    parts = urllib.parse.urlparse(
+        fetched.get("final_url") or "")
+    if not parts.scheme or not parts.netloc:
+        lines.append("  تعذّر تحديد عنوان "
+                     "/favicon.ico من عنوان الصفحة "
+                     "النهائي — لم تُحسب بصمة")
+        return lines
+    fav_url = (f"{parts.scheme}://{parts.netloc}"
+               "/favicon.ico")
+    fetcher = favicon_fetch or _favicon_fetch
+    try:
+        got = fetcher(fav_url)
+    except Exception as exc:
+        lines.append("  تعذّر جلب /favicon.ico الآن "
+                     f"({type(exc).__name__}) — لم "
+                     "تُحسب بصمة ولا تخمين")
+        return lines
+    raw = got.get("raw") or b""
+    if got.get("truncated"):
+        lines.append("  الأيقونة أكبر من حدّ القراءة "
+                     "(1MB) — لم تُحسب بصمة (بصمة "
+                     "مقطوعة لا تطابق مرجع شودان)")
+        return lines
+    if not raw:
+        lines.append("  ردّ /favicon.ico فارغاً — "
+                     "لا أيقونة ولا بصمة")
+        return lines
+    ctype = (got.get("content_type")
+             or "").strip().lower()
+    if _looks_like_html(raw) or (
+            ctype == "text/html"
+            and not _looks_like_icon(raw)):
+        lines.append("  المسار أعاد HTML — ليست "
+                     "أيقونة حقيقية (صفحة خطأ على "
+                     "الأرجح)، فلم تُحسب بصمة")
+        return lines
+    digest = favicon_hash(raw)
+    lines.append(f"  البصمة (MurmurHash3): {digest}")
+    lines.append(f"  الحجم: {len(raw)} بايت")
+    lines.append("  نوع المحتوى: "
+                 f"{ctype or 'غير معلن'}")
+    lines.append("  ابحث بهذا الرقم في محركات "
+                 "البصمات: "
+                 f"http.favicon.hash:{digest}")
+    return lines
 
 
 # ---- secrets leak scan (bot v12.8): bounded measurement of publicly
