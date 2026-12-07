@@ -632,7 +632,7 @@ class TestTwinHandlers(unittest.TestCase):
                          "twin_await_name")
 
     def test_catalog_and_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.64")
+        self.assertEqual(bot.BOT_VERSION, "v12.65")
         self.assertIn("(58) توأم الهدف",
                       bot.CATALOG_NOTE)
         flat = [btn["callback_data"] for row in
