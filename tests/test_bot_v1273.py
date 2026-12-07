@@ -397,7 +397,7 @@ class TestWiring(unittest.TestCase):
 
     def test_version_and_catalog(self):
         self.assertEqual(bot.BOT_VERSION,
-                         "v12.97")
+                         "v12.98")
         self.assertIn("كاشف جدار",
                       bot.CATALOG_NOTE)
         self.assertIn("http.favicon.hash",
