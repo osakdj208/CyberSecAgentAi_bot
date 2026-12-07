@@ -772,7 +772,7 @@ class WiringTest(unittest.TestCase):
 
     def test_version(self):
         self.assertEqual(bot.BOT_VERSION,
-                         "v12.97")
+                         "v12.98")
 
     def test_catalog_item(self):
         self.assertIn(
