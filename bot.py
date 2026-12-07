@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.94"
+BOT_VERSION = "v12.95"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -2006,6 +2006,71 @@ CATALOG_NOTE = (
     "سطر والفائض معدود، وكل "
     "مصدر معلن بحالته المستقلة. "
     "لا يُخزَّن شيء. "
+    "(95) التدقيق العميق لأمن البريد — "
+    "الشقيق الأعمق لقراءة وضع البريد "
+    "الأساسية: يحلّل سجلات بريد نطاق "
+    "واحد تحليلاً كاملاً ويحسب كل حكم "
+    "من نص السجل نفسه بقواعد منشورة، "
+    "من سجلات DNS العامة عبر DoH وملف "
+    "سياسة منشور واحد. SPF: عدّ "
+    "استعلامات DNS وفق RFC 7208 "
+    "(كل include وa وmx وptr وexists "
+    "وredirect خطوة)، وأهداف التضمين "
+    "والتحويل تُحلّ مستوى واحداً فقط "
+    "بسقف معلن وحارس حلقات (كل هدف "
+    "فريد يُجلب مرة واحدة، وتكراره أو "
+    "مساواته النطاقَ تُعلَّم حلقة "
+    "وتضيف صفراً)، وهدف فشل حلّه أو "
+    "بلا سجل SPF وحيد يُعلن وخطوته "
+    "وحدها تُعدّ؛ فوق 10 = 🔴 "
+    "PermError عند المستقبِلين، "
+    "والإنهاء -all صارم ✅ و~all "
+    "متوسط 🟡 و?all أو +all أو غياب "
+    "all ضعيف 🟠، وسجلا SPF أو أكثر "
+    "🔴. DMARC: السياسة p= (none "
+    "مراقبة 🟠 وquarantine 🟡 "
+    "وreject ✅) وsp= للنطاقات "
+    "الفرعية وpct= (أقل من 100 "
+    "ملاحظة 🟡) وحضور rua=/ruf= "
+    "ومحاذاة aspf=/adkim= (مرنة r "
+    "أو صارمة s)، وسجلات متعددة 🔴. "
+    "DKIM: قائمة منشورة من 17 محدّداً "
+    "شائعاً (default وgoogle "
+    "وselector1 وselector2 وs1 وs2 "
+    "وk1 وk2 وdkim وmail وsmtp "
+    "وmandrill وamazonses "
+    "وeverlytick وspf وkey1 وkey2) "
+    "تُستعلم عند "
+    "<محدّد>._domainkey.<النطاق>، "
+    "والموجود ما حمل سجل v=DKIM1، "
+    "وحجم المفتاح يُقدَّر من طول "
+    "حقل p= بعد فكّ ترميزه بجدول "
+    "منشور (مفاتيح RSA بصيغتها "
+    "المنشورة: ~162 بايت ≈ 1024 بت "
+    "و~294 ≈ 2048 و~422 ≈ 3072 "
+    "و~550 ≈ 4096، بهامش 28 بايت، "
+    "وإلا يُطبع طول البايتات نفسه؛ "
+    "وk=ed25519 يُطبع Ed25519)، "
+    "وp= الفارغ مفتاح مُبطَل؛ ولا "
+    "موجود = «لا محدّدات معروفة في "
+    "القائمة المنشورة — لا يعني "
+    "غياب DKIM». MTA-STS: سجل "
+    "_mta-sts وملف السياسة المنشور "
+    "على https://mta-sts.<النطاق>"
+    "/.well-known/mta-sts.txt بجلب "
+    "مهذب واحد (الوضع mode: "
+    "enforce ✅ وtesting 🟡 وnone "
+    "🟡، وmax_age وأسطر mx "
+    "المعلنة)، وسجل موجود وملفه "
+    "متعذّر الجلب تناقض 🟠 معلن. "
+    "TLS-RPT: سجل _smtp._tls وحضور "
+    "rua=. BIMI: سجل default._bimi "
+    "وعلما الحضور l= (الشعار) وa= "
+    "(شهادة العلامة). كل عائلة "
+    "بحالتها المستقلة: موجود / غير "
+    "موجود / تعذّر التحقق — وفشل "
+    "الاستعلام لا يُقرأ غياباً "
+    "أبداً. لا يُخزَّن شيء. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -3790,6 +3855,7 @@ MAIN_KB = kb([
     [("🚪 تعداد سطح المصادقة", "authsurface_card"),
      ("📜 سياسة كلمات المرور المعلنة", "pwpolicy_card")],
     [("🗺️ التعداد الكامل لسطح API", "apifull_card")],
+    [("📧 التدقيق العميق للبريد", "maildeep_card")],
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
@@ -41341,6 +41407,918 @@ def apifull_card_lookup(text, fetch=None,
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.95
+# «📧 التدقيق العميق لأمن البريد» (/maildeep)
+# (bot v12.95): mega-list stage G5a — the DEEP
+# mail-security audit of one domain, the
+# stronger sibling of the basic posture read
+# (email_audit_data, which reports SPF/DMARC
+# presence with a one-word verdict). This tool
+# measures what the basic read does not: it
+# PARSES every record and computes its verdict
+# from the record text itself, by the published
+# rules below. Inputs are public DNS records
+# only (via the codebase's DoH machinery) plus
+# ONE published policy file (the MTA-STS policy
+# the domain itself serves over HTTPS). Every
+# family carries its own state — موجود /
+# غير موجود / تعذّر التحقق — and a failed
+# lookup is NEVER read as absence: «غير موجود»
+# is printed only when the query succeeded and
+# answered empty. Nothing is stored.
+#
+# SPF (RFC 7208): the record's terms are
+# parsed; the DNS-lookup count is computed as
+# the RFC's §4.6.4 count — every include, a,
+# mx, ptr and exists mechanism and every
+# redirect modifier counts once. Include and
+# redirect targets are resolved ONE level deep
+# (published recursion cap): a target's own
+# lookup-causing terms are added to the count,
+# but ITS includes are counted as terms only
+# and never fetched. Each unique target is
+# fetched at most once (a repeat or a target
+# equal to the audited domain is flagged as a
+# loop and adds nothing further); a target
+# whose lookup fails, or that carries no
+# single SPF record, is declared unresolved —
+# its include term still counts. A count over
+# 10 is 🔴 (receivers answer PermError). The
+# closing «all» decides the strength: -all
+# ✅ صارم, ~all 🟡 متوسط, ?all / +all / no
+# «all» at all 🟠 ضعيف. More than one SPF
+# record at the domain is 🔴 (the RFC forbids
+# it; evaluators may fail the check).
+#
+# DMARC (RFC 7489): the tags are parsed —
+# p= (none 🟠 مراقبة فقط / quarantine 🟡 /
+# reject ✅), sp= for subdomains when
+# present, pct<100 🟡 (the policy does not
+# cover every message), rua=/ruf= presence
+# (reporting on or off, 🔵), aspf=/adkim=
+# alignment modes (r relaxed, the default, /
+# s strict, 🔵). More than one DMARC record
+# is 🔴 (the RFC says receivers ignore them
+# all then).
+#
+# DKIM: a published list of 17 common
+# selectors is queried at
+# <sel>._domainkey.<domain>; a selector counts
+# as found when its answer carries a v=DKIM1
+# record. For a found key the p= field is
+# base64-decoded and the key size estimated
+# from the decoded length by the published
+# table (RSA public keys in their published
+# DER form run ~162 bytes for 1024 bits, ~294
+# for 2048, ~422 for 3072, ~550 for 4096; the
+# nearest size within 28 bytes is printed,
+# otherwise the byte length itself; k=
+# ed25519 prints as Ed25519). An emptied p=
+# is a revoked key and prints as such. No
+# selector found prints «لا محدّدات معروفة
+# في القائمة المنشورة — لا يعني غياب DKIM».
+#
+# MTA-STS (RFC 8461): the _mta-sts TXT
+# presence, plus the policy file at
+# https://mta-sts.<domain>/.well-known/
+# mta-sts.txt fetched once with the polite
+# fetcher — mode (enforce ✅ / testing 🟡 /
+# none 🟡), max_age, and the declared mx
+# lines. A TXT record whose policy file
+# cannot be fetched is a declared
+# inconsistency 🟠. TLS-RPT (RFC 8460): the
+# _smtp._tls record + its rua. BIMI: the
+# default._bimi record + the l= (logo) and
+# a= (assertion) presence flags.
+
+_MD_DKIM_SELECTORS = (
+    "default", "google", "selector1", "selector2",
+    "s1", "s2", "k1", "k2", "dkim", "mail",
+    "smtp", "mandrill", "amazonses", "everlytick",
+    "spf", "key1", "key2")
+
+_MD_SPF_LOOKUP_KINDS = ("include", "a", "mx",
+                        "ptr", "exists", "redirect")
+
+# RSA public-key DER length (bytes) -> bits,
+# the published estimation table.
+_MD_RSA_KEY_SIZES = ((162, 1024), (294, 2048),
+                     (422, 3072), (550, 4096))
+_MD_RSA_SIZE_TOLERANCE = 28
+
+MAILDEEP_PROMPT = (
+    "📧 التدقيق العميق لأمن البريد: أرسل اسم "
+    "نطاق (مثال: example.com)، وسأحلّل سجلات "
+    "بريده العامة تحليلاً عميقاً: SPF بعدّ "
+    "استعلامات DNS وفق RFC 7208 وحلّ سلاسل "
+    "التضمين، وDMARC بسياساته ومحاذاته "
+    "وتقاريره، ومحدّدات DKIM الشائعة مع أحجام "
+    "مفاتيحها، وMTA-STS بملف سياسته المنشور، "
+    "وTLS-RPT وBIMI. كل حكم محسوب من نص "
+    "السجل نفسه، وفشل أي استعلام يُعلن "
+    "«تعذّر التحقق» ولا يُقرأ غياباً أبداً. "
+    "لا يُخزَّن شيء.")
+
+
+def maildeep_parse_target(text):
+    """A validated domain via the codebase's own
+    validate_host (IP literals are refused with
+    its message — they belong to the IP flow)."""
+    return validate_host((text or "").strip())
+
+
+def _md_parse_tags(record):
+    """A «tag=value; tag=value» record (DMARC /
+    DKIM / TLS-RPT / BIMI shape) -> {tag: value}
+    with tags lowercased and values stripped."""
+    tags = {}
+    for part in (record or "").split(";"):
+        if "=" in part:
+            key, value = part.split("=", 1)
+            key = key.strip().lower()
+            if key:
+                tags[key] = value.strip()
+    return tags
+
+
+# ------------------------------------------------ SPF
+
+def _md_spf_lookup_terms(record):
+    """The lookup-causing terms of one SPF
+    record -> [(kind, target)] in record order:
+    include/a/mx/ptr/exists mechanisms and the
+    redirect modifier (RFC 7208 §4.6.4). The
+    target is the include/redirect domain (or
+    None); ip4/ip6/exp/all never appear."""
+    terms = []
+    for raw in (record or "").split()[1:]:
+        core = raw.strip().lower().lstrip("+-~?")
+        if not core:
+            continue
+        if core.startswith("include:"):
+            terms.append(("include",
+                          core[len("include:"):]))
+        elif core.startswith("redirect="):
+            terms.append(("redirect",
+                          core[len("redirect="):]))
+        elif core.startswith("exists:"):
+            terms.append(("exists", None))
+        elif core == "a" or core.startswith(
+                ("a:", "a/")):
+            terms.append(("a", None))
+        elif core == "mx" or core.startswith(
+                ("mx:", "mx/")):
+            terms.append(("mx", None))
+        elif core == "ptr" or core.startswith(
+                "ptr:"):
+            terms.append(("ptr", None))
+    return terms
+
+
+def _md_spf_all_qualifier(record):
+    """The closing «all» mechanism's qualifier
+    as written ('-all', '~all', '?all', '+all'
+    or bare 'all'), or None when the record has
+    no «all» mechanism at all."""
+    for raw in (record or "").split()[1:]:
+        core = raw.strip().lower()
+        if core in ("all", "+all", "-all",
+                    "~all", "?all"):
+            return core
+    return None
+
+
+def maildeep_spf_count(domain, record, doh_txt):
+    """The RFC 7208 DNS-lookup count of one SPF
+    record, per the published rules in the
+    section header: the record's own
+    lookup-causing terms, plus — for each
+    unique include/redirect target, fetched
+    ONE level deep — the target record's own
+    lookup-causing terms. Returns {count, own,
+    contributions [(target, terms)], loops,
+    unresolved [(target, why)]}."""
+    own_terms = _md_spf_lookup_terms(record)
+    count = len(own_terms)
+    visited = {(domain or "").rstrip(
+        ".").lower()}
+    contributions, loops, unresolved = [], [], []
+    for kind, target in own_terms:
+        if kind not in ("include", "redirect") \
+                or not target:
+            continue
+        tgt = target.rstrip(".").lower()
+        if "%" in tgt:
+            unresolved.append((tgt, "macro"))
+            continue
+        if tgt in visited:
+            loops.append(tgt)
+            continue
+        visited.add(tgt)
+        txt = doh_txt(tgt)
+        if txt is None:
+            unresolved.append((tgt, "failed"))
+            continue
+        recs = [t for t in txt
+                if t.lower().startswith("v=spf1")]
+        if len(recs) != 1:
+            unresolved.append(
+                (tgt, "none" if not recs
+                 else "multi"))
+            continue
+        nested = len(_md_spf_lookup_terms(
+            recs[0]))
+        count += nested
+        contributions.append((tgt, nested))
+    return {"count": count, "own": len(own_terms),
+            "contributions": contributions,
+            "loops": loops,
+            "unresolved": unresolved}
+
+
+def maildeep_spf(domain, doh_txt):
+    """The deep SPF section -> {state, ...}:
+    unknown (lookup failed) / absent / present
+    with the record, its lookup count and its
+    verdict (multiple / over / strict / soft /
+    weak)."""
+    txt = doh_txt(domain)
+    if txt is None:
+        return {"state": "unknown"}
+    recs = [t for t in txt
+            if t.lower().startswith("v=spf1")]
+    if not recs:
+        return {"state": "absent"}
+    if len(recs) > 1:
+        return {"state": "present",
+                "multiple": True,
+                "records": len(recs),
+                "record": recs[0]}
+    record = recs[0]
+    cnt = maildeep_spf_count(domain, record,
+                             doh_txt)
+    qual = _md_spf_all_qualifier(record)
+    if cnt["count"] > 10:
+        verdict = "over"
+    elif qual == "-all":
+        verdict = "strict"
+    elif qual == "~all":
+        verdict = "soft"
+    else:
+        verdict = "weak"
+    return {"state": "present", "multiple": False,
+            "record": record, "count": cnt,
+            "qualifier": qual, "verdict": verdict}
+
+
+# ------------------------------------------------ DMARC
+
+def maildeep_dmarc(domain, doh_txt):
+    """The deep DMARC section -> {state, ...}:
+    the parsed tags (p, sp, pct, rua/ruf
+    presence, aspf/adkim) and the policy
+    verdict."""
+    txt = doh_txt(f"_dmarc.{domain}")
+    if txt is None:
+        return {"state": "unknown"}
+    recs = [t for t in txt
+            if "v=dmarc1" in t.lower().replace(
+                " ", "")]
+    if not recs:
+        return {"state": "absent"}
+    record = recs[0]
+    tags = _md_parse_tags(record)
+    policy = (tags.get("p") or "").lower()
+    pct = tags.get("pct")
+    try:
+        pct = int(pct) if pct is not None \
+            else None
+    except (TypeError, ValueError):
+        pct = None
+    return {"state": "present",
+            "multiple": len(recs) > 1,
+            "record": record,
+            "policy": policy or None,
+            "sub_policy": (tags.get("sp")
+                           or "").lower() or None,
+            "pct": pct,
+            "rua": bool(tags.get("rua")),
+            "ruf": bool(tags.get("ruf")),
+            "aspf": (tags.get("aspf")
+                     or "r").lower(),
+            "adkim": (tags.get("adkim")
+                      or "r").lower()}
+
+
+# ------------------------------------------------ DKIM
+
+def _md_dkim_key_info(record):
+    """Key facts of one DKIM record: the key
+    type, the size estimate from the decoded
+    p= length (the published table), or the
+    revoked state of an emptied p=."""
+    tags = _md_parse_tags(record)
+    p = tags.get("p")
+    if p is not None and not p.strip():
+        return {"revoked": True}
+    if p is None:
+        return {"revoked": False, "key": None}
+    ktype = (tags.get("k") or "rsa").lower()
+    try:
+        raw = base64.b64decode(
+            re.sub(r"\s+", "", p), validate=True)
+    except Exception:
+        return {"revoked": False, "key": None,
+                "unparsed": True}
+    n = len(raw)
+    if ktype == "ed25519":
+        return {"revoked": False,
+                "key": "Ed25519", "bytes": n}
+    best = min(_MD_RSA_KEY_SIZES,
+               key=lambda kv: abs(kv[0] - n))
+    if abs(best[0] - n) <= _MD_RSA_SIZE_TOLERANCE:
+        return {"revoked": False,
+                "key": f"RSA ~{best[1]} بت",
+                "bytes": n}
+    return {"revoked": False,
+            "key": f"RSA ({n} بايت مشفّرة)",
+            "bytes": n}
+
+
+def maildeep_dkim(domain, doh_txt):
+    """The DKIM selector census over the
+    published selector list -> {state, found
+    [{selector, key info}], checked, failed}:
+    present when at least one selector carries
+    a v=DKIM1 record; absent when every query
+    answered and none did; unknown when every
+    query failed."""
+    found, failed = [], 0
+    for sel in _MD_DKIM_SELECTORS:
+        recs = doh_txt(f"{sel}._domainkey."
+                       f"{domain}")
+        if recs is None:
+            failed += 1
+            continue
+        for rec in recs:
+            if "v=dkim1" in rec.lower().replace(
+                    " ", ""):
+                info = {"selector": sel}
+                info.update(_md_dkim_key_info(
+                    rec))
+                found.append(info)
+                break
+    checked = len(_MD_DKIM_SELECTORS)
+    if found:
+        state = "present"
+    elif failed >= checked:
+        state = "unknown"
+    else:
+        state = "absent"
+    return {"state": state, "found": found,
+            "checked": checked, "failed": failed}
+
+
+# ------------------------------------------------ MTA-STS / TLS-RPT / BIMI
+
+def _md_parse_sts_policy(body):
+    """An MTA-STS policy file's lines ->
+    {mode, max_age, mx [..]} (keys lowercased;
+    mx lines accumulate in file order)."""
+    out = {"mode": None, "max_age": None,
+           "mx": []}
+    for line in (body or "").splitlines():
+        if ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        key = key.strip().lower()
+        value = value.strip()
+        if key == "mode":
+            out["mode"] = value.lower()
+        elif key == "max_age":
+            out["max_age"] = value
+        elif key == "mx":
+            out["mx"].append(value)
+    return out
+
+
+def maildeep_mtasts(domain, doh_txt, fetch):
+    """The MTA-STS section: the _mta-sts TXT
+    state, and — when present — the published
+    policy file fetched once (mode / max_age /
+    mx lines), or the declared inconsistency
+    when the file cannot be fetched."""
+    txt = doh_txt(f"_mta-sts.{domain}")
+    if txt is None:
+        return {"state": "unknown"}
+    present = any(
+        t.lower().replace(" ", "").startswith(
+            "v=stsv1") for t in txt)
+    if not present:
+        return {"state": "absent"}
+    res = fetch(
+        f"https://mta-sts.{domain}"
+        f"/.well-known/mta-sts.txt")
+    if res.get("status") != 200:
+        return {"state": "present",
+                "file": "failed",
+                "status": res.get("status"),
+                "error_kind": res.get(
+                    "error_kind")}
+    policy = _md_parse_sts_policy(
+        res.get("body") or "")
+    return {"state": "present", "file": "ok",
+            "policy": policy}
+
+
+def maildeep_tlsrpt(domain, doh_txt):
+    """The TLS-RPT section: the _smtp._tls
+    record state + its rua presence."""
+    txt = doh_txt(f"_smtp._tls.{domain}")
+    if txt is None:
+        return {"state": "unknown"}
+    recs = [t for t in txt
+            if "v=tlsrptv1" in t.lower().replace(
+                " ", "")]
+    if not recs:
+        return {"state": "absent"}
+    tags = _md_parse_tags(recs[0])
+    return {"state": "present",
+            "rua": bool(tags.get("rua")),
+            "record": recs[0]}
+
+
+def maildeep_bimi(domain, doh_txt):
+    """The BIMI section: the default._bimi
+    record state + the l= (logo) and a=
+    (assertion) presence flags."""
+    txt = doh_txt(f"default._bimi.{domain}")
+    if txt is None:
+        return {"state": "unknown"}
+    recs = [t for t in txt
+            if "v=bimi1" in t.lower().replace(
+                " ", "")]
+    if not recs:
+        return {"state": "absent"}
+    tags = _md_parse_tags(recs[0])
+    return {"state": "present",
+            "logo": bool(tags.get("l")),
+            "assertion": bool(tags.get("a")),
+            "record": recs[0]}
+
+
+# ------------------------------------------------ collect
+
+def maildeep_collect(text, doh_txt=None,
+                     fetch=None):
+    """Every section of the deep mail audit for
+    one domain. doh_txt / fetch are injectable
+    for tests; they default to the codebase's
+    _doh_txt and the polite _am_fetch."""
+    domain = maildeep_parse_target(text)
+    doh_txt = doh_txt or _doh_txt
+    fetch = fetch or _am_fetch
+    return {
+        "domain": domain,
+        "spf": maildeep_spf(domain, doh_txt),
+        "dmarc": maildeep_dmarc(domain, doh_txt),
+        "dkim": maildeep_dkim(domain, doh_txt),
+        "mtasts": maildeep_mtasts(
+            domain, doh_txt, fetch),
+        "tlsrpt": maildeep_tlsrpt(
+            domain, doh_txt),
+        "bimi": maildeep_bimi(domain, doh_txt)}
+
+
+# ------------------------------------------------ card lines
+
+_MD_SPF_VERDICT_LINES = {
+    "strict": "✅ صارم (-all)",
+    "soft": "🟡 متوسط (~all)",
+    "weak": "🟠 ضعيف الإنهاء",
+}
+
+
+def _md_spf_summary(spf):
+    if spf["state"] == "unknown":
+        return "SPF: ⚠️ تعذّر التحقق"
+    if spf["state"] == "absent":
+        return "SPF: ❌ غير موجود"
+    if spf.get("multiple"):
+        return ("SPF: 🔴 سجلات متعددة — "
+                "يُبطل التقييم عند المستقبِلين")
+    count = spf["count"]["count"]
+    if spf["verdict"] == "over":
+        return (f"SPF: 🔴 يتجاوز حد "
+                f"الاستعلامات ({count} من 10) — "
+                f"PermError عند المستقبِلين")
+    label = _MD_SPF_VERDICT_LINES.get(
+        spf["verdict"], spf["verdict"])
+    return f"SPF: {label} — {count} استعلامات"
+
+
+def _md_dmarc_summary(dmarc):
+    if dmarc["state"] == "unknown":
+        return "DMARC: ⚠️ تعذّر التحقق"
+    if dmarc["state"] == "absent":
+        return "DMARC: ❌ غير موجود"
+    if dmarc.get("multiple"):
+        return ("DMARC: 🔴 سجلات متعددة — "
+                "قد يتجاهلها المستقبِلون كلها")
+    label = {"reject": "✅ reject",
+             "quarantine": "🟡 quarantine",
+             "none": "🟠 none — مراقبة فقط"}.get(
+                 dmarc.get("policy"),
+                 "⚠️ سياسة غير مقروءة")
+    line = f"DMARC: {label}"
+    if dmarc.get("pct") is not None \
+            and dmarc["pct"] < 100:
+        line += f" (على {dmarc['pct']}% فقط)"
+    return line
+
+
+def _md_dkim_summary(dkim):
+    if dkim["state"] == "unknown":
+        return "DKIM: ⚠️ تعذّر التحقق"
+    if dkim["state"] == "absent":
+        return ("DKIM: 🔵 لا محدّدات معروفة في "
+                "القائمة المنشورة — لا يعني "
+                "غياب DKIM")
+    line = (f"DKIM: ✅ مفاتيح معلنة لـ "
+            f"{len(dkim['found'])} محدّداً من "
+            f"{dkim['checked']}")
+    if dkim["failed"]:
+        line += (f" (تعذّر استعلام "
+                 f"{dkim['failed']} منها)")
+    return line
+
+
+def _md_mtasts_summary(sts):
+    if sts["state"] == "unknown":
+        return "MTA-STS: ⚠️ تعذّر التحقق"
+    if sts["state"] == "absent":
+        return "MTA-STS: 🔵 غير موجود"
+    if sts.get("file") == "failed":
+        return ("MTA-STS: 🟠 سجل موجود وملف "
+                "السياسة متعذّر الجلب — تناقض")
+    mode = (sts.get("policy") or {}).get(
+        "mode")
+    label = {"enforce": "✅ enforce",
+             "testing": "🟡 testing — وضع "
+                        "اختبار لا يفرض",
+             "none": "🟡 none — لا تطبيق"}.get(
+                 mode, "⚠️ وضع غير مقروء")
+    return f"MTA-STS: {label}"
+
+
+def _md_tlsrpt_summary(rpt):
+    if rpt["state"] == "unknown":
+        return "TLS-RPT: ⚠️ تعذّر التحقق"
+    if rpt["state"] == "absent":
+        return "TLS-RPT: 🔵 غير موجود"
+    return ("TLS-RPT: ✅ موجود"
+            + (" — التقارير مفعّلة (rua)"
+               if rpt.get("rua")
+               else " — بلا عنوان تقارير (rua)"))
+
+
+def _md_bimi_summary(bimi):
+    if bimi["state"] == "unknown":
+        return "BIMI: ⚠️ تعذّر التحقق"
+    if bimi["state"] == "absent":
+        return "BIMI: 🔵 غير موجود"
+    flags = []
+    flags.append("شعار معلن" if bimi.get("logo")
+                 else "بلا شعار (l=)")
+    flags.append("شهادة علامة (a=)"
+                 if bimi.get("assertion")
+                 else "بلا شهادة علامة (a=)")
+    return "BIMI: ✅ موجود — " + "، ".join(flags)
+
+
+def _md_spf_lines(spf):
+    lines = ["— SPF:"]
+    if spf["state"] == "unknown":
+        lines.append(
+            "  ⚠️ تعذّر التحقق — فشل استعلام "
+            "DNS الآن، فلا حكم على هذا البند "
+            "(الفشل ليس غياباً).")
+        return lines
+    if spf["state"] == "absent":
+        lines.append(
+            "  ❌ غير موجود — لا سجل v=spf1 على "
+            "النطاق، فلا قائمة مرسِلين مصرّحاً "
+            "بها منشورة.")
+        return lines
+    if spf.get("multiple"):
+        lines.append(
+            f"  🔴 {spf['records']} سجلات SPF "
+            f"منشورة معاً — RFC 7208 يفرض سجلاً "
+            f"واحداً، والمستقبِلون قد يردّون "
+            f"PermError على الكل.")
+        lines.append(
+            f"    أولها: {spf['record'][:250]}")
+        return lines
+    cnt = spf["count"]
+    lines.append(f"  السجل: {spf['record'][:250]}")
+    lines.append(
+        f"  عدّ استعلامات DNS (RFC 7208): "
+        f"{cnt['count']} من حدّ 10 — "
+        f"{cnt['own']} في السجل نفسه")
+    for target, terms in cnt["contributions"]:
+        lines.append(
+            f"    • {target}: +{terms} من "
+            f"سلسلته المضمّنة (مستوى واحد)")
+    for target in cnt["loops"]:
+        lines.append(
+            f"    ⚠️ حلقة تضمين: {target} "
+            f"مُحصى مرة واحدة فقط")
+    for target, why in cnt["unresolved"]:
+        label = {"failed": "تعذّر حلّ سجله",
+                 "none": "لا سجل SPF لديه",
+                 "multi": "لديه سجلات SPF "
+                          "متعددة",
+                 "macro": "هدف بماكرو — لا "
+                          "يُحلّ"}.get(why, why)
+        lines.append(
+            f"    ⚠️ include إلى {target}: "
+            f"{label} — عُدّت خطوته فقط")
+    if spf["verdict"] == "over":
+        lines.append(
+            "  🔴 الحكم: يتجاوز حد العشرة — "
+            "المستقبِلون يردّون PermError "
+            "فيُلغى فحص SPF كله.")
+    elif spf["verdict"] == "strict":
+        lines.append(
+            "  ✅ الحكم: صارم (-all) — من ليس "
+            "في القائمة مرفوض.")
+    elif spf["verdict"] == "soft":
+        lines.append(
+            "  🟡 الحكم: متوسط (~all) — غير "
+            "المصرّح به يُعلَّم مشبوهاً ولا "
+            "يُرفض.")
+    else:
+        qual = spf.get("qualifier")
+        if qual is None:
+            why = "لا آلية all أصلاً"
+        elif qual in ("?all",):
+            why = "إنهاء محايد ?all"
+        else:
+            why = f"إنهاء مفتوح {qual}"
+        lines.append(
+            f"  🟠 الحكم: ضعيف الإنهاء — "
+            f"{why}، فلا موقف معلناً من "
+            f"المرسِلين غير المصرّح بهم.")
+    return lines
+
+
+def _md_dmarc_lines(dmarc):
+    lines = ["— DMARC:"]
+    if dmarc["state"] == "unknown":
+        lines.append(
+            "  ⚠️ تعذّر التحقق — فشل استعلام "
+            "DNS الآن، فلا حكم على هذا البند.")
+        return lines
+    if dmarc["state"] == "absent":
+        lines.append(
+            "  ❌ غير موجود — لا سجل على "
+            "_dmarc، فلا سياسة ضد الانتحال "
+            "منشورة.")
+        return lines
+    if dmarc.get("multiple"):
+        lines.append(
+            "  🔴 سجلات DMARC متعددة — RFC "
+            "7489: قد يتجاهلها المستقبِلون "
+            "كلها.")
+    lines.append(
+        f"  السجل: {dmarc['record'][:250]}")
+    policy = dmarc.get("policy")
+    plabel = {"reject": "✅ reject — الرفض",
+              "quarantine": "🟡 quarantine — "
+                            "العزل",
+              "none": "🟠 none — مراقبة فقط، "
+                      "لا إجراء"}.get(
+                          policy,
+                          "⚠️ سياسة p= غير مقروءة")
+    lines.append(f"  السياسة p=: {plabel}")
+    if dmarc.get("sub_policy"):
+        lines.append(
+            f"  سياسة النطاقات الفرعية sp=: "
+            f"{dmarc['sub_policy']}")
+    if dmarc.get("pct") is not None:
+        if dmarc["pct"] < 100:
+            lines.append(
+                f"  🟡 النسبة pct=: "
+                f"{dmarc['pct']}% فقط من "
+                f"الرسائل — السياسة لا تغطي "
+                f"الكل.")
+        else:
+            lines.append(
+                "  النسبة pct=: 100% — تغطية "
+                "كاملة.")
+    lines.append(
+        "  التقارير rua=: "
+        + ("مفعّلة 🔵" if dmarc.get("rua")
+           else "غير معلنة 🔵 — لا تقارير "
+                "تصل النطاق"))
+    if dmarc.get("ruf"):
+        lines.append(
+            "  تقارير الفشل ruf=: معلنة 🔵")
+    lines.append(
+        f"  المحاذاة: aspf="
+        f"{'صارمة (s)' if dmarc['aspf'] == 's' else 'مرنة (r)'}"
+        f" · adkim="
+        f"{'صارمة (s)' if dmarc['adkim'] == 's' else 'مرنة (r)'}"
+        f" 🔵")
+    return lines
+
+
+def _md_dkim_lines(dkim):
+    lines = ["— DKIM:"]
+    if dkim["state"] == "unknown":
+        lines.append(
+            "  ⚠️ تعذّر التحقق — فشلت كل "
+            "استعلامات المحدّدات الآن.")
+        return lines
+    if dkim["state"] == "absent":
+        lines.append(
+            f"  🔵 لا محدّدات معروفة في "
+            f"القائمة المنشورة "
+            f"({dkim['checked']} محدّداً "
+            f"شائعاً فُحص) — لا يعني غياب "
+            f"DKIM بمحدّدات أخرى.")
+        if dkim["failed"]:
+            lines.append(
+                f"  ⚠️ تعذّر استعلام "
+                f"{dkim['failed']} محدّداً — "
+                f"النتيجة ناقصة.")
+        return lines
+    lines.append(
+        f"  ✅ مفاتيح معلنة لـ "
+        f"{len(dkim['found'])} محدّداً من "
+        f"{dkim['checked']}:")
+    for item in dkim["found"]:
+        if item.get("revoked"):
+            detail = "مفتاح مُبطَل (p= فارغ)"
+        elif item.get("key"):
+            detail = item["key"]
+            if item.get("unparsed"):
+                detail += " (تقدير غير مؤكد)"
+        else:
+            detail = "حجم مفتاح غير مقروء"
+        lines.append(
+            f"    • {item['selector']}: "
+            f"{detail}")
+    if dkim["failed"]:
+        lines.append(
+            f"  ⚠️ تعذّر استعلام "
+            f"{dkim['failed']} محدّداً — قد "
+            f"توجد مفاتيح أخرى غير مرئية.")
+    return lines
+
+
+def _md_mtasts_lines(sts):
+    lines = ["— MTA-STS:"]
+    if sts["state"] == "unknown":
+        lines.append(
+            "  ⚠️ تعذّر التحقق — فشل استعلام "
+            "DNS الآن، فلا حكم على هذا البند.")
+        return lines
+    if sts["state"] == "absent":
+        lines.append(
+            "  🔵 غير موجود — لا سجل على "
+            "_mta-sts، فلا سياسة نقل مشفّر "
+            "مفروضة على المرسِلين.")
+        return lines
+    lines.append("  سجل _mta-sts: موجود ✅")
+    if sts.get("file") == "failed":
+        lines.append(
+            "  🟠 ملف السياسة المنشور "
+            "(.well-known/mta-sts.txt) تعذّر "
+            "جلبه — سجل بلا ملف: تناقض يجعل "
+            "المرسِلين يتجاهلون السياسة.")
+        return lines
+    policy = sts.get("policy") or {}
+    mode = policy.get("mode")
+    mlabel = {"enforce": "✅ enforce — "
+                         "الفرض الكامل",
+              "testing": "🟡 testing — وضع "
+                         "اختبار: تُراقب "
+                         "المخالفات ولا تُرفض "
+                         "الرسائل",
+              "none": "🟡 none — لا تطبيق"}.get(
+                  mode, "⚠️ وضع غير مقروء")
+    lines.append(f"  الوضع mode: {mlabel}")
+    if policy.get("max_age"):
+        lines.append(
+            f"  max_age: {policy['max_age']} "
+            f"ثانية")
+    if policy.get("mx"):
+        lines.append(
+            "  خوادم MX المعلنة في السياسة: "
+            + "، ".join(policy["mx"][:6]))
+    return lines
+
+
+def _md_tlsrpt_lines(rpt):
+    lines = ["— TLS-RPT:"]
+    if rpt["state"] == "unknown":
+        lines.append(
+            "  ⚠️ تعذّر التحقق — فشل استعلام "
+            "DNS الآن، فلا حكم على هذا البند.")
+        return lines
+    if rpt["state"] == "absent":
+        lines.append(
+            "  🔵 غير موجود — لا سجل على "
+            "_smtp._tls، فلن تصله تقارير فشل "
+            "نقل TLS.")
+        return lines
+    lines.append("  ✅ موجود على _smtp._tls")
+    lines.append(
+        "  التقارير rua=: "
+        + ("معلنة — تصله تقارير فشل التسليم "
+           "المشفّر" if rpt.get("rua")
+           else "غير معلنة — سجل بلا وجهة "
+                "تقارير"))
+    return lines
+
+
+def _md_bimi_lines(bimi):
+    lines = ["— BIMI:"]
+    if bimi["state"] == "unknown":
+        lines.append(
+            "  ⚠️ تعذّر التحقق — فشل استعلام "
+            "DNS الآن، فلا حكم على هذا البند.")
+        return lines
+    if bimi["state"] == "absent":
+        lines.append(
+            "  🔵 غير موجود — لا سجل على "
+            "default._bimi، فلا شعار علامة "
+            "يُعرض بجانب رسائله.")
+        return lines
+    lines.append("  ✅ موجود على default._bimi")
+    lines.append(
+        "  الشعار l=: "
+        + ("معلن" if bimi.get("logo")
+           else "فارغ — لا شعار"))
+    lines.append(
+        "  شهادة العلامة a=: "
+        + ("معلنة (VMC)" if bimi.get(
+            "assertion")
+           else "غير معلنة"))
+    return lines
+
+
+def maildeep_card_lookup(text, doh_txt=None,
+                         fetch=None):
+    """Deep mail-security audit card: a
+    per-family verdict roll-up, then the
+    parsed detail of every family. Public DNS
+    records + the one published MTA-STS policy
+    file only; a failed lookup is declared
+    «تعذّر التحقق», never read as absence.
+    Nothing is stored."""
+    try:
+        res = maildeep_collect(
+            text, doh_txt=doh_txt, fetch=fetch)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    lines = [f"📧 التدقيق العميق لأمن البريد "
+             f"— {res['domain']}", "",
+             "📋 خلاصة الأحكام:"]
+    lines.append("  " + _md_spf_summary(
+        res["spf"]))
+    lines.append("  " + _md_dmarc_summary(
+        res["dmarc"]))
+    lines.append("  " + _md_dkim_summary(
+        res["dkim"]))
+    lines.append("  " + _md_mtasts_summary(
+        res["mtasts"]))
+    lines.append("  " + _md_tlsrpt_summary(
+        res["tlsrpt"]))
+    lines.append("  " + _md_bimi_summary(
+        res["bimi"]))
+    lines.append("")
+    lines.append("🔍 التفاصيل:")
+    lines.extend(_md_spf_lines(res["spf"]))
+    lines.extend(_md_dmarc_lines(res["dmarc"]))
+    lines.extend(_md_dkim_lines(res["dkim"]))
+    lines.extend(_md_mtasts_lines(
+        res["mtasts"]))
+    lines.extend(_md_tlsrpt_lines(
+        res["tlsrpt"]))
+    lines.extend(_md_bimi_lines(res["bimi"]))
+    lines.append(
+        "\nملاحظة: الأحكام محسوبة من نصوص "
+        "السجلات العامة نفسها عبر "
+        "DNS-over-HTTPS، وملف سياسة MTA-STS "
+        "كما ينشره النطاق — بلا أي اتصال "
+        "بخوادم بريد النطاق. فشل أي استعلام "
+        "يُعلن «تعذّر التحقق» ولا يُقرأ "
+        "غياباً أبداً. لا يُخزَّن شيء.")
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- v12.93
 # «🚪 تعداد سطح المصادقة العلني» (/authsurface) +
 # «📜 قارئ سياسة كلمات المرور المعلنة» (/pwpolicy)
@@ -52559,6 +53537,23 @@ def handle_message(msg):
                 "step": "apifull_await_target"}
             send(chat_id, APIFULL_PROMPT)
         return
+    if text.startswith("/maildeep"):
+        arg = text[len("/maildeep"):].strip()
+        if arg:
+            send(chat_id, "🔎 جارٍ التدقيق "
+                          "العميق في سجلات "
+                          "بريد النطاق…")
+            try:
+                card = maildeep_card_lookup(arg)
+            except Exception as exc:
+                card = (f"❌ تعذّر إكمال "
+                        f"التدقيق: {exc}")
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "maildeep_await_target"}
+            send(chat_id, MAILDEEP_PROMPT)
+        return
     if text.startswith("/authsurface"):
         arg = text[len("/authsurface"):].strip()
         if arg:
@@ -54909,6 +55904,18 @@ def handle_message(msg):
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == \
+            "maildeep_await_target":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ التدقيق "
+                      "العميق في سجلات "
+                      "بريد النطاق…")
+        try:
+            card = maildeep_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التدقيق: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
             "authsurface_await_target":
         STATE.pop(chat_id, None)
         send(chat_id, "🔎 جارٍ تعداد سطح "
@@ -55440,6 +56447,10 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "apifull_await_target"}
         send(chat_id, APIFULL_PROMPT)
+    elif data == "maildeep_card":
+        STATE[chat_id] = {
+            "step": "maildeep_await_target"}
+        send(chat_id, MAILDEEP_PROMPT)
     elif data == "pwpolicy_card":
         STATE[chat_id] = {
             "step": "pwpolicy_await_target"}
