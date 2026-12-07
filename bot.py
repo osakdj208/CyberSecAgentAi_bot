@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.97"
+BOT_VERSION = "v12.98"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -2218,6 +2218,62 @@ CATALOG_NOTE = (
     "تُختم البطاقة بسطر «وجود نموذج "
     "رفع سطح معلن — ليس عيباً "
     "بذاته». لا يُخزَّن شيء. "
+    "(100) تدقيق ووردبريس العميق — "
+    "قراءة لما ينشره ووردبريس نفسه "
+    "علناً فقط، وكل الطلبات GET مهذبة "
+    "(لا دخول ولا POST أبداً). الكشف "
+    "بإشارات منشورة: وسم المولّد، "
+    "ومسارات wp-content/wp-includes "
+    "في الصفحة، وكوكيز wordpress_، "
+    "وملف readme.html المُسلَّم. "
+    "الإصدار من مصدرين قويين: "
+    "readme.html أساسي (ملف الإصدار "
+    "داخل أرشيف الإصدارة) ووسم "
+    "المولّد ثانوي؛ المتفق يُطبع "
+    "بمصدريه، والمتعارض يُطبع "
+    "متعارضاً كما هو ولا يُحسم "
+    "آلياً، والحكم على الأساسي "
+    "بأرضية الدعم المنشورة نفسها "
+    "التي يستخدمها /expose "
+    "(WordPress دون 5.0 = 🟡). "
+    "قيم ?ver= على الأصول تلميحات "
+    "فقط — لا تكون الإصدار أبداً. "
+    "تعداد REST: فهرس /wp-json/ "
+    "(الاسم والوصف وعدد فضاءات "
+    "الأسماء والمسارات وإعلان "
+    "مصادقة كلمات مرور التطبيقات) "
+    "ونقطة المؤلفين العلنية "
+    "(/wp-json/wp/v2/users): العدد "
+    "(ترويسة X-WP-Total حين ترسلها "
+    "الواجهة) والأسماء والأسماء "
+    "المختصرة حتى ٢٠ تحت سطر «ما "
+    "تنشره واجهة الموقع العلنية "
+    "نفسها» وحكم 🔵 «علنية بالتصميم "
+    "— راجع إن كان مقصوداً»؛ "
+    "والمقيّدة (401/403 أو جسد "
+    "rest_*) تُعلن مقيّدة بحياد. "
+    "تعداد الإضافات والقوالب من "
+    "أصول الصفحة الرئيسية وصفوف "
+    "فهارس الأرشيف العامة، بقاعدة "
+    "إسناد منشورة: الإصدار يُنسب "
+    "فقط عندما يركب ?ver= على "
+    "رابط الأصل نفسه الذي يحمل "
+    "اسم الإضافة/القالب — إصدار "
+    "النواة على أصول wp-includes "
+    "لا يُنسب لأي إضافة أبداً. "
+    "الوضعيات: /xmlrpc.php بالتحية "
+    "القياسية = مفعّل 🔵 (وضعية)، "
+    "وصفحة الدخول /wp-login.php "
+    "بجلب GET مهذب واحد، وفهرسة "
+    "مجلد الرفوعات بتوقيع "
+    "«Index of» المنشور نفسه "
+    "الذي يستخدمه /expose (🟡 عند "
+    "الفتح). موقع بلا إشارات "
+    "ووردبريس يخرج ببطاقة «لا "
+    "إشارات ووردبريس» الصادقة "
+    "ويتوقف التدقيق عندها. كل ساق "
+    "تُعلن فشلها وحدها. "
+    "لا يُخزَّن شيء. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -4023,6 +4079,7 @@ MAIN_KB = kb([
     [("🧿 تحليل CSP العميق", "cspdeep_card")],
     [("💥 تعداد صفحات الخطأ", "errcensus_card"),
      ("📤 تعداد سطح الرفع", "uploadcensus_card")],
+    [("🌐 تدقيق ووردبريس العميق", "wpaudit_card")],
     [("📚 مكتبة الأنماط", "plib_card")],
     [("🤝 درع المجتمع", "shield_card")],
     [("🏆 لوحة الشرف", "leaderboard_card")],
@@ -52278,6 +52335,955 @@ def create_canary_request(chat_id, user,
     notify_admin(req)
 
 
+# ---------------------------------------------------------------- v12.98
+# «🌐 التدقيق العميق لووردبريس» — /wpaudit
+# (bot v12.98), stage G5d of the mega list:
+# a deep audit of a WordPress site over the
+# surfaces WordPress ITSELF publishes — the
+# generator meta tag, the shipped
+# /readme.html, the REST index at /wp-json/
+# and its public author endpoint, the asset
+# paths printed in the homepage, the
+# /xmlrpc.php greeting, the login page, and
+# the archive indexes' rows. The audit READS
+# those surfaces and grades only where a
+# published rule fires. Doctrine:
+#   * GET-ONLY. No login, no author-archive
+#     redirect tricks, no POST anywhere —
+#     every request is one polite GET via
+#     the codebase's fetcher (_tech_fetch),
+#     which cannot POST by construction.
+#   * Each leg is declared independently;
+#     a failed leg prints its failure and
+#     never blocks its siblings.
+#   * A site with no WordPress signals gets
+#     the honest «لا إشارات ووردبريس» card —
+#     and the audit stops there (the REST /
+#     posture legs are not even fetched for
+#     a site that publishes no WP signal).
+#   * Nothing is stored.
+#
+# DETECTION — WordPress is «detected» when
+# ANY published signal fires: the generator
+# meta names WordPress; the homepage body
+# carries /wp-content/ or /wp-includes/
+# asset paths; the response cookies carry
+# wordpress_/wp-settings names; or
+# /readme.html parses as the shipped WP
+# readme (a «Version X.Y.Z» line in a body
+# naming WordPress in its first 2000
+# chars — the readme's own logo header).
+# Signals are printed as signals.
+#
+# VERSION — two strong sources: the shipped
+# readme (PRIMARY — it is the version file
+# inside the release archive; a generator
+# tag can be filtered by plugins, the
+# readme is what the release shipped) and
+# the generator meta. Both are printed with
+# their sources. When they disagree they
+# are printed AS CONFLICTING — never
+# averaged, never silently resolved — and
+# the support-floor verdict is computed on
+# the primary (readme when present, else
+# the generator). The floor is the SAME
+# published floor /expose uses:
+# _EXPOSE_EOL_FLOORS["WordPress"] = (5, 0);
+# a primary below it grades 🟡. Asset
+# ?ver= values are printed as HINTS only —
+# they are never the version.
+#
+# PLUGIN/THEME CENSUS + THE ATTRIBUTION
+# RULE — slugs come from asset URLs in the
+# homepage body and from the v12.70 archive
+# indexes' rows (index metadata only),
+# matching /wp-content/plugins/<slug>/ and
+# /wp-content/themes/<slug>/. A version is
+# attributed to a slug ONLY when the ?ver=
+# parameter rides on the VERY URL that
+# carries that slug. A ?ver= on a core
+# asset (a /wp-includes/ URL, or any URL
+# not carrying the slug) is NEVER
+# attributed to a plugin or theme — core
+# versions and plugin versions are
+# different numbers that happen to share a
+# parameter name. Several distinct ?ver=
+# values on one slug's own assets are all
+# printed (capped), never merged.
+#
+# REST CENSUS — GET /wp-json/ (the index
+# the site publishes for consumers): site
+# name/description, namespaces count,
+# routes count, and whether the index
+# declares application-passwords
+# authentication. GET /wp-json/wp/v2/users
+# — the author list the site's own public
+# API serves by design: count (the
+# X-WP-Total header when the API sends it,
+# else the returned list's length) and the
+# display names/slugs, capped, under the
+# standing line «ما تنشره واجهة الموقع
+# العلنية نفسها». An open users endpoint
+# grades 🔵 (public by design — the card
+# asks whether that is intended); a
+# 401/403 or a rest_* error body is
+# declared as RESTRICTED — a posture fact,
+# printed neutrally.
+#
+# POSTURE LINES — three one-GET reads:
+# /xmlrpc.php (the standard greeting text
+# «XML-RPC server accepts POST requests
+# only.» = enabled 🔵, a posture fact; 404
+# = absent; 403 = blocked; anything else
+# declared with its status), /wp-login.php
+# (ONE polite GET — chosen over the
+# archive-index-only route because the
+# index may be empty for a live site; 200
+# = present on the standard path), and
+# /wp-content/uploads/ scanned with the
+# SAME published directory-listing
+# signature /expose uses
+# (_EXPOSE_DIRLIST_RE): a match prints
+# «فهرسة مفتوحة» 🟡 (the /expose grade for
+# a listing); a 200 without the signature
+# is «لا فهرسة ظاهرة». Grades fire only
+# where a rule above fires; everything
+# else is printed as observed fact.
+
+_WPA_PLUGINS_CAP = 25
+_WPA_THEMES_CAP = 10
+_WPA_USERS_CAP = 20
+_WPA_VERS_CAP = 3
+_WPA_HINTS_CAP = 5
+_WPA_SLUG_RE = re.compile(
+    r"/wp-content/(plugins|themes)/"
+    r"([a-z0-9][a-z0-9\-_]*)/")
+_WPA_VERSION_RE = re.compile(
+    r"(\d+)\.(\d+)(?:\.(\d+))?")
+_WPA_README_VERSION_RE = re.compile(
+    r"Version\s+(\d+\.\d+(?:\.\d+)?)")
+_WPA_GENERATOR_VERSION_RE = re.compile(
+    r"WordPress\s+(\d+\.\d+(?:\.\d+)?)", re.I)
+_WPA_XMLRPC_GREETING = (
+    "XML-RPC server accepts POST requests "
+    "only.")
+
+WPAUDIT_PROMPT = (
+    "🌐 تدقيق ووردبريس العميق: أرسل اسم "
+    "نطاق (مثال: example.com)، وسأدقّق ما "
+    "ينشره ووردبريس نفسه علناً: وسم "
+    "المولّد وملف readme.html المُسلَّم مع "
+    "النواة، فهرس REST في /wp-json/ وقائمة "
+    "المؤلفين العلنية التي تخدمها الواجهة "
+    "نفسها، تعداد الإضافات والقوالب من "
+    "مسارات الأصول والفهارس العامة، "
+    "ووضعيات xmlrpc وصفحة الدخول وفهرسة "
+    "مجلد الرفوعات. كل الطلبات GET مهذبة "
+    "— لا دخول ولا POST أبداً. "
+    "لا يُخزَّن شيء.")
+
+
+def _wpa_floor():
+    """The published WordPress support
+    floor — the same table /expose grades
+    by (_EXPOSE_EOL_FLOORS), read live so
+    the two tools can never drift."""
+    return _EXPOSE_EOL_FLOORS["WordPress"]
+
+
+def _wpa_version_tuple(text):
+    match = _WPA_VERSION_RE.search(text or "")
+    if not match:
+        return None
+    return (int(match.group(1)),
+            int(match.group(2)))
+
+
+def _wpa_generator(body):
+    """The homepage's generator meta ->
+    (generator_text, wp_version_or_None)."""
+    generator = _meta_generator(body or "")
+    if not generator:
+        return None, None
+    match = _WPA_GENERATOR_VERSION_RE.search(
+        generator)
+    return generator, (match.group(1)
+                       if match else None)
+
+
+def _wpa_readme(body):
+    """A /readme.html body -> (is_wp_readme,
+    version_or_None). The shipped readme
+    names WordPress in its logo header and
+    carries a «Version X.Y.Z» line."""
+    text = body or ""
+    version = None
+    match = _WPA_README_VERSION_RE.search(
+        text)
+    if match:
+        version = match.group(1)
+    is_wp = bool(
+        version and "wordpress" in
+        text[:2000].lower())
+    return is_wp, version
+
+
+def _wpa_asset_urls(body):
+    """Every src/href URL printed in one
+    page body, in page order."""
+    return re.findall(
+        r"(?:src|href)\s*=\s*[\"']([^\"']+)"
+        r"[\"']", body or "", re.I)
+
+
+def _wpa_census_from_urls(urls):
+    """Asset URLs -> {plugins: {slug:
+    {vers: set, }}, themes: {...},
+    hints: set}. THE ATTRIBUTION RULE: a
+    slug's version set gains a ?ver= value
+    ONLY from a URL carrying that very
+    slug; every ?ver= on a /wp-includes/ or
+    /wp-content/ URL is also collected as
+    a bare hint (never a version)."""
+    plugins = {}
+    themes = {}
+    hints = set()
+    for url in urls:
+        try:
+            parts = urllib.parse.urlsplit(url)
+        except Exception:
+            continue
+        path = parts.path or ""
+        ver = None
+        query = urllib.parse.parse_qs(
+            parts.query or "")
+        if query.get("ver"):
+            ver = query["ver"][0].strip() \
+                or None
+        if ver and ("/wp-includes/" in path
+                    or "/wp-content/" in path):
+            hints.add(ver)
+        match = _WPA_SLUG_RE.search(path)
+        if not match:
+            continue
+        bucket = plugins if \
+            match.group(1) == "plugins" \
+            else themes
+        slot = bucket.setdefault(
+            match.group(2),
+            {"vers": set()})
+        if ver:
+            slot["vers"].add(ver)
+    return {"plugins": plugins,
+            "themes": themes, "hints": hints}
+
+
+def _wpa_merge_census(into, extra, source):
+    """Merge one source's census into the
+    running one, tagging each slug with
+    the sources that saw it."""
+    for kind in ("plugins", "themes"):
+        for slug, slot in extra[kind].items():
+            target = into[kind].setdefault(
+                slug, {"vers": set(),
+                       "sources": set()})
+            target["vers"].update(
+                slot["vers"])
+            target["sources"].add(source)
+    into["hints"].update(extra["hints"])
+    return into
+
+
+def _wpa_empty_census():
+    return {"plugins": {}, "themes": {},
+            "hints": set()}
+
+
+def _wpa_rest_index(res):
+    """A /wp-json/ fetch result -> the
+    index leg: {state, status, name,
+    description, namespaces, routes,
+    app_passwords} or a declared state."""
+    status = res.get("status")
+    if status != 200:
+        return {"state": "http",
+                "status": status}
+    try:
+        data = json.loads(res.get("body")
+                          or "")
+    except Exception:
+        return {"state": "invalid",
+                "status": status}
+    if not isinstance(data, dict):
+        return {"state": "invalid",
+                "status": status}
+    routes = data.get("routes")
+    namespaces = data.get("namespaces")
+    auth = data.get("authentication")
+    return {
+        "state": "ok", "status": status,
+        "name": (data.get("name") or "").strip()
+        or None,
+        "description":
+        (data.get("description") or "")
+        .strip() or None,
+        "namespaces": len(namespaces)
+        if isinstance(namespaces, list)
+        else None,
+        "routes": len(routes)
+        if isinstance(routes, dict)
+        else None,
+        "app_passwords": isinstance(auth, dict)
+        and "application-passwords" in auth}
+
+
+def _wpa_rest_users(res):
+    """A /wp-json/wp/v2/users fetch result
+    -> {state, status, total, authors:
+    [{name, slug}], code}. 401/403 or a
+    rest_* error body = restricted (a
+    posture fact); X-WP-Total wins over
+    the page length when the API sends
+    it."""
+    status = res.get("status")
+    body = res.get("body") or ""
+    data = None
+    try:
+        data = json.loads(body)
+    except Exception:
+        data = None
+    if status == 200 and \
+            isinstance(data, list):
+        authors = []
+        for entry in data:
+            if not isinstance(entry, dict):
+                continue
+            authors.append({
+                "name": (entry.get("name")
+                         or "").strip(),
+                "slug": (entry.get("slug")
+                         or "").strip()})
+        total = None
+        headers = res.get("headers") or {}
+        raw_total = headers.get("x-wp-total")
+        if raw_total is not None:
+            try:
+                total = int(raw_total)
+            except (TypeError, ValueError):
+                total = None
+        return {"state": "ok",
+                "status": status,
+                "total": total
+                if total is not None
+                else len(authors),
+                "total_from_header":
+                total is not None,
+                "authors": authors}
+    code = None
+    if isinstance(data, dict):
+        code = data.get("code") or None
+    if status in (401, 403) or (
+            isinstance(code, str)
+            and code.startswith("rest_")):
+        return {"state": "restricted",
+                "status": status, "code": code}
+    if status == 404:
+        return {"state": "absent",
+                "status": status, "code": code}
+    return {"state": "http",
+            "status": status, "code": code}
+
+
+def _wpa_simple_get(fetch, url):
+    """One polite GET through the shared
+    fetcher -> {state: ok|failed, status,
+    body, headers, error}."""
+    try:
+        res = fetch(url)
+    except Exception as exc:
+        return {"state": "failed",
+                "error": str(exc)}
+    return {"state": "ok",
+            "status": res.get("status"),
+            "body": res.get("body") or "",
+            "headers": res.get("headers")
+            or {},
+            "cookies": res.get("cookies")
+            or ""}
+
+
+def wpaudit_archive_leg(domain,
+                        wayback_fetch=None,
+                        cc_fetch=None):
+    """The v12.70 indexes (metadata only)
+    -> {state, total_urls, census,
+    failed_sources}: the plugin/theme
+    census over the indexed URLs, under
+    the same attribution rule."""
+    wayback = (wayback_fetch or
+               _arch_fetch_wayback)(domain)
+    crawl = (cc_fetch or
+             _arch_fetch_commoncrawl)(domain)
+    merged = arch_merge(domain, wayback,
+                        crawl)
+    if merged["ok_sources"] == 0:
+        return {"state": "failed",
+                "total_urls": 0,
+                "census": _wpa_empty_census(),
+                "failed_sources":
+                merged["failed"]}
+    census = _wpa_census_from_urls(
+        sorted(merged["urls"]))
+    state = "partial" if merged["failed"] \
+        else "ok"
+    return {"state": state,
+            "total_urls": len(merged["urls"]),
+            "census": census,
+            "failed_sources": merged["failed"]}
+
+
+def wpaudit_collect(domain, fetch=None,
+                    wayback_fetch=None,
+                    cc_fetch=None):
+    """The full audit for one domain ->
+    {domain, detected, signals, home,
+    readme, version, rest_index,
+    rest_users, census, archive, xmlrpc,
+    login, uploads}. Phase 1 fetches the
+    homepage + readme and decides
+    detection; a site with no WP signal
+    stops there (the remaining legs stay
+    «skipped»). Nothing is stored."""
+    fetch = fetch or _tech_fetch
+    base = f"https://{domain}"
+    result = {"domain": domain,
+              "detected": False,
+              "signals": []}
+
+    home = _wpa_simple_get(fetch, base + "/")
+    home["generator"] = None
+    home["generator_version"] = None
+    home_census = _wpa_empty_census()
+    if home["state"] == "ok":
+        body = home["body"]
+        low = body.lower()
+        generator, gen_version = \
+            _wpa_generator(body)
+        home["generator"] = generator
+        home["generator_version"] = \
+            gen_version
+        if generator and "wordpress" in \
+                generator.lower():
+            result["signals"].append(
+                "وسم المولّد يسمّي WordPress")
+        if "/wp-content/" in low or \
+                "/wp-includes/" in low:
+            result["signals"].append(
+                "مسارات wp-content/wp-includes "
+                "في الصفحة الرئيسية")
+        cookies = home["cookies"]
+        if "wordpress_" in cookies or \
+                "wp-settings" in cookies:
+            result["signals"].append(
+                "كوكيز wordpress_ في الرد")
+        home_census = _wpa_census_from_urls(
+            _wpa_asset_urls(body))
+    result["home"] = home
+
+    readme = _wpa_simple_get(
+        fetch, base + "/readme.html")
+    readme["is_wp"] = False
+    readme["version"] = None
+    if readme["state"] == "ok":
+        if readme["status"] == 404:
+            readme["state"] = "absent"
+        else:
+            is_wp, version = _wpa_readme(
+                readme["body"])
+            readme["is_wp"] = is_wp
+            readme["version"] = version
+            if is_wp:
+                result["signals"].append(
+                    "ملف readme.html هو ملف "
+                    "ووردبريس المُسلَّم")
+    result["readme"] = readme
+
+    detected = bool(result["signals"])
+    result["detected"] = detected
+
+    # version resolution (see the header):
+    # readme is the primary source.
+    gen_v = home["generator_version"]
+    read_v = readme["version"] \
+        if readme["is_wp"] else None
+    versions = []
+    if read_v:
+        versions.append((read_v,
+                         "readme.html"))
+    if gen_v:
+        versions.append((gen_v,
+                         "وسم المولّد"))
+    conflict = bool(
+        read_v and gen_v and read_v != gen_v)
+    primary = read_v or gen_v
+    result["version"] = {
+        "primary": primary,
+        "primary_source": "readme.html"
+        if read_v else (
+            "وسم المولّد" if gen_v else None),
+        "versions": versions,
+        "conflict": conflict}
+
+    if not detected:
+        for leg in ("rest_index",
+                    "rest_users", "xmlrpc",
+                    "login", "uploads"):
+            result[leg] = {"state": "skipped"}
+        result["archive"] = {"state":
+                             "skipped"}
+        result["census"] = home_census
+        return result
+
+    rest_raw = _wpa_simple_get(
+        fetch, base + "/wp-json/")
+    result["rest_index"] = \
+        _wpa_rest_index(rest_raw) \
+        if rest_raw["state"] == "ok" else \
+        {"state": "failed",
+         "error": rest_raw["error"]}
+
+    users_raw = _wpa_simple_get(
+        fetch, base + "/wp-json/wp/v2/users")
+    result["rest_users"] = \
+        _wpa_rest_users(users_raw) \
+        if users_raw["state"] == "ok" else \
+        {"state": "failed",
+         "error": users_raw["error"]}
+
+    xmlrpc = _wpa_simple_get(
+        fetch, base + "/xmlrpc.php")
+    if xmlrpc["state"] == "ok":
+        if _WPA_XMLRPC_GREETING in \
+                xmlrpc["body"]:
+            xmlrpc["verdict"] = "enabled"
+        elif xmlrpc["status"] == 404:
+            xmlrpc["verdict"] = "absent"
+        elif xmlrpc["status"] == 403:
+            xmlrpc["verdict"] = "blocked"
+        else:
+            xmlrpc["verdict"] = "other"
+    result["xmlrpc"] = xmlrpc
+
+    login = _wpa_simple_get(
+        fetch, base + "/wp-login.php")
+    result["login"] = login
+
+    uploads = _wpa_simple_get(
+        fetch, base + "/wp-content/uploads/")
+    if uploads["state"] == "ok":
+        uploads["listing"] = bool(
+            _EXPOSE_DIRLIST_RE.search(
+                uploads["body"]))
+    result["uploads"] = uploads
+
+    archive = wpaudit_archive_leg(
+        domain, wayback_fetch=wayback_fetch,
+        cc_fetch=cc_fetch)
+    result["archive"] = archive
+    census = _wpa_empty_census()
+    _wpa_merge_census(
+        census, home_census,
+        "الصفحة الرئيسية")
+    if archive["state"] in ("ok", "partial"):
+        _wpa_merge_census(
+            census, archive["census"],
+            "فهرس الأرشيف")
+    result["census"] = census
+    return result
+
+
+def _wpa_census_lines(title, bucket, cap):
+    """One census bucket (plugins or
+    themes) -> card lines: slugs sorted,
+    each with its attributed versions (the
+    attribution rule — see the header) and
+    its sources; overflow counted."""
+    lines = [f"{title} ({len(bucket)}):"]
+    if not bucket:
+        lines.append(
+            "  لا شيء مرصود في الصفحات "
+            "والفهارس المفحوصة.")
+        return lines
+    slugs = sorted(bucket)
+    shown = slugs[:cap]
+    for slug in shown:
+        slot = bucket[slug]
+        vers = sorted(slot["vers"])
+        if vers:
+            shown_vers = vers[:_WPA_VERS_CAP]
+            ver_text = "إصدار " + "، ".join(
+                shown_vers)
+            if len(vers) > len(shown_vers):
+                ver_text += (
+                    f" (و{len(vers) - len(shown_vers)}"
+                    " إصداراً آخر مرصوداً)")
+        else:
+            ver_text = "بلا إصدار منسوب"
+        sources = " و".join(
+            sorted(slot["sources"]))
+        lines.append(
+            f"  • {slug} — {ver_text} "
+            f"(من {sources})")
+    if len(slugs) > len(shown):
+        lines.append(
+            f"  • … و{len(slugs) - len(shown)}"
+            " عنصراً إضافياً")
+    return lines
+
+
+def wpaudit_card_lookup(text, fetch=None,
+                        wayback_fetch=None,
+                        cc_fetch=None):
+    """The /wpaudit card: the deep
+    WordPress audit over the site's own
+    public surfaces, leg by leg, each
+    declared independently. Nothing is
+    stored."""
+    try:
+        domain = validate_host(
+            (text or "").strip())
+    except ValueError as exc:
+        return f"❌ {exc}"
+    res = wpaudit_collect(
+        domain, fetch=fetch,
+        wayback_fetch=wayback_fetch,
+        cc_fetch=cc_fetch)
+    home = res["home"]
+    readme = res["readme"]
+    lines = ["🌐 تدقيق ووردبريس العميق — "
+             f"{domain}", ""]
+
+    if not res["detected"]:
+        if home["state"] == "failed" and \
+                readme["state"] == "failed":
+            return (
+                "🌐 تدقيق ووردبريس العميق — "
+                f"{domain}\n\n❌ تعذّر الفحص: "
+                "تعذّر جلب الصفحة الرئيسية "
+                f"({home['error']}) وملف "
+                "readme.html "
+                f"({readme['error']}) — لا "
+                "حكم يُبنى على غياب القياس.")
+        lines.append(
+            "❌ لا إشارات ووردبريس: فُحصت "
+            "الصفحة الرئيسية (وسم المولّد، "
+            "مسارات wp-content/wp-includes، "
+            "كوكيز wordpress_) وملف "
+            "/readme.html — لا إشارة في "
+            "أيٍّ منهما.")
+        if home["state"] == "failed":
+            lines.append(
+                "⚠️ الصفحة الرئيسية نفسها "
+                f"تعذّر جلبها: {home['error']} "
+                "— الحكم إذن من ملف readme "
+                "وحده.")
+        if readme["state"] == "failed":
+            lines.append(
+                "⚠️ ملف readme.html تعذّر "
+                f"جلبه: {readme['error']}.")
+        lines.append(
+            "الموقع لا يبدو ووردبريس بما "
+            "ينشره علناً، فلا تدقيق يُبنى. "
+            "لا يُخزَّن شيء.")
+        return "\n".join(lines)
+
+    # ---- detection + version
+    lines.append("🔎 الكشف والإصدار:")
+    lines.append(
+        "  إشارات ووردبريس: "
+        + "؛ ".join(res["signals"]) + ".")
+    if home["state"] == "failed":
+        lines.append(
+            "  ⚠️ الصفحة الرئيسية تعذّر "
+            f"جلبها: {home['error']} — ساقا "
+            "المولّد والتعداد المنزلي "
+            "معلنتان بهذا الفشل.")
+    version = res["version"]
+    if version["versions"]:
+        for value, source in \
+                version["versions"]:
+            lines.append(
+                f"  • إصدار من {source}: "
+                f"{value}")
+        if version["conflict"]:
+            lines.append(
+                "  ⚠️ إشارتا إصدار "
+                "متعارضتان — تُطبعان كما "
+                "هما ولا يُحسم التعارض "
+                "آلياً؛ الأساسي المعروض من "
+                f"{version['primary_source']}: "
+                f"{version['primary']}.")
+        floor = _wpa_floor()
+        primary_tuple = _wpa_version_tuple(
+            version["primary"] or "")
+        if primary_tuple is not None:
+            if primary_tuple < floor:
+                lines.append(
+                    "  🟡 الإصدار الأساسي دون "
+                    "أرضية الدعم المنشورة "
+                    f"(WordPress ‏{floor[0]}."
+                    f"{floor[1]}) — إصدار خارج "
+                    "الدعم المعلن.")
+            else:
+                lines.append(
+                    "  ✅ الإصدار الأساسي ضمن "
+                    "أرضية الدعم المنشورة "
+                    f"(WordPress ≥ ‏{floor[0]}."
+                    f"{floor[1]}).")
+    else:
+        lines.append(
+            "  الإصدار: لا مصدر إصدار "
+            "علني (لا وسم مولّد ولا ملف "
+            "readme) — لا يُخمَّن.")
+    hints = sorted(res["census"]["hints"])
+    if hints:
+        shown = hints[:_WPA_HINTS_CAP]
+        lines.append(
+            "  تلميحات ?ver= من روابط "
+            "الأصول (تلميحات فقط — ليست "
+            "الإصدار): " + "، ".join(shown)
+            + (f" (و{len(hints) - len(shown)}"
+               " تلميحاً آخر)"
+               if len(hints) > len(shown)
+               else ""))
+    lines.append("")
+
+    # ---- REST census
+    lines.append("🌐 واجهة REST:")
+    rest = res["rest_index"]
+    if rest["state"] == "failed":
+        lines.append(
+            "  ❌ فهرس /wp-json/ تعذّر "
+            f"جلبه: {rest['error']}")
+    elif rest["state"] == "http":
+        lines.append(
+            "  ⚠️ فهرس /wp-json/ ردّ "
+            f"HTTP {rest['status']} — لا "
+            "فهرس REST معلن على المسار "
+            "القياسي.")
+    elif rest["state"] == "invalid":
+        lines.append(
+            "  ⚠️ /wp-json/ ردّ HTTP "
+            f"{rest['status']} بجسد ليس "
+            "فهرس JSON — يُعلن كما هو.")
+    else:
+        if rest["name"]:
+            lines.append(
+                f"  اسم الموقع في الفهرس: "
+                f"{rest['name']}")
+        if rest["description"]:
+            lines.append(
+                f"  الوصف: "
+                f"{rest['description']}")
+        counts = []
+        if rest["namespaces"] is not None:
+            counts.append(
+                f"فضاءات الأسماء: "
+                f"{rest['namespaces']}")
+        if rest["routes"] is not None:
+            counts.append(
+                f"المسارات المعلنة: "
+                f"{rest['routes']}")
+        if counts:
+            lines.append(
+                "  " + " · ".join(counts))
+        lines.append(
+            "  مصادقة كلمات مرور التطبيقات "
+            "معلنة في الفهرس: "
+            + ("نعم" if rest["app_passwords"]
+               else "لا"))
+    users = res["rest_users"]
+    if users["state"] == "failed":
+        lines.append(
+            "  ❌ نقطة المؤلفين تعذّر "
+            f"جلبها: {users['error']}")
+    elif users["state"] == "restricted":
+        code = f" ({users['code']})" \
+            if users.get("code") else ""
+        lines.append(
+            "  🔒 نقطة المؤلفين مقيّدة: "
+            f"ردّت HTTP {users['status']}"
+            f"{code} — وضعية معلنة تُطبع "
+            "بحياد.")
+    elif users["state"] == "absent":
+        lines.append(
+            "  ⚠️ نقطة المؤلفين ردّت "
+            "HTTP 404 — لا نقطة مؤلفين "
+            "على المسار القياسي.")
+    elif users["state"] == "http":
+        lines.append(
+            "  ⚠️ نقطة المؤلفين ردّت "
+            f"HTTP {users['status']} — "
+            "تُعلن كما هي.")
+    elif users["state"] == "ok":
+        total_note = " (من ترويسة " \
+            "X-WP-Total)" \
+            if users["total_from_header"] \
+            else ""
+        lines.append(
+            "  👥 المؤلفون العلنيون: "
+            f"{users['total']} مؤلفاً"
+            f"{total_note} — ما تنشره "
+            "واجهة الموقع العلنية نفسها:")
+        shown = users["authors"][
+            :_WPA_USERS_CAP]
+        for author in shown:
+            label = author["name"] or "—"
+            if author["slug"]:
+                label += f" ({author['slug']})"
+            lines.append(f"    • {label}")
+        if len(users["authors"]) > len(shown):
+            lines.append(
+                f"    • … و"
+                f"{len(users['authors']) - len(shown)}"
+                " مؤلفاً إضافياً في الصفحة")
+        if users["total"] > len(
+                users["authors"]):
+            lines.append(
+                "    (القائمة المعروضة هي "
+                "صفحة الواجهة الأولى؛ العدد "
+                "الكلي أعلاه.)")
+        lines.append(
+            "  🔵 نقطة المؤلفين علنية "
+            "بالتصميم — راجع إن كان "
+            "مقصوداً.")
+    lines.append("")
+
+    # ---- plugin/theme census
+    lines.append("🧩 تعداد الإضافات والقوالب:")
+    census = res["census"]
+    lines.extend(_wpa_census_lines(
+        "  الإضافات", census["plugins"],
+        _WPA_PLUGINS_CAP))
+    lines.extend(_wpa_census_lines(
+        "  القوالب", census["themes"],
+        _WPA_THEMES_CAP))
+    lines.append(
+        "  قاعدة الإسناد: الإصدار يُنسب "
+        "للإضافة/القالب فقط عندما يركب "
+        "?ver= على رابط أصلها نفسه — "
+        "إصدار النواة على أصول wp-includes "
+        "لا يُنسب لأي إضافة.")
+    archive = res["archive"]
+    if archive["state"] == "failed":
+        lines.append(
+            "  ⚠️ ساق الأرشيف: تعذّر "
+            "الوصول إلى فهرسَي الأرشيف "
+            "معاً — التعداد من الصفحة "
+            "الرئيسية فقط.")
+    elif archive["state"] == "partial":
+        lines.append(
+            "  ⚠️ ساق الأرشيف جزئية — أحد "
+            "الفهرسين تعذّر الوصول إليه "
+            f"(فُحص {archive['total_urls']} "
+            "رابطاً مفهرساً).")
+    else:
+        lines.append(
+            "  ساق الأرشيف: فُحص "
+            f"{archive['total_urls']} رابطاً "
+            "مفهرساً.")
+    lines.append("")
+
+    # ---- posture lines
+    lines.append("📮 وضعيات معلنة:")
+    xmlrpc = res["xmlrpc"]
+    if xmlrpc["state"] == "failed":
+        lines.append(
+            "  ❌ ‏/xmlrpc.php تعذّر جلبه: "
+            f"{xmlrpc['error']}")
+    elif xmlrpc["verdict"] == "enabled":
+        lines.append(
+            "  🔵 ‏XML-RPC مفعّل: "
+            "/xmlrpc.php يردّ بالتحية "
+            "القياسية «يقبل طلبات POST "
+            "فقط» — وضعية معلنة.")
+    elif xmlrpc["verdict"] == "absent":
+        lines.append(
+            "  ‏XML-RPC: ‏/xmlrpc.php غير "
+            "موجود (404).")
+    elif xmlrpc["verdict"] == "blocked":
+        lines.append(
+            "  ‏XML-RPC: ‏/xmlrpc.php "
+            "محجوب (403).")
+    else:
+        lines.append(
+            "  ‏XML-RPC: ‏/xmlrpc.php ردّ "
+            f"HTTP {xmlrpc['status']} بلا "
+            "التحية القياسية — يُعلن كما "
+            "هو.")
+    login = res["login"]
+    if login["state"] == "failed":
+        lines.append(
+            "  ❌ صفحة الدخول تعذّر "
+            f"جلبها: {login['error']}")
+    elif login["status"] == 200:
+        lines.append(
+            "  صفحة الدخول /wp-login.php: "
+            "موجودة على المسار القياسي "
+            "(HTTP 200).")
+    elif login["status"] == 404:
+        lines.append(
+            "  صفحة الدخول /wp-login.php: "
+            "غير موجودة على المسار "
+            "القياسي (404).")
+    else:
+        lines.append(
+            "  صفحة الدخول /wp-login.php: "
+            f"ردّت HTTP {login['status']} "
+            "— تُعلن كما هي.")
+    uploads = res["uploads"]
+    if uploads["state"] == "failed":
+        lines.append(
+            "  ❌ مجلد الرفوعات تعذّر "
+            f"جلبه: {uploads['error']}")
+    elif uploads["listing"]:
+        lines.append(
+            "  🟡 فهرسة مجلد الرفوعات "
+            "/wp-content/uploads/ مفتوحة: "
+            "الرد يحمل توقيع «Index of» "
+            "المنشور نفسه الذي يستخدمه "
+            "‏/expose.")
+    elif uploads["status"] == 200:
+        lines.append(
+            "  مجلد الرفوعات "
+            "/wp-content/uploads/: يردّ "
+            "200 بلا توقيع فهرسة ظاهر.")
+    elif uploads["status"] == 403:
+        lines.append(
+            "  مجلد الرفوعات "
+            "/wp-content/uploads/: محجوب "
+            "(403) — لا فهرسة ظاهرة.")
+    elif uploads["status"] == 404:
+        lines.append(
+            "  مجلد الرفوعات "
+            "/wp-content/uploads/: غير "
+            "موجود (404).")
+    else:
+        lines.append(
+            "  مجلد الرفوعات "
+            "/wp-content/uploads/: ردّ "
+            f"HTTP {uploads['status']} — "
+            "يُعلن كما هو.")
+    lines.append("")
+    lines.append(
+        "ملاحظة: التدقيق يقرأ ما ينشره "
+        "ووردبريس نفسه علناً ويحكم فقط "
+        "حيث تُطلق قاعدة منشورة؛ كل "
+        "الطلبات GET مهذبة — لا دخول ولا "
+        "POST في أي خطوة. لا يُخزَّن شيء.")
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- v12.97
 # «🔍 ثلاثي التحليل العميق العلني» — /cspdeep +
 # /errcensus + /uploadcensus (bot v12.97):
@@ -55797,6 +56803,22 @@ def handle_message(msg):
                 "step": "uploadcensus_await_target"}
             send(chat_id, UPLOADCENSUS_PROMPT)
         return
+    if text.startswith("/wpaudit"):
+        arg = text[len("/wpaudit"):].strip()
+        if arg:
+            send(chat_id, "🔎 جارٍ تدقيق "
+                          "ووردبريس…")
+            try:
+                card = wpaudit_card_lookup(arg)
+            except Exception as exc:
+                card = (f"❌ تعذّر إكمال "
+                        f"التدقيق: {exc}")
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "wpaudit_await_target"}
+            send(chat_id, WPAUDIT_PROMPT)
+        return
     if text.startswith("/maildeep"):
         arg = text[len("/maildeep"):].strip()
         if arg:
@@ -58277,6 +59299,17 @@ def handle_message(msg):
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == \
+            "wpaudit_await_target":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ تدقيق "
+                      "ووردبريس…")
+        try:
+            card = wpaudit_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التدقيق: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
             "cspdeep_await_target":
         STATE.pop(chat_id, None)
         send(chat_id, "🔎 جارٍ تحليل "
@@ -58883,6 +59916,10 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "uploadcensus_await_target"}
         send(chat_id, UPLOADCENSUS_PROMPT)
+    elif data == "wpaudit_card":
+        STATE[chat_id] = {
+            "step": "wpaudit_await_target"}
+        send(chat_id, WPAUDIT_PROMPT)
     elif data == "pwpolicy_card":
         STATE[chat_id] = {
             "step": "pwpolicy_await_target"}
