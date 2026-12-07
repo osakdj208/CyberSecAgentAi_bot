@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.80"
+BOT_VERSION = "v12.81"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1297,6 +1297,57 @@ CATALOG_NOTE = (
     "غياب التوقيع ليس شهادة أمان. "
     "والجدار المرصود سياق على سطر "
     "حالة ساق التقنيات لا درجة. ولا "
+    "يُخزَّن شيء. "
+    "(78) الحمض النووي للبنية — بطاقة "
+    "هوية بنية أي نطاق في شاشة واحدة، "
+    "مُجمَّعة من أرجل البوت العلنية "
+    "الموجودة أصلاً فقط: مزوّد DNS "
+    "يُصنَّف من سجلات NS بجدول منشور "
+    "(Cloudflare بخاتمة ns.cloudflare.com، "
+    "وGoogle بخاتمتي googledomains.com "
+    "وgoogle.com، وAmazon Route 53 "
+    "باحتواء awsdns- في اسم المضيف، "
+    "وMicrosoft Azure DNS بخاتمات "
+    "azure-dns)، ومزوّد البريد من MX "
+    "بجدول منشور (Google Workspace "
+    "وMicrosoft 365 وProofpoint "
+    "وMimecast) — وما لم يطابق الجدول "
+    "يُطبع خاماً باسم «مزود آخر» ولا "
+    "يُخمَّن أبداً، والسجلّات الخام "
+    "تُطبع في الحالين. والاستضافة من "
+    "أول عنوان A ومسار معلومات "
+    "العناوين الموجود (منظمة/ASN "
+    "ومدينة ودولة حين تتوفر، وتُعلَن "
+    "حين تتعذّر)، ومُصدِر شهادة TLS "
+    "وعدد أسماء SAN وأيام بقائها من "
+    "مسبار TLS، وبصمات التقنية والجدار "
+    "من ساق التقنيات، وعدد أسماء "
+    "سجلّات الشفافية من تعداد crt.sh. "
+    "وكل قسم مستقل: تعذّره يُعلَن على "
+    "سطر قسمه ولا يحجب البطاقة ولا "
+    "يُسمّم قسماً آخر. ولا يُخزَّن شيء. "
+    "(79) خريطة علاقات الأصول — عناقيد "
+    "علاقات أسماء النطاق كنصّ منظّم "
+    "(العنقود هو الخريطة في تيليجرام): "
+    "أسماء تعداد الشفافية (الجذر أولاً "
+    "ثم أبجدياً) تُحلّ عبر DoH بحدّ 30 "
+    "اسماً والفائض محسوب ومُعلَن، "
+    "والعنقود عنوان A واحد تتشاركه "
+    "اسمان فأكثر — يُطبع «تتشارك "
+    "عنواناً» واقعةَ قياس ولا يُقال "
+    "«نفس المالك» أبداً — مرتّبة "
+    "بالحجم ثم العنوان، والأسماء "
+    "الوحيدة تُعدّ ولا تُسرد، وفشل "
+    "الحلّ وغياب سجل A يُعدّان منفصلين "
+    "في سطر واحد مجمّع، وقرابة "
+    "الشهادة عنقود واحد: أسماء "
+    "التعداد الواقعة في SAN شهادة "
+    "الجذر، وخوادم أسماء النطاق سياق "
+    "يُطبع مرة واحدة (تتشاركها كل "
+    "الأسماء بحكم التعريف — لا حلّ "
+    "NS لكل اسم يُفتعَل). وتعذّر "
+    "التعداد نفسه بطاقة فشل صريحة "
+    "لأن الخريطة تُبنى عليه. ولا "
     "يُخزَّن شيء. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
@@ -2998,6 +3049,8 @@ MAIN_KB = kb([
     [("💓 نبض الأسطول", "fleet_card")],
     [("⏳ رادار شهادات الأسطول", "certwatch_card")],
     [("⚖️ مقيّم خطورة التعرّض", "expose_card")],
+    [("🧬 الحمض النووي للبنية", "dna_card"),
+     ("🕸️ خريطة علاقات الأصول", "relmap_card")],
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
@@ -35319,6 +35372,752 @@ def expose_card_lookup(text, **kw):
         "وقائمة مجلد 🟠. لا يُخزَّن شيء.")
     return "\n".join(lines)
 
+# ---------------------------------------------------------------- v12.81
+# «🧬 الحمض النووي للبنية + 🕸️ خريطة علاقات
+# الأصول» (bot v12.81): stage E1 of the
+# expert list — two VIEWS over measurements
+# the bot already makes, answering two
+# questions no single existing card answers:
+# «who runs this domain's infrastructure?»
+# (/dna) and «which of its names live
+# together?» (/relmap).
+#
+# DOCTRINE (shared by both views):
+# * EXISTING LEGS ONLY. /dna assembles
+#   _doh_query (NS / MX / A), the codebase's
+#   IP-info path (_ipinfo_lookup — ASN/org
+#   of the first A address), tls_probe
+#   (issuer + SAN count), _tech_fetch +
+#   tech_detect + waf_detect (the tech/WAF
+#   summary), and _crtsh_entries +
+#   radar_census (the CT name count).
+#   /relmap assembles _crtsh_entries +
+#   radar_census (the name census), one DoH
+#   A lookup per census name, tls_probe
+#   (the root certificate's SAN list), and
+#   one DoH NS read for context.
+# * Every section is INDEPENDENTLY
+#   declared: a failed leg prints its own
+#   failure line and never blocks the card
+#   or poisons a sibling section.
+# * Nothing is inferred beyond what a leg
+#   observed: names sharing an address are
+#   printed as «تتشارك عنواناً» — a
+#   measurement fact, NEVER «نفس المالك».
+# * Provider classification uses the two
+#   PUBLISHED tables below and nothing
+#   else; an unmatched provider is printed
+#   as «مزود آخر» with the raw records —
+#   never guessed into a brand.
+# * Nothing is stored anywhere.
+#
+# THE PUBLISHED DNS-PROVIDER TABLE (by NS
+# hostname — suffix match, or the one
+# documented contains-match for Route 53,
+# whose hostnames are ns-<n>.awsdns-<n>.*):
+#   ns.cloudflare.com ......... Cloudflare
+#   googledomains.com /
+#   google.com ................ Google
+#                               (Cloud DNS / Domains)
+#   *awsdns-* ................. Amazon Route 53
+#   azure-dns.com / .net /
+#   .org / .info .............. Microsoft Azure DNS
+#   anything else ............. مزود آخر (raw NS printed)
+#
+# THE PUBLISHED MAIL-PROVIDER TABLE (by MX
+# hostname suffix):
+#   google.com / googlemail.com  Google Workspace
+#   mail.protection.outlook.com  Microsoft 365
+#   pphosted.com .............. Proofpoint
+#   mimecast.com .............. Mimecast
+#   anything else ............. مزود آخر (raw MX printed)
+#
+# Classification rule (both tables): every
+# hostname is classified on its own; the
+# section's provider is the single known
+# label when all classified hosts agree,
+# the « + »-join when several known labels
+# appear, and «مزود آخر» when none match.
+# The raw records are printed either way.
+#
+# /relmap CLUSTER RULES (published):
+# * Census names come from crt.sh via
+#   radar_census; the root goes first,
+#   then alphabetical. At most
+#   _RELMAP_RESOLVE_CAP (30) names are
+#   resolved; the rest are counted as
+#   extras, never silently dropped.
+# * A cluster is one A address shared by
+#   >= 2 resolved names. Clusters sort by
+#   size (desc), then address. A resolved
+#   name in no cluster is a singleton
+#   (counted, not listed).
+# * A name whose DoH lookup FAILED (None)
+#   and a name with NO A record ([]) are
+#   different facts and are counted
+#   separately in one aggregate line.
+# * Certificate kinship = census names
+#   that also appear in the root
+#   certificate's SAN list (wildcards
+#   normalised), printed as ONE cluster.
+# * The domain's NS set is printed ONCE
+#   as context — every name under the
+#   domain shares it by definition, so no
+#   per-name NS lookup is faked.
+
+_DNA_LIST_CAP = 6
+_DNA_TECH_CAP = 6
+_RELMAP_RESOLVE_CAP = 30
+_RELMAP_CLUSTER_CAP = 15
+_RELMAP_CLUSTER_NAMES_CAP = 10
+_RELMAP_KIN_CAP = 15
+
+# (label, suffixes, contains) — see the
+# published tables in the section header.
+_DNA_NS_PROVIDERS = (
+    ("Cloudflare",
+     ("ns.cloudflare.com",), ()),
+    ("Google (Cloud DNS / Domains)",
+     ("googledomains.com", "google.com"), ()),
+    ("Amazon Route 53",
+     (), ("awsdns-",)),
+    ("Microsoft Azure DNS",
+     ("azure-dns.com", "azure-dns.net",
+      "azure-dns.org", "azure-dns.info"), ()),
+)
+_DNA_MX_PROVIDERS = (
+    ("Google Workspace",
+     ("google.com", "googlemail.com"), ()),
+    ("Microsoft 365",
+     ("mail.protection.outlook.com",), ()),
+    ("Proofpoint",
+     ("pphosted.com",), ()),
+    ("Mimecast",
+     ("mimecast.com",), ()),
+)
+
+_DNA_DOCTRINE = (
+    "بطاقة هوية مُجمَّعة من قياسات البوت "
+    "العلنية الموجودة أصلاً فقط — كل قسم "
+    "بساقه، وقسمٌ تعذّر يُعلَن كما هو ولا "
+    "يُخمَّن.")
+
+_RELMAP_DOCTRINE = (
+    "خريطة من قياسات علنية: أسماء تتشارك "
+    "عنواناً تُطبع كما رُصدت — تشارك "
+    "العنوان واقعة قياس، لا إثبات أن "
+    "المالك واحد.")
+
+DNA_PROMPT = (
+    "🧬 الحمض النووي للبنية: أرسل اسم "
+    "النطاق (مثال: example.com) — أجمّع "
+    "بطاقة هويته من قياسات علنية موجودة "
+    "أصلاً: مزوّد DNS من سجلات NS، ومزوّد "
+    "البريد من MX، والاستضافة من عنوانه "
+    "ومنظمته، ومُصدِر الشهادة وعدد أسمائها، "
+    "وبصمات التقنية والجدار، وعدد أسماء "
+    "سجلّات الشفافية.")
+
+RELMAP_PROMPT = (
+    "🕸️ خريطة علاقات الأصول: أرسل اسم "
+    "النطاق (مثال: example.com) — أبني "
+    "عناقيد علاقاته من تعداد سجلّات "
+    "الشفافية وحلول DNS العامة: أسماء "
+    "تتشارك عنواناً واحداً، وقرابة شهادة "
+    "الجذر، وسياق خوادم الأسماء.")
+
+
+def _dna_domain_of(text):
+    """Shared target parsing for both
+    views -> (domain, None) or
+    (None, error card)."""
+    raw = (text or "").strip()
+    if raw.startswith(("http://",
+                       "https://")):
+        host = urllib.parse.urlparse(
+            raw[:600]).hostname or ""
+        if not host:
+            return None, (
+                "❌ أرسل رابطاً صحيحاً أو "
+                "اسم نطاق (مثال: "
+                "example.com).")
+        try:
+            return validate_host(host), None
+        except ValueError as exc:
+            return None, f"❌ {exc}"
+    try:
+        return validate_host(raw), None
+    except ValueError as exc:
+        return None, f"❌ {exc}"
+
+
+def _dna_host_of(value):
+    """One raw DNS answer -> the bare
+    hostname: an MX answer's «10 host.»
+    shape loses its preference, and any
+    trailing dot is stripped."""
+    parts = str(value or "").split()
+    if not parts:
+        return ""
+    return parts[-1].strip().lower().rstrip(".")
+
+
+def _dna_provider_of(host, table):
+    """One hostname against a published
+    provider table -> the label, or None
+    when nothing matches (never guessed)."""
+    host = (host or "").strip().lower().rstrip(".")
+    if not host:
+        return None
+    for label, suffixes, contains in table:
+        for suffix in suffixes:
+            if host == suffix or \
+                    host.endswith("." + suffix):
+                return label
+        for needle in contains:
+            if needle in host:
+                return label
+    return None
+
+
+def _dna_provider_summary(hosts, table):
+    """The published aggregation rule over
+    a section's hostnames -> the single
+    agreed label, the « + »-join of
+    several known labels, or None when no
+    hostname matched any known provider."""
+    known = []
+    for host in hosts:
+        label = _dna_provider_of(host, table)
+        if label and label not in known:
+            known.append(label)
+    if not known:
+        return None
+    return " + ".join(known)
+
+
+def _dna_join_capped(items, cap):
+    """«a، b، c» for at most cap items,
+    with the overflow counted, not
+    silently dropped."""
+    items = list(items)
+    shown = "، ".join(items[:cap])
+    extra = len(items) - cap
+    if extra > 0:
+        shown += f" — و{extra} أخرى"
+    return shown
+
+
+def dna_collect(text, doh=None,
+                tls_fn=None, tech_fetch=None,
+                crtsh_entries=None,
+                ipinfo_fn=None):
+    """The full /dna assembly for one
+    domain -> {"domain", "sections"} on
+    success; {"domain": None, "error"}
+    when the target itself is refused.
+    Every section is an EXISTING leg
+    behind its own guard (see the section
+    header); a failed section carries
+    ok=False and contributes nothing but
+    its own declaration."""
+    domain, error = _dna_domain_of(text)
+    if domain is None:
+        return {"domain": None,
+                "error": error}
+    doh = doh or _doh_query
+    sections = {}
+    # ---- NS section ----
+    try:
+        raw = doh(domain, "NS")
+        if raw is None:
+            sections["ns"] = {"ok": False}
+        else:
+            hosts = sorted({
+                h for h in
+                (_dna_host_of(v) for v in raw)
+                if h})
+            sections["ns"] = {
+                "ok": True, "hosts": hosts,
+                "provider":
+                    _dna_provider_summary(
+                        hosts,
+                        _DNA_NS_PROVIDERS)}
+    except Exception:
+        sections["ns"] = {"ok": False}
+    # ---- MX section ----
+    try:
+        raw = doh(domain, "MX")
+        if raw is None:
+            sections["mx"] = {"ok": False}
+        else:
+            hosts = sorted({
+                h for h in
+                (_dna_host_of(v) for v in raw)
+                if h})
+            sections["mx"] = {
+                "ok": True, "hosts": hosts,
+                "provider":
+                    _dna_provider_summary(
+                        hosts,
+                        _DNA_MX_PROVIDERS)}
+    except Exception:
+        sections["mx"] = {"ok": False}
+    # ---- hosting section (A + IP info) ----
+    try:
+        raw = doh(domain, "A")
+        if raw is None:
+            sections["hosting"] = {
+                "ok": False,
+                "note": "تعذّر استعلام A"}
+        elif not raw:
+            sections["hosting"] = {
+                "ok": False,
+                "note": "لا سجل A معلناً"}
+        else:
+            ip = sorted(
+                str(v).strip() for v in raw
+                if str(v).strip())[0]
+            info = None
+            try:
+                info = (ipinfo_fn or
+                        _ipinfo_lookup)(ip)
+            except Exception:
+                info = None
+            sections["hosting"] = {
+                "ok": True, "ip": ip,
+                "org": (info or {}).get("org"),
+                "city": (info or {}).get(
+                    "city"),
+                "country": (info or {}).get(
+                    "country")}
+    except Exception:
+        sections["hosting"] = {"ok": False,
+                                "note": "تعذّرت "
+                                        "الساق"}
+    # ---- TLS section ----
+    try:
+        probe = (tls_fn or tls_probe)(domain)
+        cert = probe.get("cert")
+        default = probe.get("default") or {}
+        if not default.get("ok") or \
+                not cert:
+            sections["tls"] = {"ok": False}
+        else:
+            sections["tls"] = {
+                "ok": True,
+                "issuer": cert.get(
+                    "issuer_org")
+                or cert.get("issuer_cn")
+                or cert.get("issuer"),
+                "sans": len(cert.get("sans")
+                            or []),
+                "days_left": cert.get(
+                    "days_left")}
+    except Exception:
+        sections["tls"] = {"ok": False}
+    # ---- tech / WAF section ----
+    try:
+        fetched = (tech_fetch or
+                   _tech_fetch)(
+            "https://" + domain)
+        sections["tech"] = {
+            "ok": True,
+            "found": tech_detect(fetched),
+            "waf": waf_detect(fetched)}
+    except Exception:
+        sections["tech"] = {"ok": False}
+    # ---- CT census section ----
+    try:
+        entries = (crtsh_entries or
+                   _crtsh_entries)(domain)
+        if entries is None:
+            sections["ct"] = {"ok": False}
+        else:
+            sections["ct"] = {
+                "ok": True,
+                "count": len(radar_census(
+                    entries, domain))}
+    except Exception:
+        sections["ct"] = {"ok": False}
+    return {"domain": domain,
+            "sections": sections}
+
+
+def dna_card_lookup(text, **kw):
+    """The /dna card: one infrastructure
+    identity card assembled from the bot's
+    existing public legs. Nothing is
+    stored."""
+    res = dna_collect(text, **kw)
+    if res["domain"] is None:
+        return res["error"]
+    domain = res["domain"]
+    sec = res["sections"]
+    lines = [f"🧬 الحمض النووي للبنية — "
+             f"{domain}",
+             _DNA_DOCTRINE, ""]
+    ns = sec["ns"]
+    if not ns["ok"]:
+        lines.append(
+            "🌐 خوادم الأسماء (NS): ⚠️ تعذّر "
+            "قياس هذا القسم الآن — لا تخمين")
+    elif not ns["hosts"]:
+        lines.append(
+            "🌐 خوادم الأسماء (NS): لا سجلات "
+            "NS معلنة")
+    else:
+        provider = ns["provider"] or \
+            "مزود آخر"
+        lines.append(
+            f"🌐 خوادم الأسماء (NS): "
+            f"{provider} — "
+            + _dna_join_capped(
+                ns["hosts"], _DNA_LIST_CAP))
+    mx = sec["mx"]
+    if not mx["ok"]:
+        lines.append(
+            "✉️ خوادم البريد (MX): ⚠️ تعذّر "
+            "قياس هذا القسم الآن — لا تخمين")
+    elif not mx["hosts"]:
+        lines.append(
+            "✉️ خوادم البريد (MX): لا سجلات "
+            "MX معلنة")
+    else:
+        provider = mx["provider"] or \
+            "مزود آخر"
+        lines.append(
+            f"✉️ خوادم البريد (MX): "
+            f"{provider} — "
+            + _dna_join_capped(
+                mx["hosts"], _DNA_LIST_CAP))
+    hosting = sec["hosting"]
+    if not hosting["ok"]:
+        lines.append(
+            "🖥️ الاستضافة: ⚠️ "
+            + (hosting.get("note")
+               or "تعذّر قياس هذا القسم الآن")
+            + " — لا تخمين")
+    else:
+        line = f"🖥️ الاستضافة: {hosting['ip']}"
+        if hosting.get("org"):
+            line += f" — {hosting['org']}"
+            place = "، ".join(
+                x for x in (hosting.get(
+                    "city"),
+                            hosting.get(
+                                "country"))
+                if x)
+            if place:
+                line += f" ({place})"
+        else:
+            line += (" — تعذّر جلب منظمة/"
+                     "ASN العنوان الآن")
+        lines.append(line)
+    tls = sec["tls"]
+    if not tls["ok"]:
+        lines.append(
+            "🔐 شهادة TLS: ⚠️ تعذّر قياس "
+            "هذا القسم الآن — لا تخمين")
+    else:
+        line = "🔐 شهادة TLS: المُصدِر " + (
+            tls.get("issuer") or "غير معلن")
+        line += (f" — {tls['sans']} اسماً "
+                 "في SAN")
+        if tls.get("days_left") is not None:
+            line += (f" — تنتهي بعد "
+                     f"{tls['days_left']} يوماً")
+        lines.append(line)
+    tech = sec["tech"]
+    if not tech["ok"]:
+        lines.append(
+            "👆 بصمات التقنية: ⚠️ تعذّر "
+            "قياس هذا القسم الآن — لا تخمين")
+    else:
+        if not tech["found"]:
+            lines.append(
+                "👆 بصمات التقنية: لم تُلتقط "
+                "بصمات معلنة في هذه الزيارة")
+        else:
+            parts = [
+                f"{item['name']}: "
+                f"{item['detail']}"
+                for item in
+                tech["found"][:_DNA_TECH_CAP]]
+            extra = len(tech["found"]) - \
+                _DNA_TECH_CAP
+            if extra > 0:
+                parts.append(f"و{extra} أخرى")
+            lines.append(
+                "👆 بصمات التقنية: "
+                + " • ".join(parts))
+        if tech["waf"]:
+            lines.append(
+                "🛡️ الجدار المرصود: "
+                + "، ".join(
+                    w["vendor"]
+                    for w in tech["waf"])
+                + " (من الرد العادي فقط)")
+        else:
+            lines.append(
+                "🛡️ الجدار: لم تُرصد بصمة "
+                "معروفة في الرد العادي — هذا "
+                "لا ينفي وجوده")
+    ct = sec["ct"]
+    if not ct["ok"]:
+        lines.append(
+            "📜 سجلّات الشفافية (CT): ⚠️ "
+            "تعذّر قياس هذا القسم الآن — "
+            "لا تخمين")
+    else:
+        lines.append(
+            f"📜 سجلّات الشفافية (CT): "
+            f"{ct['count']} اسماً معروفاً")
+    lines.append("")
+    lines.append(
+        "كل قسم قِيس بساق البوت الموجودة "
+        "أصلاً (DoH ومسار معلومات العناوين "
+        "ومسبار TLS وبصمة التقنيات وتعداد "
+        "الشفافية)؛ والتصنيف بجدولَي "
+        "المزوّدين المنشورين فقط — وما لم "
+        "يطابق يُطبع خاماً باسم «مزود آخر». "
+        "ولا يُخزَّن شيء.")
+    return "\n".join(lines)
+
+
+def relmap_collect(text, doh=None,
+                   tls_fn=None,
+                   crtsh_entries=None):
+    """The full /relmap computation for
+    one domain -> {"domain", "census_ok",
+    ...} (see the section header for the
+    published cluster rules). The census
+    is the map's base: when it fails the
+    result carries census_ok=False and the
+    card is an honest failure card."""
+    domain, error = _dna_domain_of(text)
+    if domain is None:
+        return {"domain": None,
+                "error": error}
+    doh = doh or _doh_query
+    try:
+        entries = (crtsh_entries or
+                   _crtsh_entries)(domain)
+    except Exception:
+        entries = None
+    if entries is None:
+        return {"domain": domain,
+                "census_ok": False}
+    census = radar_census(entries, domain)
+    ordered = ([domain] if domain in census
+               else []) + sorted(
+        n for n in census if n != domain)
+    total = len(ordered)
+    to_resolve = ordered[:_RELMAP_RESOLVE_CAP]
+    extras = total - len(to_resolve)
+    resolved = {}
+    failed = 0
+    empty = 0
+    for name in to_resolve:
+        try:
+            answers = doh(name, "A")
+        except Exception:
+            answers = None
+        if answers is None:
+            failed += 1
+            continue
+        ips = sorted({
+            str(v).strip().rstrip(".")
+            for v in answers
+            if str(v).strip()})
+        if not ips:
+            empty += 1
+            continue
+        resolved[name] = ips
+    by_ip = {}
+    for name, ips in resolved.items():
+        for ip in ips:
+            by_ip.setdefault(ip, set()).add(
+                name)
+    clusters = [
+        (ip, sorted(names))
+        for ip, names in by_ip.items()
+        if len(names) >= 2]
+    clusters.sort(key=lambda c: (-len(c[1]),
+                                 c[0]))
+    shared = set()
+    for _ip, names in clusters:
+        shared.update(names)
+    singletons = [n for n in resolved
+                  if n not in shared]
+    # ---- certificate kinship ----
+    kin = None
+    try:
+        probe = (tls_fn or tls_probe)(
+            domain)
+        cert = probe.get("cert")
+        default = probe.get("default") \
+            or {}
+        if default.get("ok") and cert:
+            sans = set()
+            for san in cert.get("sans") \
+                    or []:
+                name = str(san).strip() \
+                    .lower().rstrip(".")
+                if name.startswith("*."):
+                    name = name[2:]
+                if name:
+                    sans.add(name)
+            kin = sorted(
+                n for n in ordered
+                if n in sans)
+    except Exception:
+        kin = None
+    # ---- nameserver context ----
+    ns_hosts = None
+    try:
+        raw = doh(domain, "NS")
+        if raw is not None:
+            ns_hosts = sorted({
+                h for h in
+                (_dna_host_of(v) for v in raw)
+                if h})
+    except Exception:
+        ns_hosts = None
+    return {"domain": domain,
+            "census_ok": True,
+            "total": total,
+            "resolved_count": len(resolved),
+            "extras": extras,
+            "clusters": clusters,
+            "singletons": singletons,
+            "failed": failed,
+            "empty": empty,
+            "kin": kin,
+            "ns_hosts": ns_hosts}
+
+
+def relmap_card_lookup(text, **kw):
+    """The /relmap card: the asset
+    relationship clusters of one domain
+    as structured text. Nothing is
+    stored."""
+    res = relmap_collect(text, **kw)
+    if res["domain"] is None:
+        return res["error"]
+    domain = res["domain"]
+    if not res["census_ok"]:
+        return (
+            f"🕸️ خريطة علاقات الأصول — "
+            f"{domain}\n"
+            "⚠️ تعذّر جلب تعداد أسماء "
+            "سجلّات الشفافية الآن — الخريطة "
+            "تُبنى عليه، فلا خريطة بلا تعداد "
+            "ولا تخمين؛ أعد المحاولة لاحقاً.")
+    lines = [f"🕸️ خريطة علاقات الأصول — "
+             f"{domain}",
+             _RELMAP_DOCTRINE, ""]
+    head = (f"📜 أسماء من سجلّات "
+            f"الشفافية: {res['total']} — "
+            f"حُلّ {res['resolved_count']} "
+            f"منها")
+    if res["extras"]:
+        head += (f" (الحدّ "
+                 f"{_RELMAP_RESOLVE_CAP} "
+                 f"اسماً؛ {res['extras']} "
+                 "اسماً إضافياً لم يُحلّ)")
+    lines.append(head)
+    if res["ns_hosts"] is None:
+        lines.append(
+            "🧭 خوادم الأسماء (سياق): ⚠️ "
+            "تعذّر قياسها الآن")
+    elif not res["ns_hosts"]:
+        lines.append(
+            "🧭 خوادم الأسماء (سياق): لا "
+            "سجلات NS معلنة")
+    else:
+        lines.append(
+            "🧭 خوادم الأسماء (سياق): "
+            + _dna_join_capped(
+                res["ns_hosts"],
+                _DNA_LIST_CAP)
+            + " — تشترك فيها كل أسماء "
+              "النطاق بحكم التعريف")
+    lines.append("")
+    lines.append("🔗 عناقيد العناوين "
+                 "المشتركة:")
+    clusters = res["clusters"]
+    if not clusters:
+        lines.append(
+            "  لا عناقيد — كل اسم محلول "
+            "على عنوان لا يشاركه فيه غيره "
+            "مما حُلّ")
+    else:
+        for ip, names in \
+                clusters[:_RELMAP_CLUSTER_CAP]:
+            shown = "، ".join(
+                names[:_RELMAP_CLUSTER_NAMES_CAP])
+            extra = len(names) - \
+                _RELMAP_CLUSTER_NAMES_CAP
+            if extra > 0:
+                shown += f" — و{extra} أخرى"
+            lines.append(
+                f"  • {ip} — {len(names)} "
+                f"أسماء تتشارك هذا العنوان: "
+                f"{shown}")
+        extra_clusters = len(clusters) - \
+            _RELMAP_CLUSTER_CAP
+        if extra_clusters > 0:
+            lines.append(
+                f"  • … و{extra_clusters} "
+                "عنقوداً إضافياً")
+    lines.append(
+        f"👤 أسماء وحيدة العنوان: "
+        f"{len(res['singletons'])}")
+    if res["kin"] is None:
+        lines.append(
+            "🔐 قرابة الشهادة: ⚠️ تعذّر "
+            "قياس شهادة الجذر الآن — لا "
+            "تخمين")
+    elif not res["kin"]:
+        lines.append(
+            "🔐 قرابة الشهادة: لا اسم من "
+            "التعداد في قائمة SAN لشهادة "
+            "الجذر")
+    else:
+        shown = "، ".join(
+            res["kin"][:_RELMAP_KIN_CAP])
+        extra = len(res["kin"]) - \
+            _RELMAP_KIN_CAP
+        if extra > 0:
+            shown += f" — و{extra} أخرى"
+        lines.append(
+            f"🔐 قرابة الشهادة "
+            f"({len(res['kin'])} أسماء من "
+            f"التعداد في SAN شهادة الجذر): "
+            f"{shown}")
+    if res["failed"] or res["empty"]:
+        parts = []
+        if res["failed"]:
+            parts.append(
+                f"تعذّر حلّ {res['failed']} "
+                "اسماً (فشل الاستعلام)")
+        if res["empty"]:
+            parts.append(
+                f"{res['empty']} بلا سجل A")
+        lines.append("⚠️ " + "؛ ".join(parts))
+    lines.append("")
+    lines.append(
+        "العناقيد من تعداد الشفافية وحلول "
+        "DoH العامة لحظة الطلب، بحدّ حلّ "
+        f"{_RELMAP_RESOLVE_CAP} اسماً؛ "
+        "وتشارك عنوانٍ واحد لا يعني أن "
+        "الأسماء لمالك واحد — عند موفّري "
+        "الاستضافة المشتركة وCDN تتشارك "
+        "آلاف المواقع عنواناً واحداً. ولا "
+        "يُخزَّن شيء.")
+    return "\n".join(lines)
+
 # ---------------------------------------------------------------- v12.70
 # «أرشيف الروابط وأشباحه» (bot v12.70):
 # stage T2 of the students' 100-tool table
@@ -40972,6 +41771,36 @@ def handle_message(msg):
                 "step": "expose_await_domain"}
             send(chat_id, EXPOSE_PROMPT)
         return
+    if text.startswith("/dna"):
+        arg = text[len("/dna"):].strip()
+        if arg:
+            send(chat_id, "🧬 جارٍ تجميع "
+                          "بطاقة هوية البنية…")
+            try:
+                card = dna_card_lookup(arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال البطاقة: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "dna_await_domain"}
+            send(chat_id, DNA_PROMPT)
+        return
+    if text.startswith("/relmap"):
+        arg = text[len("/relmap"):].strip()
+        if arg:
+            send(chat_id, "🕸️ جارٍ بناء "
+                          "خريطة علاقات الأصول…")
+            try:
+                card = relmap_card_lookup(arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال الخريطة: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "relmap_await_domain"}
+            send(chat_id, RELMAP_PROMPT)
+        return
     if text.startswith("/headers"):
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
@@ -41957,6 +42786,26 @@ def handle_message(msg):
             card = expose_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال التقييم: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "dna_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🧬 جارٍ تجميع بطاقة "
+                      "هوية البنية…")
+        try:
+            card = dna_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال البطاقة: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "relmap_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🕸️ جارٍ بناء خريطة "
+                      "علاقات الأصول…")
+        try:
+            card = relmap_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الخريطة: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "exposed_await_target":
@@ -43417,6 +44266,12 @@ def handle_callback(cb):
     elif data == "expose_card":
         STATE[chat_id] = {"step": "expose_await_domain"}
         send(chat_id, EXPOSE_PROMPT)
+    elif data == "dna_card":
+        STATE[chat_id] = {"step": "dna_await_domain"}
+        send(chat_id, DNA_PROMPT)
+    elif data == "relmap_card":
+        STATE[chat_id] = {"step": "relmap_await_domain"}
+        send(chat_id, RELMAP_PROMPT)
     elif data == "apkdiff_card":
         STATE[chat_id] = {"step": "apkdiff_await_old"}
         send(chat_id, APKDIFF_PROMPT_OLD)
