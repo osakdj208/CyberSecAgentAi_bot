@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.65"
+BOT_VERSION = "v12.66"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -801,6 +801,37 @@ CATALOG_NOTE = (
     "منتج له كلمات في خرائط KEV لا سطر لها. "
     "فشل أي أصل يُسمّى ويترك حزمته المحفوظة "
     "بلا حكم. وكل طالب يرى مراقباته وحده. "
+    "(60) خريطة المقابر والحقول البكر — "
+    "للطالب الصياد: خريطة تشبّع لبرنامج من "
+    "برامجه تُحسَب من بياناته المحفوظة وحدها "
+    "(مدوّنة أنماطه /patterns وملفّ برنامجه "
+    "/program وتوأمه /twin) — للقراءة فقط: "
+    "بلا اتصال شبكي وبلا أي كتابة، ومُختبَرة "
+    "كذلك. لكل صنف من أصناف التصنيف العشرة "
+    "عدد عناوين مدوّنته وحالته بعتبات معلنة "
+    "في البطاقة نفسها: 5 عناوين فأكثر «🪦 "
+    "مقبرة مزدحمة»، و1–4 «🪏 محفورة جزئياً»، "
+    "وصفر «🌱 حقل بكر في مدوّنتك». ولكل حقل "
+    "بكر تُقترَح الأصول التي قد تستضيفه من "
+    "إشارات مخزّنة فقط وبجدول إشارات منشور: "
+    "إشارة GraphQL في ساق التوأم التقنية "
+    "لواجهات API، وإشارة نظام إدارة محتوى "
+    "للتهيئة والوصول، وإشارة دخول موحّد "
+    "للمصادقة، ورمز دفع/إتمام شراء في اسم "
+    "مضيف لمنطق الأعمال، ورابط متجر تطبيقات "
+    "في نطاق الملفّ للجوال — وكل اقتران "
+    "موسوم «إشارة تقنية مخزّنة — ليست نتيجة». "
+    "وسطح البرنامج المحفوظ يُلخَّص (جذور "
+    "الملفّ وأسماء تعداد توأمه)، وإطار الصدق "
+    "مطبوع دائماً: الخريطة مرآة للمدوّنة "
+    "والأطلس المحفوظين فقط، والحقل البكر "
+    "يعني غياب عنوان في مدوّنتك لا غياب "
+    "باحثين في الواقع، والتحقق من هاكتيفيتي "
+    "البرنامج نفسه قبل استثمار الوقت. وكل "
+    "مدخل ناقص (لا ملفّ أو لا مدوّنة) له "
+    "بطاقة صدق تسمّيه وتسمّي الأمر الذي "
+    "يبنيه — لا خريطة جزئية صامتة. وكل طالب "
+    "يرى خريطته وحده. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2400,6 +2431,7 @@ MAIN_KB = kb([
     [("🔭 رادار تغيير التكنولوجيا", "techwatch_card")],
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
+    [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
     [("🤝 درع المجتمع", "shield_card")],
     [("🏆 لوحة الشرف", "leaderboard_card")],
     [("🏁 سباق الإصلاح", "fixrace_card")],
@@ -29280,6 +29312,327 @@ def techwatch_lazy_tick(now=None):
 
 
 
+# ---------------------------------------------------------------- v12.66
+# «خريطة المقابر والحقول البكر» (bot v12.66): the
+# seventh stage of the student program. For one of
+# the student's own programs, a SATURATION MAP that
+# answers «where has everyone already dug, and
+# where does my own evidence show nobody has?» —
+# computed ONLY from the student's own stored data:
+# his /patterns corpus (v12.62: disclosed titles he
+# pasted by hand, classified by the published
+# taxonomy), his /program dossier (v12.61: the
+# in-scope assets), and his /twin (v12.64: the
+# stored tech signals and CT census names). The
+# tool is READ-ONLY and OFFLINE by construction:
+# zero network anywhere in this section and zero
+# storage writes (both test-enforced, the
+# /reportqa pattern) — it reads three stored
+# artifacts and renders a map.
+# Saturation thresholds (published here, in the
+# card and in the README): a class with >= 5
+# corpus titles is «🪦 مقبرة مزدحمة» (a crowded
+# graveyard), 1–4 is «🪏 محفورة جزئياً» (partly
+# dug), 0 is «🌱 حقل بكر في مدوّنتك» (a virgin
+# field IN YOUR CORPUS). For each virgin class the
+# map cross-references the assets that could
+# plausibly host it, derived ONLY from stored
+# signals via the finite published table below:
+#   * twin tech leg: a GraphQL signal -> api;
+#     a CMS signal (a «نظام إدارة المحتوى» item or
+#     a known CMS product in the stored detail)
+#     -> config + access; an SSO signal (OAuth /
+#     OpenID / SAML / a known IdP product)
+#     -> auth.
+#   * host-name signals (dossier roots, twin roots
+#     and twin CT names): a payment/checkout token
+#     in a host label -> logic.
+#   * dossier scope: an app-store URL asset
+#     (Play Store / App Store) -> mobile.
+# Every suggested pairing is labeled «إشارة تقنية
+# مخزّنة — ليست نتيجة» (a stored technical signal,
+# not a finding). The honesty frame is printed on
+# every map, always: the map mirrors the pasted
+# corpus only — a virgin field means NO TITLE IN
+# YOUR CORPUS, never that nobody has actually
+# looked there; the student is told to check the
+# program's own hacktivity before investing time.
+# Each missing input (no dossier / no corpus)
+# produces its own honest card naming what is
+# missing and which command builds it — never a
+# partial silent map. Access: a student sees only
+# his own data — every read is keyed by user_id.
+# Command note: /graveyard belongs to the digital
+# graveyard (v12.42, a per-domain tool with its own
+# flow), so this map answers to /satmap — neither
+# tool shadows the other.
+
+_SATMAP_GRAVEYARD_MIN = 5
+_SATMAP_ASSETS_CAP = 10
+
+_SATMAP_CLASS_KEYS = tuple(
+    key for key, _label, _kw in _QA_CLASSES) + (
+    "other",)
+
+_SATMAP_CMS_TOKENS = (
+    "wordpress", "joomla", "drupal", "magento",
+    "prestashop", "opencart", "ghost", "typo3")
+_SATMAP_SSO_TOKENS = (
+    "oauth", "openid", "saml", "keycloak", "okta",
+    "auth0", "sso")
+_SATMAP_LOGIC_LABEL_TOKENS = (
+    "payment", "checkout", "billing", "order",
+    "store", "cart", "shop")
+_SATMAP_APPSTORE_MARKERS = (
+    "play.google.com", "apps.apple.com",
+    "itunes.apple.com")
+
+_SATMAP_THRESHOLDS_LINE = (
+    "⚖️ العتبات المعلنة: "
+    f"{_SATMAP_GRAVEYARD_MIN} عناوين فأكثر = "
+    "🪦 مقبرة مزدحمة • "
+    f"1–{_SATMAP_GRAVEYARD_MIN - 1} = "
+    "🪏 محفورة جزئياً • صفر = "
+    "🌱 حقل بكر في مدوّنتك")
+
+_SATMAP_HONEST_BLOCK = (
+    "🧭 هذه الخريطة مرآة لمدوّنتك وأطلسك "
+    "المخزّنين فقط. حقل بكر هنا يعني: لا عنوان "
+    "في مدوّنتك — لا يعني أن أحداً لم يبحث هناك "
+    "فعلاً. تحقّق دائماً من هاكتيفيتي البرنامج "
+    "نفسه قبل أن تستثمر وقتك.")
+
+_SATMAP_READONLY_LINE = (
+    "🔒 خريطة للقراءة فقط: حُسبت من بياناتك "
+    "المحفوظة وحدها — بلا اتصال شبكي وبلا أي "
+    "كتابة.")
+
+SATMAP_PROMPT = (
+    "🪦 خريطة المقابر والحقول البكر: أرسل اسم "
+    "برنامج عندك له ملفّ (/program) ومدوّنة "
+    "أنماط (/patterns)، وسأرسم لك من بياناتك "
+    "المحفوظة وحدها أين ازدحم الصيادون في "
+    "تقارير برنامجك المكشوفة وأين لم يظهر في "
+    "مدوّنتك أحد بعد — مع الأصول التي قد "
+    "تستضيف الحقول البكر من إشارات توأمك "
+    "المخزّنة. بلا أي اتصال جديد وبلا لمس "
+    "لأي هدف.")
+
+
+def _satmap_host_logic(host):
+    """True when a host name carries a payment /
+    checkout token in one of its labels (the
+    published host-name signal for منطق الأعمال)."""
+    for label in (host or "").lower().split("."):
+        if not label:
+            continue
+        if label.startswith("pay") or \
+                label.endswith("pay"):
+            return True
+        if any(tok in label for tok
+               in _SATMAP_LOGIC_LABEL_TOKENS):
+            return True
+    return False
+
+
+def _satmap_tech_signals(items):
+    """Classes signalled by one asset's stored
+    twin tech items (category name + detail text),
+    per the published signal table."""
+    text = " ".join(
+        f"{it.get('name', '')} {it.get('detail', '')}"
+        for it in items or []).lower()
+    out = set()
+    if "graphql" in text:
+        out.add("api")
+    if "نظام إدارة المحتوى" in text or any(
+            tok in text for tok in _SATMAP_CMS_TOKENS):
+        out.update(("config", "access"))
+    if any(tok in text for tok in _SATMAP_SSO_TOKENS):
+        out.add("auth")
+    return out
+
+
+def _satmap_asset_entries(dossier, twin):
+    """(asset, {classes}) pairs from STORED data
+    only: the dossier's in-scope assets (app-store
+    URLs and host-name tokens) and the twin's
+    stored tech legs, roots and CT names.
+    Deduplicated by asset string, sorted."""
+    entries = {}
+
+    def note(asset, classes):
+        if not asset or not classes:
+            return
+        entries.setdefault(asset, set()).update(
+            classes)
+
+    for asset in dossier.get("in") or []:
+        low = asset.lower()
+        if any(m in low
+               for m in _SATMAP_APPSTORE_MARKERS):
+            note(asset, {"mobile"})
+        host = asset
+        if "://" in asset:
+            host = urllib.parse.urlparse(
+                asset).hostname or asset
+        elif asset.startswith("*."):
+            host = asset[2:]
+        if _satmap_host_logic(host):
+            note(host, {"logic"})
+    snap = (twin or {}).get("current") or {}
+    for root, legs in (snap.get("roots")
+                       or {}).items():
+        legs = legs or {}
+        tech = legs.get("tech") or {}
+        if tech.get("ok"):
+            note(root, _satmap_tech_signals(
+                tech.get("items")))
+        if _satmap_host_logic(root):
+            note(root, {"logic"})
+        ct = legs.get("ct") or {}
+        if ct.get("ok"):
+            for nm in ct.get("names") or []:
+                if _satmap_host_logic(nm):
+                    note(nm, {"logic"})
+    return sorted(entries.items())
+
+
+def _satmap_corpus_rows(user_id, names):
+    """The caller's own corpus rows for a program,
+    matched case-insensitively against any of the
+    given stored/input names."""
+    targets = {(n or "").strip().lower()
+               for n in names if (n or "").strip()}
+    return [r for r in patterns_rows_for(user_id)
+            if r["program"].strip().lower()
+            in targets]
+
+
+def satmap_card(user_id, program):
+    """The saturation map for one of the caller's
+    own programs — reads only (dossier, corpus,
+    twin), writes nothing, touches no network."""
+    name = (program or "").strip()
+    head = "🪦 خريطة المقابر والحقول البكر"
+    dossier = program_get_dossier(
+        user_id, name) if name else None
+    if dossier is None:
+        lines = [
+            head,
+            f"❌ لا ملفّ برنامج باسم «{name}» "
+            "عندك — الخريطة تُبنى على ملفّك "
+            "ومدوّنتك المحفوظين، ولا تُخترَع من "
+            "العدم.",
+            "ابنِ الملفّ أولاً بـ /program "
+            "(الصق سياسة البرنامج)، ثم ارجع هنا."]
+        mine = program_dossiers_for(user_id)
+        if mine:
+            lines.append(
+                "ملفّاتك المحفوظة: " + "، ".join(
+                    f"«{d['name']}»" for d in mine))
+        lines.append(_SATMAP_READONLY_LINE)
+        return "\n".join(lines)
+    rows = _satmap_corpus_rows(
+        user_id, [dossier["name"], name])
+    if not rows:
+        return "\n".join([
+            head,
+            f"❌ لا مدوّنة أنماط محفوظة لبرنامج "
+            f"«{dossier['name']}» عندك — الخريطة "
+            "تحتاج عناوين تقاريره المكشوفة التي "
+            "جمعتها بيدك.",
+            "ابنِ المدوّنة بـ /patterns (الصق "
+            "العناوين المكشوفة)، ثم ارجع هنا.",
+            _SATMAP_READONLY_LINE])
+    counts = {k: 0 for k in _SATMAP_CLASS_KEYS}
+    for r in rows:
+        cls = r["class"] if r["class"] in counts \
+            else "other"
+        counts[cls] += 1
+    twin = twin_get(user_id, dossier["name"])
+    lines = [
+        f"{head} — «{dossier['name']}»",
+        f"المدوّنة: {len(rows)} عنواناً لصقتها "
+        "أنت — الخريطة تعكسها وحدها",
+        _SATMAP_THRESHOLDS_LINE,
+        "",
+        "📊 تشبّع الأصناف في مدوّنتك:"]
+    for key in _SATMAP_CLASS_KEYS:
+        n = counts[key]
+        if n >= _SATMAP_GRAVEYARD_MIN:
+            band = "🪦 مقبرة مزدحمة"
+        elif n >= 1:
+            band = "🪏 محفورة جزئياً"
+        else:
+            band = "🌱 حقل بكر في مدوّنتك"
+        lines.append(
+            f"• {_QA_CLASS_LABELS.get(key, key)}: "
+            f"{n} — {band}")
+    roots = _prog_roots_of(dossier["in"])
+    snap = (twin or {}).get("current") or {}
+    twin_names = 0
+    for legs in (snap.get("roots") or {}).values():
+        ct = (legs or {}).get("ct") or {}
+        if ct.get("ok"):
+            twin_names += int(
+                ct.get("count")
+                or len(ct.get("names") or []))
+    lines.append("")
+    if twin and snap:
+        lines.append(
+            f"🗺️ سطح البرنامج المحفوظ عندك: "
+            f"{len(roots)} جذراً داخل النطاق في "
+            f"الملفّ • توأم محفوظ: {twin_names} "
+            "اسماً في تعداد الشهادات")
+    else:
+        lines.append(
+            f"🗺️ سطح البرنامج المحفوظ عندك: "
+            f"{len(roots)} جذراً داخل النطاق في "
+            "الملفّ • لا توأم محفوظ لهذا البرنامج")
+    virgin = [k for k in _SATMAP_CLASS_KEYS
+              if counts[k] == 0]
+    lines.append("")
+    lines.append("🌱 الحقول البكر وإشاراتها المخزّنة:")
+    if not virgin:
+        lines.append(
+            "• لا حقل بكر في مدوّنتك — كل صنف "
+            "له عنوان واحد على الأقل.")
+    else:
+        entries = _satmap_asset_entries(
+            dossier, twin)
+        for key in virgin:
+            label = _QA_CLASS_LABELS.get(key, key)
+            matched = [a for a, sig in entries
+                       if key in sig]
+            if not matched:
+                lines.append(
+                    f"• {label}: لا إشارة مخزّنة "
+                    "عندك تربطه بأصل من أصولك")
+                continue
+            shown = matched[:_SATMAP_ASSETS_CAP]
+            extra = len(matched) - len(shown)
+            lines.append(f"• {label}:")
+            for asset in shown:
+                lines.append(
+                    f"  - {asset} (إشارة تقنية "
+                    "مخزّنة — ليست نتيجة)")
+            if extra > 0:
+                lines.append(
+                    f"  - …و{extra} أصلاً آخر "
+                    "بالإشارة نفسها")
+        if not (twin and snap):
+            lines.append(
+                "🔭 إشارات التقنية تأتي من توأم "
+                "الهدف — ابنِ توأم الهدف أولاً "
+                "(/twin) لتظهر الإشارات")
+    lines.append("")
+    lines.append(_SATMAP_HONEST_BLOCK)
+    lines.append(_SATMAP_READONLY_LINE)
+    return "\n".join(lines)
+
+
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user = msg.get("from", {})
@@ -29593,6 +29946,16 @@ def handle_message(msg):
     if text.startswith("/shield"):
         send(chat_id, shield_list_card(user.get("id")),
              MAIN_KB)
+        return
+    if text.startswith("/satmap"):
+        arg = text[len("/satmap"):].strip()
+        if arg:
+            send_long(chat_id, satmap_card(
+                user.get("id"), arg), MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "satmap_await_name"}
+            send(chat_id, SATMAP_PROMPT)
         return
     if text.startswith("/reportqa"):
         arg = text[len("/reportqa"):].strip()
@@ -30785,6 +31148,11 @@ def handle_message(msg):
         send(chat_id, patterns_remove_card(
             user.get("id"), text), MAIN_KB)
         return
+    if state and state["step"] == "satmap_await_name":
+        STATE.pop(chat_id, None)
+        send_long(chat_id, satmap_card(
+            user.get("id"), text), MAIN_KB)
+        return
     if state and state["step"] == "forecast_await_domain":
         STATE.pop(chat_id, None)
         send(chat_id, "🔎 جارٍ جمع المواعيد الحقيقية: "
@@ -31442,6 +31810,10 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "patterns_await_program"}
         send(chat_id, PATTERNS_PROMPT)
+    elif data == "satmap_card":
+        STATE[chat_id] = {
+            "step": "satmap_await_name"}
+        send(chat_id, SATMAP_PROMPT)
     elif data == "shield_card":
         send(chat_id, shield_list_card(user.get("id")),
              MAIN_KB)
