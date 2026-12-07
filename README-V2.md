@@ -7713,3 +7713,66 @@ DNS-over-HTTPS، وملف سياسة
   شيء (مُثبَت بجاسوس
   المحوّل: صفر عبارات على
   مسار البطاقة).
+
+## v12.96 — 🔬 حزمة التدقيق العميق المبوّبة ٢ (`/deepprobe`)
+
+Stage G5b of the mega list: a second gated pack beside the v12.72 canary,
+built on the canary's gate pattern exactly. The requester submits one
+main URL, an optional list of extra hosts (≤9), an authorization
+reference and a proof; a `scan_requests` row of kind `deepprobe` is
+created and the extra-host list is persisted in the new
+`deepprobe_hosts` table (mirrored in both storage DDLs), so the admin's
+approval covers **exactly** the hosts listed in the request. Nothing
+touches the network before the signed approval — enforced by the gate
+tests with counting stubs (zero calls through the request flow, a
+non-admin approve attempt, and a reject; the full pack fires only after
+the admin's approval, on exactly the approved hosts).
+
+On approval, five measurement legs run — handshakes and single
+requests only, no payloads, no post-upgrade messages, no exploitation
+of anything found; every leg lands in its own declared state:
+
+1. **AXFR** — the domain's NS set via the existing DoH machinery
+   (≤3 servers), one zone-transfer attempt per server through
+   **dnspython** (measured present: 2.9.2 in the test venv,
+   `dnspython==2.7.0` pinned in the service requirements; where the
+   library is absent the leg renders «غير متاح في هذه البيئة» — no
+   wire-protocol AXFR client is hand-rolled). The server's address is
+   resolved via DoH first. A successful transfer is reported as a fact
+   plus the total record **count** and the apex node's record-type
+   census — the zone's records themselves are never printed.
+   Refused / timeout / error are declared per server.
+2. **HTTP methods** — one OPTIONS (the announced `Allow` set) plus a
+   single body-less probe each for PUT, DELETE, TRACE, PATCH through
+   the trio's no-redirect request. "Accepted" is a reading of the
+   status (not 405/501), printed factually as «يردّ بـ<code>». TRACE
+   additionally carries a canary header (`X-Haris-Probe` with a
+   `harisqz…` token) and the card reports whether the response echoes
+   it (body or headers).
+3. **TLS matrix** — stdlib-`ssl` handshakes pinning TLS 1.0 / 1.1 /
+   1.2 / 1.3 in turn (supported / handshake refused / unreachable per
+   version, certificate verification off — the leg measures protocol
+   support, not trust) plus the negotiated cipher and protocol of one
+   free handshake.
+4. **WebSocket posture** — bounded discovery over the main host's own
+   pages and same-host scripts (≤6 scripts): literal `ws(s)://` URLs
+   and `new WebSocket(...)` arguments. Endpoints the pages name on
+   **other** hosts are outside the approval — counted, declared, never
+   probed. Per candidate (≤3): one upgrade handshake with a foreign
+   Origin (`_TRIO_ORIGIN`); 101 = «يقبل الترقية من أصل أجنبي». If the
+   foreign Origin is refused, a second handshake with the site's own
+   Origin separates «upgrades only for its own origin» (the normal
+   posture) from a dead endpoint. The socket closes immediately after
+   the response head is read — **no frame is ever built or sent**,
+   pinned by a fake-socket test asserting exactly one `sendall` (the
+   request bytes) and a close.
+5. **CORS fleet** — the v12.37 trio measurement reused as-is
+   (`_trio_cors`: a GET and an OPTIONS preflight carrying the foreign
+   Origin; reflection + credentials verdicts) on the main host and
+   every approved extra host, https first with http fallback, one
+   line per host.
+
+Bounds published: ≤9 extra hosts, ≤3 nameservers, ≤3 WS candidates,
+≤6 discovery scripts, 5 s / 12 s AXFR timeouts, 8 s handshake
+timeouts. The result card goes to the requester; the admin receives
+the gated pattern's completion note. Catalog item (96).
