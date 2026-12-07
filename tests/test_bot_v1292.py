@@ -651,7 +651,7 @@ class HandlerFlowTest(unittest.TestCase):
 class WiringTest(unittest.TestCase):
 
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.96")
+        self.assertEqual(bot.BOT_VERSION, "v12.97")
 
     def test_catalog_item(self):
         self.assertIn(
