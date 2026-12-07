@@ -705,7 +705,7 @@ class ExposureBuildV1215Test(unittest.TestCase):
 
 class WiringV1215Test(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.60")
+        self.assertEqual(bot.BOT_VERSION, "v12.61")
 
     def test_new_categories_registered(self):
         self.assertEqual(
