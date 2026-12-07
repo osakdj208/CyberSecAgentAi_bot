@@ -152,7 +152,7 @@ class TestLeaderboardHandlers(unittest.TestCase):
                             for t in texts))
 
     def test_version_pin(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.75")
+        self.assertEqual(bot.BOT_VERSION, "v12.76")
 
 
 if __name__ == "__main__":
