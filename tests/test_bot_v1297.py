@@ -784,7 +784,7 @@ class WiringTest(unittest.TestCase):
 
     def test_version(self):
         self.assertEqual(bot.BOT_VERSION,
-                         "v12.101")
+                         "v12.102")
 
     def test_catalog_items(self):
         self.assertIn("(97) تحليل CSP العميق",
