@@ -230,7 +230,7 @@ class CardTest(unittest.TestCase):
 
 class VersionPinTest(unittest.TestCase):
     def test_bot_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.67")
+        self.assertEqual(bot.BOT_VERSION, "v12.68")
 
 
 if __name__ == "__main__":
