@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.87"
+BOT_VERSION = "v12.88"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1665,6 +1665,75 @@ CATALOG_NOTE = (
     "مسار خطأ (انضباط /pwcheck)، "
     "وحدّ التحليل 8000 حرف يُعلَن "
     "تجاوزه على البطاقة. "
+    "(87) بانية سلسلة الإثبات — "
+    "ورقة عمل أدلة تُبنى من "
+    "قياسات الطالب المحفوظة "
+    "وحدها: يختار برنامجاً من "
+    "ملفّاته (/program) وصنف "
+    "نتيجة من أصناف مكتبة "
+    "الأنماط نفسها (أصناف "
+    "البطاقات البذرة الاثنتي "
+    "عشرة تُقرأ من بيانات "
+    "/plib ذاتها ومسمّيات "
+    "_QA_CLASS_LABELS — لا "
+    "قائمة ثانية)، فتُجمَّع "
+    "السلسلة من حقائق ملفّه "
+    "(أصول داخل النطاق "
+    "ومتطلّبات البحث المعلنة) "
+    "وأرجل توأمه المحفوظة "
+    "(أسماء الشهادات وبصمة "
+    "التقنية وTLS والترويسات "
+    "وتوقيعات الانكشاف) "
+    "وأسماء المعاملات والمسارات "
+    "التي تحملها روابطه "
+    "المحفوظة (الأسماء فقط "
+    "دائماً — القيم لا تُقرأ). "
+    "كل عنصر بحالة مكتسَبة لا "
+    "ممنوحة: ✅ «لديك» حين "
+    "يطابق سجلّ محفوظ قاعدةَ "
+    "مطابقة منشورة بعينها "
+    "(مسار بمعرّف رقمي أو "
+    "معامل يصنّفه جدول "
+    "/params معرّفَ كائن، "
+    "رموز مصادقة منشورة في "
+    "مضيف/مسار، معامل جلب "
+    "بعيد أو مسار webhook، "
+    "إشارة دفع بمنطق /satmap، "
+    "GraphQL في بصمة التوأم، "
+    "أصل متجر، توقيع انكشاف، "
+    "ساق TLS/ترويسات ناجحة) "
+    "وتُطبع قيمته بمصدرها؛ "
+    "و❌ «ينقصك» بسطر «كيف "
+    "توثّقه بنفسك» عن توثيق "
+    "عمل الطالب اليدوي وحده "
+    "(حساباه وبريده وخادم "
+    "تحكّمه وجهازه) — لا خطوة "
+    "ضد أصول غيره؛ و✍️ "
+    "«اكتبه أنت» لخانات "
+    "السرد (خطوات الإنتاج "
+    "المرقّمة وبيان الأثر "
+    "وحلقة سلسلة المعلوماتي) "
+    "كموجّهات كتابة فقط. "
+    "فجوة لا تُملأ باختراع "
+    "وقربُ مطابقة لا يمنح "
+    "✅ (مسار غنيّ بلا معامل "
+    "جلب يبقى فجوة في ورقة "
+    "SSRF — مُثبَت بتركيبة "
+    "سلبية)، وبرنامج بلا "
+    "توأم فجواته من أرجل "
+    "التوأم كلها مع إشارة "
+    "لبناء /twin، وعناصر "
+    "الملفّ بقواعدها وحدها. "
+    "الورقة تُحسَب لحظياً "
+    "ولا تُخزَّن: صفر شبكة "
+    "وصفر كتابة (مُثبَتان "
+    "بجاسوس المحوّل وتسميم "
+    "urlopen)، ولا تكتب "
+    "نتيجة ولا تدّعي أثراً "
+    "ولا تُرسل شيئاً لأي "
+    "مكان، وذيلها يرسل "
+    "الطالب إلى /reportqa "
+    "قبل إرساله بنفسه. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -3441,6 +3510,7 @@ MAIN_KB = kb([
     [("🏢 بطاقة استخبارات المنظمة", "orgcard_card")],
     [("📈 محلل اتجاهات الاستغلال", "trend_card")],
     [("🌐 مترجم ردود المحكّمين", "triage_card")],
+    [("🧾 بانية سلسلة الإثبات", "proofchain_card")],
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
@@ -39074,6 +39144,1062 @@ def triage_card_lookup(text):
     ]
     return "\n".join(lines)
 
+# ---------------------------------------------------------------- v12.88
+# «🧾 بانية سلسلة الإثبات» (bot v12.88):
+# stage E8 of the expert list — a proof-chain
+# builder. The student picks one of HIS OWN
+# stored programs (a /program dossier) and a
+# finding family, and the bot assembles an
+# EVIDENCE WORKSHEET for that family out of
+# his stored measurements alone: the
+# dossier's scope facts (in-scope assets,
+# the program's declared research
+# requirements) and his twin's stored legs
+# (CT names, tech items, TLS facts, headers
+# grades, exposure signatures), plus the
+# parameter NAMES and paths carried by his
+# stored in-scope URLs and stored exposed
+# paths (names only — the _arch_url_params
+# convention; values are never read).
+#
+# The families are read from the /plib data
+# itself: the classes of the twelve seed
+# cards in _PLIB_SEEDS (nine classes),
+# labelled by _QA_CLASS_LABELS — the same
+# labels /plib prints. No second family
+# list is kept anywhere.
+#
+# DOCTRINE:
+# * ASSEMBLY OVER STORED DATA ONLY: the
+#   card reads program_get_dossier +
+#   twin_get and nothing else — zero
+#   network (test-poisoned), zero writes
+#   (adapter-spy pinned). The worksheet is
+#   computed on the spot and never stored.
+# * EVERY ELEMENT LANDS IN ONE OF THREE
+#   STATES, and the state is earned, never
+#   granted:
+#   ✅ «لديك» — a stored record REALLY
+#   matches the element's published match
+#   rule (below); the printed value IS
+#   that record, with its source named.
+#   ❌ «ينقصك» — no stored record matched;
+#   the element prints a one-line «how to
+#   obtain it yourself»: an instruction
+#   about documenting the student's OWN
+#   manual work (his two test accounts,
+#   his own mailbox, his own control
+#   server, his own device) — never a
+#   procedure against anyone else's
+#   assets, and never an attack step.
+#   ✍️ «اكتبه أنت» — narrative slots
+#   (numbered reproduction steps, the
+#   impact statement, the info family's
+#   closed chain) that only the student
+#   can write; printed as prompts.
+#   A gap is never filled by invention and
+#   a ✅ is never granted by a near-miss:
+#   a stored endpoint that does not match
+#   the family's rule stays a gap even
+#   when the surface is rich (pinned by
+#   the SSRF negative fixture).
+# * THE PUBLISHED MATCH RULES (also in
+#   the README chapter):
+#   scope — the dossier holds at least one
+#     in-scope asset; the value is the
+#     count + the first assets.
+#   reqheaders — the dossier's extracted
+#     research requirements list is
+#     non-empty; the value is the list.
+#   id_endpoint — a stored path carries a
+#     numeric segment, a {placeholder} or
+#     a :parameter segment, OR a stored
+#     parameter name classifies «objectid»
+#     by the /params published table
+#     (params_classify).
+#   auth_path — a stored host or path
+#     contains one of the published auth
+#     tokens (login, signin, auth, oauth,
+#     reset, forgot, session, sso,
+#     account, register).
+#   fetch_param — a stored parameter name
+#     classifies «remotefetch» by the
+#     /params table, OR a stored path
+#     contains webhook / import / fetch /
+#     proxy / callback.
+#   input_params — at least one parameter
+#     NAME is stored (from the student's
+#     in-scope URLs / exposed paths).
+#   pay_asset — a stored host passes the
+#     /satmap host-logic signal
+#     (_satmap_host_logic) OR a stored
+#     path contains a /satmap logic label
+#     token (payment, checkout, billing,
+#     order, store, cart, shop).
+#   api_paths — at least one stored path.
+#   graphql — a stored twin tech item's
+#     name/detail mentions GraphQL.
+#   app_asset — an in-scope asset carries
+#     an app-store marker (the /satmap
+#     _SATMAP_APPSTORE_MARKERS list).
+#   exposed — the twin's exposure leg
+#     holds at least one confirmed or
+#     suspected signature.
+#   tls — a twin TLS leg succeeded; the
+#     value is that root's issuer /
+#     expiry / days-left / grade.
+#   headers_grade — a twin headers leg
+#     succeeded; the value is that root's
+#     grade.
+#   tech — the twin holds tech items; the
+#     value is the first items.
+# * A program with NO twin gets gaps for
+#   every twin-sourced element, and the
+#   card points at /twin; dossier-sourced
+#   elements still follow their own rules
+#   (a scope fact is the dossier's, twin
+#   or no twin).
+# * The worksheet writes no finding
+#   narrative, claims no impact, and
+#   submits nothing anywhere; its closing
+#   line sends the student to /reportqa
+#   before he submits anything himself,
+#   under his own name as always.
+
+_PROOF_VALUE_CAP = 3
+
+PROOFCHAIN_PROMPT = (
+    "🧾 بانية سلسلة الإثبات: اختر "
+    "برنامجاً من ملفّاتك بالأزرار أو "
+    "أرسل اسمه، ثم اختر صنف النتيجة، "
+    "وسأبني لك ورقة عمل سلسلة الإثبات "
+    "من قياساتك المحفوظة وحدها (ملفّ "
+    "البرنامج وتوأمه): ما لديك فعلاً "
+    "✅ بمصدره، وما ينقصك توثيقه ❌ "
+    "بكيف توثّقه بنفسك، وما لا يكتبه "
+    "إلا أنت ✍️. بلا شبكة وبلا كتابة "
+    "وبلا إرسال لأي مكان.")
+
+
+def proofchain_families():
+    """The finding families, read from the
+    /plib seed data itself: the classes of
+    the twelve seed cards, in seed order,
+    labelled by _QA_CLASS_LABELS (the same
+    labels /plib prints). No second list
+    is kept — a new seed class would
+    appear here on its own (and would
+    need a template before it can build,
+    which proofchain_card declares)."""
+    keys = []
+    for card in _PLIB_SEEDS:
+        if card["class"] not in keys:
+            keys.append(card["class"])
+    return [(k, _QA_CLASS_LABELS.get(k, k))
+            for k in keys]
+
+
+def _proof_dedupe(values):
+    out, seen = [], set()
+    for v in values:
+        if v and v not in seen:
+            seen.add(v)
+            out.append(v)
+    return out
+
+
+def _proof_join(values, cap=_PROOF_VALUE_CAP):
+    shown = list(values[:cap])
+    out = "، ".join(shown)
+    extra = len(values) - len(shown)
+    if extra > 0:
+        out += f" …و{extra} أخرى"
+    return out
+
+
+def _proof_surface(dossier, twin):
+    """The student's stored surface facts
+    for one program, assembled from the
+    dossier + the twin's current snapshot
+    ONLY (no network, no other tables):
+    in-scope assets, declared research
+    requirements, hosts (dossier roots +
+    twin CT names), paths (in-scope URL
+    paths + stored exposed paths),
+    parameter NAMES (from the stored URLs
+    and exposed paths — names only),
+    exposure signatures, tech items, TLS
+    facts and headers facts per root."""
+    surf = {
+        "in_assets": list(
+            dossier.get("in") or []),
+        "req_headers": list(
+            dossier.get("headers") or []),
+        "hosts": [], "paths": [],
+        "exposed": [], "params": [],
+        "tech_items": [], "tls_facts": [],
+        "headers_facts": [],
+        "has_twin": False}
+    hosts, paths, params = [], [], []
+
+    def note_params(url):
+        for nm in _arch_url_params(url):
+            low = nm.lower()
+            if low not in params:
+                params.append(low)
+
+    for asset in surf["in_assets"]:
+        if "://" in asset:
+            parsed = urllib.parse.urlparse(
+                asset)
+            if parsed.hostname:
+                hosts.append(
+                    parsed.hostname.lower())
+            if parsed.path and \
+                    parsed.path != "/":
+                paths.append(parsed.path)
+            note_params(asset)
+        elif asset.startswith("*."):
+            hosts.append(asset[2:].lower())
+        else:
+            hosts.append(asset.lower())
+    snap = (twin or {}).get("current") or {}
+    if snap:
+        surf["has_twin"] = True
+    for root, legs in (snap.get("roots")
+                       or {}).items():
+        legs = legs or {}
+        hosts.append(root.lower())
+        ct = legs.get("ct") or {}
+        if ct.get("ok"):
+            for nm in ct.get("names") or []:
+                hosts.append(nm.lower())
+        tech = legs.get("tech") or {}
+        if tech.get("ok"):
+            surf["tech_items"].extend(
+                tech.get("items") or [])
+        tls = legs.get("tls") or {}
+        if tls.get("ok"):
+            surf["tls_facts"].append({
+                "root": root,
+                "issuer": tls.get("issuer"),
+                "not_after": tls.get(
+                    "not_after"),
+                "days_left": tls.get(
+                    "days_left"),
+                "grade": tls.get("grade")})
+        hdrs = legs.get("headers") or {}
+        if hdrs.get("ok"):
+            surf["headers_facts"].append({
+                "root": root,
+                "grade": hdrs.get("grade"),
+                "counts": hdrs.get(
+                    "counts") or {}})
+        exp = legs.get("exposed") or {}
+        if exp.get("ok"):
+            for verdict, key in (
+                    ("مؤكّد", "confirmed"),
+                    ("مشتبه", "suspected")):
+                for f in exp.get(key) or []:
+                    path = f.get("path") or ""
+                    surf["exposed"].append({
+                        "path": path,
+                        "label": f.get(
+                            "label"),
+                        "severity": f.get(
+                            "severity"),
+                        "verdict": verdict})
+                    pth = urllib.parse.urlsplit(
+                        path).path
+                    if pth and pth != "/":
+                        paths.append(pth)
+                    note_params(path)
+    surf["hosts"] = _proof_dedupe(hosts)
+    surf["paths"] = _proof_dedupe(paths)
+    surf["params"] = params
+    return surf
+
+
+# ------------------------- the matchers
+# Each returns (value, source) when a
+# stored record REALLY matches its
+# published rule, else None. The rules
+# are the ones published in the section
+# header and the README.
+
+def _pm_scope(surf):
+    if not surf["in_assets"]:
+        return None
+    return (
+        f"{len(surf['in_assets'])} أصلاً "
+        "داخل النطاق — "
+        + _proof_join(surf["in_assets"], 2),
+        "ملف البرنامج (/program)")
+
+
+def _pm_reqheaders(surf):
+    if not surf["req_headers"]:
+        return None
+    return (_proof_join(surf["req_headers"]),
+            "ملف البرنامج (/program)")
+
+
+_PROOF_ID_SEGMENTS = ("{id}", ":id", "[id]")
+
+
+def _pm_id_endpoint(surf):
+    hits = []
+    for p in surf["paths"]:
+        segs = [s for s in p.split("/") if s]
+        for s in segs:
+            low = s.lower()
+            if s.isdigit() or \
+                    low in _PROOF_ID_SEGMENTS or \
+                    (s.startswith("{")
+                     and s.endswith("}")) or \
+                    s.startswith(":"):
+                hits.append(p)
+                break
+    for nm in surf["params"]:
+        if params_classify(nm) == "objectid":
+            hits.append(f"معامل {nm}")
+    if not hits:
+        return None
+    return (_proof_join(_proof_dedupe(hits)),
+            "روابط ملفّك ومسارات توأمك "
+            "المحفوظة")
+
+
+_PROOF_AUTH_TOKENS = (
+    "login", "signin", "sign-in", "auth",
+    "oauth", "reset", "forgot", "session",
+    "sso", "account", "register")
+
+
+def _pm_auth_path(surf):
+    hits = []
+    for h in surf["hosts"]:
+        if any(t in h
+               for t in _PROOF_AUTH_TOKENS):
+            hits.append(h)
+    for p in surf["paths"]:
+        if any(t in p.lower()
+               for t in _PROOF_AUTH_TOKENS):
+            hits.append(p)
+    if not hits:
+        return None
+    return (_proof_join(_proof_dedupe(hits)),
+            "سطحك المحفوظ (ملفّ وتوأم)")
+
+
+_PROOF_FETCH_PATH_TOKENS = (
+    "webhook", "import", "fetch", "proxy",
+    "callback")
+
+
+def _pm_fetch_param(surf):
+    hits = []
+    for nm in surf["params"]:
+        if params_classify(nm) == \
+                "remotefetch":
+            hits.append(f"معامل {nm}")
+    for p in surf["paths"]:
+        if any(t in p.lower() for t
+               in _PROOF_FETCH_PATH_TOKENS):
+            hits.append(p)
+    if not hits:
+        return None
+    return (_proof_join(_proof_dedupe(hits)),
+            "روابط ملفّك ومسارات توأمك "
+            "المحفوظة")
+
+
+def _pm_input_params(surf):
+    if not surf["params"]:
+        return None
+    return (_proof_join(surf["params"], 5),
+            "روابط ملفّك ومسارات توأمك "
+            "المحفوظة")
+
+
+def _pm_pay_asset(surf):
+    hits = []
+    for h in surf["hosts"]:
+        if _satmap_host_logic(h):
+            hits.append(h)
+    for p in surf["paths"]:
+        low = p.lower()
+        if any(t in low for t
+               in _SATMAP_LOGIC_LABEL_TOKENS):
+            hits.append(p)
+    if not hits:
+        return None
+    return (_proof_join(_proof_dedupe(hits)),
+            "سطحك المحفوظ (ملفّ وتوأم)")
+
+
+def _pm_api_paths(surf):
+    if not surf["paths"]:
+        return None
+    return (_proof_join(surf["paths"]),
+            "روابط ملفّك ومسارات توأمك "
+            "المحفوظة")
+
+
+def _pm_graphql(surf):
+    for it in surf["tech_items"]:
+        text = (f"{it.get('name', '')} "
+                f"{it.get('detail', '')}")
+        if "graphql" in text.lower():
+            return (text.strip(),
+                    "توأم الهدف (/twin)")
+    return None
+
+
+def _pm_app_asset(surf):
+    hits = [a for a in surf["in_assets"]
+            if any(m in a.lower() for m
+                   in _SATMAP_APPSTORE_MARKERS)]
+    if not hits:
+        return None
+    return (_proof_join(hits, 2),
+            "ملف البرنامج (/program)")
+
+
+def _pm_exposed(surf):
+    if not surf["exposed"]:
+        return None
+    vals = [
+        f"{f['path']} — {f['label']} "
+        f"({f['verdict']})"
+        for f in surf["exposed"]]
+    return (_proof_join(vals),
+            "توأم الهدف (/twin)")
+
+
+def _pm_tls(surf):
+    if not surf["tls_facts"]:
+        return None
+    vals = []
+    for f in surf["tls_facts"]:
+        vals.append(
+            f"{f['root']}: المُصدِر "
+            f"{f['issuer'] or '—'}، تنتهي "
+            f"{f['not_after'] or '—'} (بقي "
+            f"{f['days_left']} يوماً)، "
+            f"الدرجة {f['grade'] or '—'}")
+    return (_proof_join(vals, 2),
+            "توأم الهدف (/twin)")
+
+
+def _pm_headers_grade(surf):
+    if not surf["headers_facts"]:
+        return None
+    vals = [
+        f"{f['root']}: الدرجة "
+        f"{f['grade'] or '—'}"
+        for f in surf["headers_facts"]]
+    return (_proof_join(vals, 2),
+            "توأم الهدف (/twin)")
+
+
+def _pm_tech(surf):
+    if not surf["tech_items"]:
+        return None
+    vals = [
+        f"{it.get('name', '')}: "
+        f"{it.get('detail', '')}"
+        for it in surf["tech_items"]]
+    return (_proof_join(vals),
+            "توأم الهدف (/twin)")
+
+
+_PROOF_MATCHERS = {
+    "scope": _pm_scope,
+    "reqheaders": _pm_reqheaders,
+    "id_endpoint": _pm_id_endpoint,
+    "auth_path": _pm_auth_path,
+    "fetch_param": _pm_fetch_param,
+    "input_params": _pm_input_params,
+    "pay_asset": _pm_pay_asset,
+    "api_paths": _pm_api_paths,
+    "graphql": _pm_graphql,
+    "app_asset": _pm_app_asset,
+    "exposed": _pm_exposed,
+    "tls": _pm_tls,
+    "headers_grade": _pm_headers_grade,
+    "tech": _pm_tech}
+
+# The «how to obtain it yourself» line of
+# every stored element, printed when its
+# rule does not match: each is about
+# documenting the student's OWN work.
+_PROOF_GAP_HOW = {
+    "scope": (
+        "ملفّك بلا أصول داخل النطاق "
+        "مستخرجة — راجع سياسته بـ "
+        "/programshow أو حدّثها بـ "
+        "/programupdate."),
+    "reqheaders": (
+        "لا متطلّبات معلنة في ملفّك — إن "
+        "كان للبرنامج ترويسة بحث إلزامية "
+        "فهي في نصّ سياسته؛ حدّث الملفّ بـ "
+        "/programupdate لتصل هنا."),
+    "id_endpoint": (
+        "لا نقطة نهاية بمعرّف ولا معامل "
+        "معرّف في سطحك المحفوظ — وثّق "
+        "المسار الذي اختبرته بمعرّفه في "
+        "ملاحظاتك من اختبارك اليدوي."),
+    "auth_path": (
+        "لا مسار مصادقة في سطحك المحفوظ "
+        "— سجّل مسار الدخول/الاستعادة "
+        "كما يظهر في تطبيق البرنامج من "
+        "استعمالك العادي له."),
+    "fetch_param": (
+        "لا معامل جلب بعيد ولا مسار "
+        "webhook/استيراد في سطحك "
+        "المحفوظ — إن وجدت الميزة في "
+        "التطبيق، وثّق اسم المعامل من "
+        "طلبك أنت."),
+    "input_params": (
+        "لا معاملات في روابطك المحفوظة "
+        "— إن كان إدخالك في جسم طلب لا "
+        "في رابط، وثّق اسم الحقل من "
+        "طلبك."),
+    "pay_asset": (
+        "لا أصل دفع/طلب/سلّة في سطحك "
+        "المحفوظ — إن اختبرت سلة أو "
+        "طلباً، وثّق مساره من حسابك."),
+    "api_paths": (
+        "لا مسارات موثّقة في سطحك "
+        "المحفوظ — ابنِ /twin لبرنامجك "
+        "أو وثّق المسارات من طلباتك."),
+    "graphql": (
+        "لا إشارة GraphQL في بصمة "
+        "توأمك — إن كان موجوداً فهو في "
+        "مسار لم يقسه التوأم؛ وثّقه من "
+        "طلبك."),
+    "app_asset": (
+        "لا أصل متجر في نطاق ملفّك — إن "
+        "كان البرنامج تطبيقاً، أضف رابط "
+        "متجره إلى سياسته بـ "
+        "/programupdate."),
+    "exposed": (
+        "توأمك بلا توقيعات انكشاف "
+        "موثّقة — ما وجدته يدوياً "
+        "يوثَّق في عناصر عملك أدناه لا "
+        "يُخترَع هنا."),
+    "tls": (
+        "لا ساق TLS ناجحة في توأمك — "
+        "أعد بناء /twin أو وثّق حالة "
+        "الشهادة من متصفحك."),
+    "headers_grade": (
+        "لا ساق ترويسات ناجحة في توأمك "
+        "— أعد بناء /twin لتُقاس."),
+    "tech": (
+        "لا بصمة تقنية في توأمك — أعد "
+        "بناء /twin لتُقاس.")}
+
+
+# ------------------------- the templates
+# An element spec is (mode, ref, title,
+# extra): mode «stored» resolves through
+# _PROOF_MATCHERS[ref] (extra is None —
+# the miss line comes from
+# _PROOF_GAP_HOW[ref]); mode «gap» always
+# prints extra as its how-line; mode
+# «write» always prints extra as its
+# writing prompt. Every family's sheet is
+# [scope, reqheaders] + its own elements
+# + [reproduction steps, impact].
+
+_PROOF_EL_SCOPE = (
+    "stored", "scope",
+    "الأصل المستهدف داخل نطاق البرنامج",
+    None)
+_PROOF_EL_REQHEADERS = (
+    "stored", "reqheaders",
+    "متطلّبات البحث المعلنة في ملفّك "
+    "(ترويسة/قيد)",
+    None)
+_PROOF_EL_REPRO = (
+    "write", None,
+    "خطوات إعادة الإنتاج مرقّمة",
+    "اكتب الخطوات كما نفّذتها فعلاً "
+    "على حساباتك/جهازك، خطوة لكل سطر، "
+    "من نقطة البداية حتى النتيجة "
+    "المرصودة — لا يكتبها البوت عنك "
+    "لأنها وقائع عملك وحدك.")
+
+_PROOF_IMPACT_PROMPTS = {
+    "access": (
+        "اكتب بلسانك: ما الذي صار بوسع "
+        "حساب عادي أن يقرأه أو يعدّله من "
+        "بيانات حساب آخر، ولماذا يهمّ "
+        "صاحبَ البيانات — بلا مبالغة "
+        "وبلا أرقام لم تقسها."),
+    "auth": (
+        "اكتب بلسانك: ما الذي يستطيع "
+        "فعله من يملك الرابط/الرمز الذي "
+        "وثّقته، وعلى أي حساب (حسابك "
+        "أنت)، وما حدود ذلك زمنياً."),
+    "ssrf": (
+        "اكتب بلسانك: ما الذي أثبتَّ "
+        "وصول الخادم إليه فعلاً، وما "
+        "الذي لم تلمسه وتوقفت عنده — "
+        "الأثر المُثبَت فقط."),
+    "xss": (
+        "اكتب بلسانك: في أي سياق ظهر "
+        "إدخالك، ولمن تُعرض الصفحة "
+        "المتأثرة، وما الذي كان سيتغيّر "
+        "لو كان الإدخال مؤذياً — بصيغة "
+        "وقائع لا افتراضات."),
+    "logic": (
+        "اكتب بلسانك: ما القاعدة "
+        "المالية التي انكسرت، وبأي مبلغ "
+        "رمزي أثبتّها، ولماذا يتكرّر "
+        "الكسر بالطريقة نفسها."),
+    "api": (
+        "اكتب بلسانك: ما الحقول/"
+        "الكائنات التي أجاب عنها "
+        "المخطّط لدور لا يحقّ له، "
+        "ولماذا هي حساسة لصاحبها."),
+    "mobile": (
+        "اكتب بلسانك: ما الإجراء الذي "
+        "نفّذه التطبيق من دعوة خارجية، "
+        "وهل هو عرض فقط أم إجراء مؤثّر "
+        "— الفرق بينهما هو فرز "
+        "تقريرك."),
+    "info": (
+        "اكتب بلسانك: ما الذي تختصره "
+        "هذه المعلومات على خطوة تالية "
+        "حقيقية سلكتها فعلاً — بلا "
+        "سلسلة موثّقة يبقى التقرير "
+        "معلوماتياً."),
+    "config": (
+        "اكتب بلسانك: لماذا تتجاوز "
+        "هذه التهيئة «أفضل ممارسة» إلى "
+        "أثر قابل للإثبات في متصفح/"
+        "جلسة حقيقية — ترويسة وحدها "
+        "لا تُدفع.")}
+
+_PROOF_FAMILY_ELEMENTS = {
+    "access": [
+        ("stored", "id_endpoint",
+         "نقطة نهاية تحمل معرّف كائن "
+         "في سطحك المحفوظ", None),
+        ("gap", None,
+         "حساباك الاختباريان ودور كل "
+         "منهما",
+         "سجّل في ملاحظاتك بريدَي "
+         "حسابَيك اللذين تملكهما ودور "
+         "كل منهما — البوت لا يخزّن "
+         "حساباتك ولا يطلبها أبداً."),
+        ("gap", None,
+         "زوج الطلب والردّ من حساب "
+         "الغريب",
+         "من اختبارك اليدوي على "
+         "حسابَيك: احتفظ بطلب حسابك "
+         "الثاني على كائن الأول "
+         "وبردّ الخادم الكامل عليه."),
+        ("gap", None,
+         "المقارنة: ردّ المالك على "
+         "كائنه نفسه",
+         "اطلب الكائن نفسه من حساب "
+         "مالكه واحتفظ بالردّ — "
+         "تقابُل الردّين هو قلب "
+         "الدليل.")],
+    "auth": [
+        ("stored", "auth_path",
+         "مسار مصادقة/استعادة في "
+         "سطحك المحفوظ", None),
+        ("gap", None,
+         "رابط الاستعادة أو التفويض "
+         "كما وصلك",
+         "من بريدك أنت: احتفظ "
+         "بالبريد الذي وصلك عند طلب "
+         "الاستعادة لحسابك وبرابطه "
+         "كما هو."),
+        ("gap", None,
+         "لقطة وجهة الرابط بعد فتحه",
+         "افتح الرابط على جهازك "
+         "الاختباري وصوّر أين هبط — "
+         "الوجهة الموثّقة لا الوجهة "
+         "المتوقّعة.")],
+    "ssrf": [
+        ("stored", "fetch_param",
+         "معامل/مسار جلب بعيد في "
+         "سطحك المحفوظ", None),
+        ("gap", None,
+         "سجلّ خادم التحكّم الذي "
+         "تملكه",
+         "وجّه الجلب أولاً إلى "
+         "عنوان تملكه واحتفظ بسجلّه "
+         "(المصدر والتوقيت "
+         "والترويسات) — هو إثبات أن "
+         "الطلب صدر من بنية "
+         "الخادم."),
+        ("gap", None,
+         "نقطة التوقّف الموثّقة",
+         "سجّل أول وجهة داخلية "
+         "أظهرت إشارة وجود وتوقّفك "
+         "عندها صراحة — التوقّف "
+         "جزء من الدليل.")],
+    "xss": [
+        ("stored", "input_params",
+         "معاملات إدخال موثّقة في "
+         "روابطك المحفوظة", None),
+        ("stored", "headers_grade",
+         "درجة ترويسات الهدف في "
+         "توأمك (سياق CSP)", None),
+        ("gap", None,
+         "سياق العرض الذي ظهر فيه "
+         "إدخالك",
+         "حدّد في ملاحظاتك الصفحة "
+         "والسياق اللذين ظهر فيهما "
+         "إدخالك (نصّ، سمة، سكربت) "
+         "— السياق هو ما يفرز "
+         "التقرير."),
+        ("gap", None,
+         "علامة إثبات حميدة موثّقة",
+         "وثّق بعلامة إثبات حميدة "
+         "تخصّك (نصّ فريد من عندك) "
+         "وسجّل ظهورها — لا تتجاوز "
+         "الإظهار إلى أي أثر على "
+         "جلسات غيرك.")],
+    "logic": [
+        ("stored", "pay_asset",
+         "أصل دفع/طلب/سلّة في سطحك "
+         "المحفوظ", None),
+        ("gap", None,
+         "جدول القيم قبل الطلب "
+         "وبعده",
+         "من اختبارك على حسابك: "
+         "سجّل الإجمالي/الرصيد قبل "
+         "طلبك الشاذ وبعده في جدول "
+         "من سطرين — الحساب "
+         "الموثّق هو الدليل."),
+        ("gap", None,
+         "شرط القاعدة كما نشره "
+         "البرنامج",
+         "انسخ شرط العرض أو "
+         "القاعدة حرفياً من صفحة "
+         "البرنامج/المنتج — التقرير "
+         "يقارن الشرط المعلن "
+         "بالسلوك الفعلي.")],
+    "api": [
+        ("stored", "api_paths",
+         "نقاط نهاية موثّقة في "
+         "سطحك المحفوظ", None),
+        ("stored", "graphql",
+         "إشارة GraphQL في بصمة "
+         "تقنية توأمك", None),
+        ("gap", None,
+         "زوج الاستعلامين المتقابل",
+         "احتفظ باستعلام كائنك من "
+         "حسابك والاستعلام نفسه "
+         "على كائن حسابك الثاني "
+         "وردّيهما — المقارنة "
+         "النظيفة هي الدليل."),
+        ("gap", None,
+         "قائمة الحقول الحساسة "
+         "كأسماء فقط",
+         "اذكر أسماء الحقول التي "
+         "عادت ولا تلصق قيماً لا "
+         "تخصّ حسابَيك — الأسماء "
+         "تثبت الانكشاف والقيم "
+         "ليست دليلك.")],
+    "mobile": [
+        ("stored", "app_asset",
+         "أصل تطبيق/متجر داخل "
+         "نطاق ملفّك", None),
+        ("gap", None,
+         "مخطّط الرابط العميق "
+         "ومضيفه من تحليلك الثابت",
+         "حلّل نسختك بـ /apkdeep "
+         "وانسخ المخطّط والمضيف "
+         "من بطاقته إلى ملاحظاتك "
+         "— البوت لا يحفظ نتائج "
+         "التحليل."),
+        ("gap", None,
+         "تسجيل فتح الشاشة على "
+         "جهازك",
+         "على جهازك وحسابك "
+         "وحدهما: سجّل استدعاء "
+         "الرابط وفتح التطبيق "
+         "للشاشة بالحالة "
+         "المزروعة.")],
+    "info": [
+        ("stored", "exposed",
+         "توقيعات انكشاف موثّقة في "
+         "توأمك", None),
+        ("stored", "tls",
+         "حالة TLS المحفوظة في "
+         "توأمك", None),
+        ("gap", None,
+         "تقنيع القيم الحساسة قبل "
+         "اللصق",
+         "راجع كل ردّ ستلصقه "
+         "وقنّع أي قيمة حساسة "
+         "ظهرت فيه — التقنيع قبل "
+         "اللصق لا بعده."),
+        ("write", None,
+         "حلقة السلسلة المغلقة",
+         "اكتب بلسانك: معلومة "
+         "مكشوفة ← خطوة فتحتها "
+         "وتحقّقت فعلاً على "
+         "حسابك ← أثر — معلومة "
+         "بلا حلقة مغلقة تبقى "
+         "معلوماتية عند "
+         "المحكّمين.")],
+    "config": [
+        ("stored", "headers_grade",
+         "درجة الترويسات المحفوظة "
+         "في توأمك", None),
+        ("stored", "tech",
+         "بصمة التقنية وإصداراتها "
+         "في توأمك", None),
+        ("stored", "tls",
+         "حالة TLS المحفوظة في "
+         "توأمك", None),
+        ("gap", None,
+         "قياس انعكاس Origin عند "
+         "الحاجة",
+         "إن كان ادعاؤك انعكاس "
+         "أصل مع اعتماد، قِسه بـ "
+         "/canary داخل بوابة "
+         "الاعتماد على هدف معتمد "
+         "— نتيجته لا تُخزَّن "
+         "هنا، انسخ خلاصتها في "
+         "ملاحظاتك.")]}
+
+
+def proofchain_elements(family, surf):
+    """The resolved worksheet elements of
+    one family against one stored surface:
+    [{state: have|gap|write, title,
+    detail}] — a «stored» spec is «have»
+    only when its matcher returns a real
+    stored record; everything else is an
+    honest gap or a writing slot."""
+    specs = [_PROOF_EL_SCOPE,
+             _PROOF_EL_REQHEADERS]
+    specs += _PROOF_FAMILY_ELEMENTS[family]
+    specs.append(_PROOF_EL_REPRO)
+    specs.append((
+        "write", None, "بيان الأثر بلسانك",
+        _PROOF_IMPACT_PROMPTS[family]))
+    out = []
+    for mode, ref, title, extra in specs:
+        if mode == "stored":
+            hit = _PROOF_MATCHERS[ref](surf)
+            if hit:
+                value, source = hit
+                out.append({
+                    "state": "have",
+                    "title": title,
+                    "detail": f"{value} "
+                              f"(المصدر: "
+                              f"{source})"})
+            else:
+                out.append({
+                    "state": "gap",
+                    "title": title,
+                    "detail":
+                        _PROOF_GAP_HOW[ref]})
+        elif mode == "gap":
+            out.append({"state": "gap",
+                        "title": title,
+                        "detail": extra})
+        else:
+            out.append({"state": "write",
+                        "title": title,
+                        "detail": extra})
+    return out
+
+
+_PROOFCHAIN_DOCTRINE = (
+    "تُبنى هذه الورقة من قياساتك "
+    "المحفوظة وحدها (ملفّ البرنامج "
+    "وتوأمه) — بلا شبكة وبلا كتابة "
+    "وبلا إرسال لأي مكان. ✅ موجود في "
+    "بياناتك فعلاً بمصدره، و❌ ينقصك "
+    "توثيقه بعملك أنت، و✍️ لا يكتبه "
+    "إلا أنت. الورقة تحضّر أدلّتك — "
+    "لا تكتب نتيجة ولا تدّعي أثراً.")
+
+_PROOFCHAIN_FOOTER = (
+    "عند اكتمال السلسلة راجعها بـ "
+    "/reportqa قبل الإرسال.")
+
+
+def _proof_no_dossier_card(user_id, name):
+    lines = [
+        "🧾 بانية سلسلة الإثبات",
+        f"❌ لا ملفّ برنامج باسم "
+        f"«{(name or '').strip()}» عندك "
+        "— السلسلة تُبنى على ملفّك "
+        "وتوأمه المحفوظين، ولا تُخترَع "
+        "من العدم.",
+        "ابنِ الملفّ أولاً بـ /program "
+        "(الصق سياسة البرنامج)، ثم "
+        "ارجع هنا."]
+    mine = program_dossiers_for(user_id)
+    if mine:
+        lines.append(
+            "ملفّاتك المحفوظة: "
+            + "، ".join(f"«{d['name']}»"
+                        for d in mine))
+    return "\n".join(lines)
+
+
+def proofchain_card(user_id, program,
+                    family):
+    """The worksheet card for one of the
+    caller's own programs + one family —
+    computed from stored data only (the
+    dossier + the twin), writes nothing,
+    touches no network."""
+    name = (program or "").strip()
+    dossier = program_get_dossier(
+        user_id, name) if name else None
+    if dossier is None:
+        return _proof_no_dossier_card(
+            user_id, name)
+    fams = dict(proofchain_families())
+    if family not in fams:
+        return "\n".join([
+            "🧾 بانية سلسلة الإثبات",
+            f"❌ صنف «{family}» غير "
+            "معروف — الأصناف من مكتبة "
+            "الأنماط نفسها:",
+            "، ".join(
+                f"{label} ({key})"
+                for key, label
+                in proofchain_families()),
+            "اختر من الأزرار بعد "
+            "/proofchain."])
+    if family not in \
+            _PROOF_FAMILY_ELEMENTS:
+        return "\n".join([
+            "🧾 بانية سلسلة الإثبات",
+            f"❌ صنف «{fams[family]}» "
+            "موجود في مكتبة الأنماط "
+            "لكن لا قالب سلسلة له بعد "
+            "— لا ورقة تُبنى من العدم."])
+    twin = twin_get(user_id,
+                    dossier["name"])
+    surf = _proof_surface(dossier, twin)
+    elements = proofchain_elements(
+        family, surf)
+    have = sum(1 for e in elements
+               if e["state"] == "have")
+    gaps = sum(1 for e in elements
+               if e["state"] == "gap")
+    writes = sum(1 for e in elements
+                 if e["state"] == "write")
+    lines = [
+        "🧾 بانية سلسلة الإثبات — "
+        f"«{dossier['name']}»",
+        f"الصنف: {fams[family]}",
+        _PROOFCHAIN_DOCTRINE,
+        "",
+        "📋 عناصر السلسلة:"]
+    marks = {"have": "✅ لديك",
+             "gap": "❌ ينقصك",
+             "write": "✍️ اكتبه أنت"}
+    for e in elements:
+        lines.append(
+            f"{marks[e['state']]}: "
+            f"{e['title']} — {e['detail']}")
+    lines.append("")
+    lines.append(
+        f"الخلاصة: لديك {have} من "
+        f"{len(elements)} عناصر موثّقة "
+        f"من قياساتك المحفوظة • ينقصك "
+        f"توثيق {gaps} • وخانات كتابة "
+        f"بلسانك: {writes}.")
+    if not surf["has_twin"]:
+        lines.append(
+            "💡 لا توأم محفوظ لهذا "
+            "البرنامج — عناصر التوأم "
+            "فجوات حتى تبني /twin "
+            f"«{dossier['name']}»، "
+            "فتُملأ ما يقيسه فعلاً.")
+    lines.append(_PROOFCHAIN_FOOTER)
+    return "\n".join(lines)
+
+
+def proofchain_programs_kb(user_id):
+    rows = []
+    for i, d in enumerate(
+            program_dossiers_for(user_id)):
+        rows.append([(
+            f"🗂️ {d['name']}",
+            f"proof_p:{i}")])
+    return kb(rows)
+
+
+def proofchain_families_kb():
+    rows = []
+    fams = proofchain_families()
+    for i in range(0, len(fams), 2):
+        rows.append([(
+            label, f"proof_f:{key}")
+            for key, label in fams[i:i + 2]])
+    return kb(rows)
+
+
+def proofchain_programs_card(user_id):
+    """(text, keyboard|None): the program
+    picker — or the honest no-dossier
+    card when the caller has none."""
+    mine = program_dossiers_for(user_id)
+    if not mine:
+        return ("\n".join([
+            "🧾 بانية سلسلة الإثبات",
+            "❌ لا ملفّات برامج عندك "
+            "بعد — السلسلة تُبنى على "
+            "ملفّ برنامج محفوظ وتوأمه.",
+            "أنشئ أول ملفّ بـ /program "
+            "(الصق سياسة البرنامج)، "
+            "ثم ارجع هنا."]), None)
+    return (PROOFCHAIN_PROMPT,
+            proofchain_programs_kb(user_id))
+
+
+def proofchain_family_card(user_id,
+                           program):
+    """(text, keyboard|None): the family
+    picker for one of the caller's own
+    programs — or the no-dossier refusal
+    when the name is not his."""
+    name = (program or "").strip()
+    dossier = program_get_dossier(
+        user_id, name) if name else None
+    if dossier is None:
+        return (_proof_no_dossier_card(
+            user_id, name), None)
+    return (
+        f"🧾 برنامج «{dossier['name']}»: "
+        "اختر صنف النتيجة التي تحضّر "
+        "سلسلة إثباتها:",
+        proofchain_families_kb())
+
+
+def proofchain_family_of(text):
+    """A typed family answer -> its key:
+    an exact class key or the exact
+    Arabic label (the pickers' own
+    words), else None."""
+    t = (text or "").strip()
+    if not t:
+        return None
+    for key, label in proofchain_families():
+        if t == key or t == label:
+            return key
+    return None
+
 # ---------------------------------------------------------------- v12.84
 # «🛡️ رادار الانتحال والتصيّد» (bot v12.84):
 # expert-list stage E4 — DEFENSIVE brand
@@ -46849,6 +47975,30 @@ def handle_message(msg):
                 "step": "triage_await_reply"}
             send(chat_id, TRIAGE_PROMPT)
         return
+    if text.startswith("/proofchain"):
+        arg = text[len("/proofchain"):].strip()
+        if arg:
+            txt, mkb = proofchain_family_card(
+                user.get("id"), arg)
+            if mkb is None:
+                send_long(chat_id, txt, MAIN_KB)
+            else:
+                d = program_get_dossier(
+                    user.get("id"), arg)
+                STATE[chat_id] = {
+                    "step": "proofchain_await_family",
+                    "program": d["name"] if d else arg}
+                send(chat_id, txt, mkb)
+        else:
+            txt, mkb = proofchain_programs_card(
+                user.get("id"))
+            if mkb is None:
+                send_long(chat_id, txt, MAIN_KB)
+            else:
+                STATE[chat_id] = {
+                    "step": "proofchain_await_program"}
+                send(chat_id, txt, mkb)
+        return
     if text.startswith("/headers"):
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
@@ -47918,6 +49068,38 @@ def handle_message(msg):
         except Exception:
             card = ("❌ تعذّر إكمال "
                     "التحليل.")
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "proofchain_await_program":
+        STATE.pop(chat_id, None)
+        txt, mkb = proofchain_family_card(
+            user.get("id"), text)
+        if mkb is None:
+            send_long(chat_id, txt, MAIN_KB)
+        else:
+            d = program_get_dossier(
+                user.get("id"), text)
+            STATE[chat_id] = {
+                "step": "proofchain_await_family",
+                "program": d["name"] if d else text}
+            send(chat_id, txt, mkb)
+        return
+    if state and state["step"] == \
+            "proofchain_await_family":
+        fam = proofchain_family_of(text)
+        if fam is None:
+            send(chat_id, "❌ لم أعرف الصنف — "
+                          "اختر من الأزرار:",
+                 proofchain_families_kb())
+            return
+        prog = state.get("program") or ""
+        STATE.pop(chat_id, None)
+        try:
+            card = proofchain_card(
+                user.get("id"), prog, fam)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال البطاقة: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "exposed_await_target":
@@ -49486,6 +50668,50 @@ def handle_callback(cb):
     elif data == "triage_card":
         STATE[chat_id] = {"step": "triage_await_reply"}
         send(chat_id, TRIAGE_PROMPT)
+    elif data == "proofchain_card":
+        txt, mkb = proofchain_programs_card(
+            user.get("id"))
+        if mkb is None:
+            send_long(chat_id, txt, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "proofchain_await_program"}
+            send(chat_id, txt, mkb)
+    elif data.startswith("proof_p:"):
+        try:
+            idx = int(data[len("proof_p:"):])
+        except ValueError:
+            idx = -1
+        mine = program_dossiers_for(
+            user.get("id"))
+        if 0 <= idx < len(mine):
+            STATE[chat_id] = {
+                "step": "proofchain_await_family",
+                "program": mine[idx]["name"]}
+            txt, mkb = proofchain_family_card(
+                user.get("id"), mine[idx]["name"])
+            send(chat_id, txt, mkb)
+        else:
+            send(chat_id, "❌ تغيّرت قائمة "
+                          "البرامج — ابدأ من "
+                          "جديد بـ /proofchain.")
+    elif data.startswith("proof_f:"):
+        fam = data[len("proof_f:"):]
+        st = STATE.get(chat_id) or {}
+        prog = st.get("program")
+        if not prog:
+            send(chat_id, "❌ اختر البرنامج "
+                          "أولاً — ابدأ بـ "
+                          "/proofchain.")
+        else:
+            STATE.pop(chat_id, None)
+            try:
+                card = proofchain_card(
+                    user.get("id"), prog, fam)
+            except Exception as exc:
+                card = (f"❌ تعذّر إكمال "
+                        f"البطاقة: {exc}")
+            send_long(chat_id, card, MAIN_KB)
     elif data == "apkdiff_card":
         STATE[chat_id] = {"step": "apkdiff_await_old"}
         send(chat_id, APKDIFF_PROMPT_OLD)
