@@ -597,7 +597,7 @@ class HandlerFlowTest(unittest.TestCase):
 class CatalogAndVersionTest(unittest.TestCase):
     def test_version(self):
         self.assertEqual(bot.BOT_VERSION,
-                         "v12.98")
+                         "v12.99")
 
     def test_catalog_items(self):
         self.assertIn("(67) عين Censys",
