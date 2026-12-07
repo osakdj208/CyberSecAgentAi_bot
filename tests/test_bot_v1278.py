@@ -642,7 +642,7 @@ class HandlerFlowTest(unittest.TestCase):
 class CatalogAndVersionTest(unittest.TestCase):
 
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.99")
+        self.assertEqual(bot.BOT_VERSION, "v12.100")
 
     def test_catalog_item(self):
         self.assertIn("(73) منقّب الكود الموحّد",
