@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.91"
+BOT_VERSION = "v12.92"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1855,6 +1855,38 @@ CATALOG_NOTE = (
     "وحالة الحاويات لا تُستنتج "
     "من جذر الحساب أبداً. لا "
     "يُخزَّن شيء. "
+    "(91) تدقيق بيانات الهوية العلنية — "
+    "يجلب مستندات الهوية التي ينشرها "
+    "مزوّد الهوية نفسه للمكاملين: "
+    "اكتشاف OIDC/OAuth من "
+    "/.well-known/openid-configuration "
+    "ثم /.well-known/oauth-authorization-server "
+    "عند غياب الأول فقط (404)، "
+    "وبيانات SAML الوصفية من خمسة "
+    "مسارات شائعة منشورة بترتيب ثابت "
+    "حتى يجيب واصف كيان صالح. كل "
+    "مستند بحالته الصادقة المستقلة: "
+    "موجود أو غائب أو غير صالح أو "
+    "تعذّر جلبه. التقييم بقواعد "
+    "منشورة: أي نقطة نهاية على "
+    "http:// ‏🔴، والتدفق الضمني "
+    "implicit أو أنواع استجابة برموز "
+    "دون شيفرة 🟠، وغياب S256 عن "
+    "طرق تحدي PKCE ‏🟠 (والحقل نفسه "
+    "غائب يُسمّى «غير معلن»)، وطريقة "
+    "مصادقة none لنقطة الرموز 🟡 "
+    "بسياق العميل العام، وغياب "
+    "jwks_uri ‏🟡؛ وفي SAML: "
+    "‏WantAssertionsSigned غير المفعّل "
+    "🟡، وغياب نقطة الخروج الموحّد "
+    "🔵، وشهادة التوقيع المضمّنة "
+    "المنتهية 🟠 — وتاريخ انتهائها "
+    "يُقرأ بمحلّل DER الخاص بالبوت "
+    "من الشهادة نفسها، وتعذّر قراءته "
+    "يُعلَن ولا يُخمَّن. غياب "
+    "المستندين معاً نتيجة طبيعية "
+    "تُطبع كما هي: أكثر النطاقات "
+    "ليست مزوّد هوية. لا يُخزَّن شيء. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -3635,6 +3667,7 @@ MAIN_KB = kb([
     [("🧪 وصفة مختبر المطابقة", "labrecipe_card")],
     [("🗂️ فرز الملفات المشبوهة", "filetriage_card")],
     [("☁️ رادار حاويات السحابة", "cloudbuckets_card")],
+    [("🔑 تدقيق بيانات الهوية العلنية", "authmeta_card")],
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
@@ -40325,6 +40358,662 @@ def proofchain_family_of(text):
     return None
 
 
+# ---------------------------------------------------------------- v12.92
+# «🔑 تدقيق بيانات OIDC/OAuth وSAML العلنية» (bot
+# v12.92): mega-list stage G2 — a public
+# identity-metadata audit. Identity providers
+# PUBLISH these discovery documents for
+# integrators; reading and grading them is their
+# purpose. Two document families, each fetched
+# over HTTPS with the codebase's polite fetcher
+# discipline and declared in its own honest state
+# (ok | absent | invalid | failed):
+#   * OIDC / OAuth discovery: /.well-known/
+#     openid-configuration first, then /.well-
+#     known/oauth-authorization-server ONLY when
+#     the first is absent (404). A 200 that is not
+#     a JSON object is «invalid» — a distinct state,
+#     never dressed as absence.
+#   * SAML metadata: the published common paths
+#     in a fixed order (/saml/metadata, /saml2/
+#     metadata, /FederationMetadata/2007-06/
+#     FederationMetadata.xml, /simplesaml/saml2/
+#     idp/metadata.php, /realms/master/protocol/
+#     saml/descriptor — the Keycloak realm
+#     pattern with master as the common default
+#     realm); the first body that parses as an
+#     EntityDescriptor wins.
+# GRADING RULES ARE PUBLISHED (below, in the
+# catalog and in the README):
+#   OIDC: any published endpoint on http:// ->
+#   🔴; the implicit grant (or a token/id_token
+#   response type without code) -> 🟠; PKCE S256
+#   absent from code_challenge_methods_supported
+#   -> 🟠 (the field itself absent -> the same
+#   note, labelled «غير معلن»); token endpoint
+#   auth method «none» listed -> 🟡 (public-client
+#   context); jwks_uri absent -> 🟡.
+#   SAML: WantAssertionsSigned false or absent ->
+#   🟡; no SingleLogoutService -> 🔵; an embedded
+#   signing certificate already expired -> 🟠.
+# The embedded SAML certificate's expiry is read
+# with the codebase's OWN DER parser
+# (parse_cert_der) over the base64 in the
+# metadata; when the bytes do not parse, the card
+# declares «تعذّر قراءة تاريخ الشهادة» instead of
+# guessing. A domain with neither document gets
+# the plain line «لا مستندات هوية علنية على
+# المسارات المعيارية» — most domains are not
+# identity providers, and that is a normal
+# result, not a failure. Nothing is stored.
+
+_AM_TIMEOUT = 10
+_AM_MAX_BODY = 1048576     # 1 MB read cap per doc
+_AM_OIDC_PATHS = (
+    "/.well-known/openid-configuration",
+    "/.well-known/oauth-authorization-server")
+_AM_SAML_PATHS = (
+    "/saml/metadata",
+    "/saml2/metadata",
+    "/FederationMetadata/2007-06/FederationMetadata.xml",
+    "/simplesaml/saml2/idp/metadata.php",
+    "/realms/master/protocol/saml/descriptor")
+
+AUTHMETA_PROMPT = (
+    "🔑 تدقيق بيانات الهوية العلنية: أرسل اسم "
+    "نطاق (مثال: example.com)، وسأجلب مستندات "
+    "الهوية التي ينشرها مزوّد الهوية نفسه "
+    "للمكاملين — اكتشاف OIDC/OAuth على مسارَي "
+    "‎.well-known‎ المعياريين وبيانات SAML "
+    "الوصفية على مساراتها الشائعة — وأقيّمها "
+    "بقواعد منشورة. غياب المستندات نتيجة طبيعية: "
+    "أكثر النطاقات ليست مزوّد هوية.")
+
+
+def _am_fetch(url):
+    """One plain HTTPS GET -> {"status", "body",
+    "error", "error_kind"}. HTTP statuses are DATA
+    (never raised); transport failures classify
+    into dns|timeout|transport like the v12.91
+    probe. Redirects follow the standard opener:
+    a well-known document may legitimately live
+    behind one hop."""
+    import socket
+    req = urllib.request.Request(
+        url, headers={"User-Agent": _BROWSER_UA})
+    try:
+        with urllib.request.urlopen(
+                req, timeout=_AM_TIMEOUT) as resp:
+            return {"status": getattr(resp, "status",
+                                      None)
+                    or getattr(resp, "code", None),
+                    "body": resp.read(_AM_MAX_BODY)
+                    .decode("utf-8", "replace"),
+                    "error": None, "error_kind": None}
+    except urllib.error.HTTPError as exc:
+        try:
+            body = exc.read(_AM_MAX_BODY).decode(
+                "utf-8", "replace")
+        except Exception:
+            body = ""
+        return {"status": exc.code, "body": body,
+                "error": None, "error_kind": None}
+    except Exception as exc:
+        kind = "transport"
+        for item in (getattr(exc, "reason", None), exc):
+            if isinstance(item, socket.gaierror):
+                kind = "dns"
+                break
+            if isinstance(item, (TimeoutError,
+                                socket.timeout)):
+                kind = "timeout"
+                break
+        return {"status": None, "body": "",
+                "error": type(exc).__name__,
+                "error_kind": kind}
+
+
+def authmeta_parse_target(text):
+    """A validated domain via the codebase's own
+    validate_host (IP literals are refused with
+    its message — they belong to the IP flow)."""
+    return validate_host((text or "").strip())
+
+
+# ------------------------------------------------ OIDC / OAuth
+
+_AM_ENDPOINT_FIELDS = (
+    ("issuer", "المُصدِر (Issuer)"),
+    ("authorization_endpoint", "نقطة التفويض"),
+    ("token_endpoint", "نقطة الرموز"),
+    ("userinfo_endpoint", "نقطة معلومات المستخدم"),
+    ("jwks_uri", "مفاتيح JWKS"))
+
+
+def authmeta_fetch_discovery(domain, fetch=None):
+    """-> {"state", "path", "doc", "status",
+    "error"}: the OIDC well-known path first; the
+    OAuth authorization-server path is tried ONLY
+    when the first is absent (404). A 200 whose
+    body is not a JSON object is «invalid»; any
+    other non-200 or a transport failure is
+    «failed» with its evidence kept."""
+    fetch = fetch or _am_fetch
+    for path in _AM_OIDC_PATHS:
+        res = fetch(f"https://{domain}{path}")
+        if res["status"] == 200:
+            try:
+                doc = json.loads(res["body"])
+                if not isinstance(doc, dict):
+                    raise ValueError("not an object")
+            except Exception:
+                return {"state": "invalid",
+                        "path": path, "doc": None,
+                        "status": 200, "error": None}
+            return {"state": "ok", "path": path,
+                    "doc": doc, "status": 200,
+                    "error": None}
+        if res["status"] == 404:
+            continue
+        return {"state": "failed", "path": path,
+                "doc": None,
+                "status": res["status"],
+                "error": res["error"]}
+    return {"state": "absent", "path": None,
+            "doc": None, "status": 404,
+            "error": None}
+
+
+def _am_str_list(doc, key):
+    value = doc.get(key)
+    if isinstance(value, list):
+        return [str(item) for item in value]
+    return []
+
+
+def authmeta_analyze_oidc(doc):
+    """The published OIDC grading rules over one
+    parsed discovery document -> {"fields",
+    "grant_types", "response_types", "ccm",
+    "ccm_declared", "token_auth_methods",
+    "scopes_count", "notes"}; each note is
+    (mark, text, why)."""
+    fields = {}
+    for key, _label in _AM_ENDPOINT_FIELDS:
+        value = doc.get(key)
+        fields[key] = value if isinstance(
+            value, str) and value else None
+    grant_types = _am_str_list(doc, "grant_types_supported")
+    response_types = _am_str_list(
+        doc, "response_types_supported")
+    ccm = doc.get("code_challenge_methods_supported")
+    ccm_declared = isinstance(ccm, list)
+    ccm = [str(item) for item in ccm] if ccm_declared else []
+    token_auth = _am_str_list(
+        doc, "token_endpoint_auth_methods_supported")
+    scopes = _am_str_list(doc, "scopes_supported")
+    notes = []
+    http_labels = [
+        label for key, label in _AM_ENDPOINT_FIELDS
+        if fields[key] and fields[key].lower()
+        .startswith("http://")]
+    if http_labels:
+        notes.append((
+            "🔴",
+            "نقاط نهاية منشورة على HTTP غير "
+            "المشفّر: " + "، ".join(http_labels),
+            "عناوين http:// تعني أن رموز التفويض "
+            "والرموز المميزة قد تعبر شبكات دون "
+            "تشفير TLS."))
+    implicit = "implicit" in grant_types
+    rt_implicit = False
+    for rtype in response_types:
+        parts = rtype.replace("_", " ").split()
+        if ("token" in parts or "id_token" in parts) \
+                and "code" not in parts:
+            rt_implicit = True
+    if implicit or rt_implicit:
+        notes.append((
+            "🟠",
+            "التدفق الضمني (implicit) معروض: "
+            "تُسلَّم الرموز عبر المتصفح مباشرة",
+            "التدفق الضمني أُهمل في OAuth 2.1 "
+            "لتسرّب الرموز في سجلّ المتصفح "
+            "والإحالات؛ الموصى به هو تدفق الشيفرة "
+            "مع PKCE."))
+    if not ccm_declared:
+        notes.append((
+            "🟠",
+            "PKCE: حقل code_challenge_methods_"
+            "supported غير معلن — لا طريقة S256 "
+            "مؤكدة",
+            "دون إعلان PKCE لا يستطيع العميل "
+            "التحقق من أن المزوّد يدعم ربط شيفرة "
+            "التفويض بالطالب الأصلي."))
+    elif "S256" not in ccm:
+        notes.append((
+            "🟠",
+            "PKCE: طريقة S256 غائبة عن "
+            "code_challenge_methods_supported",
+            "S256 هي طريقة التحدي الوحيدة المقبولة "
+            "عملياً؛ غيابها يترك تدفق الشيفرة دون "
+            "حماية PKCE الحديثة."))
+    if "none" in token_auth:
+        notes.append((
+            "🟡",
+            "طريقة مصادقة نقطة الرموز «none» "
+            "مدرجة",
+            "«none» تعني عملاء عامّين بلا سرّ "
+            "عميل — مقبولة لتطبيقات الأجهزة "
+            "والمتصفح فقط حين يقترن تدفقها "
+            "بـPKCE، وخطرة إن استخدمها عميل "
+            "سرّي."))
+    if not fields["jwks_uri"]:
+        notes.append((
+            "🟡",
+            "لا عنوان JWKS معلن (jwks_uri غائب)",
+            "دون JWKS لا تستطيع الأطراف المعتمدة "
+            "جلب مفاتيح التحقق من توقيعات الرموز "
+            "وتدويرها آلياً."))
+    return {"fields": fields,
+            "grant_types": grant_types,
+            "response_types": response_types,
+            "ccm": ccm, "ccm_declared": ccm_declared,
+            "token_auth_methods": token_auth,
+            "scopes_count": len(scopes),
+            "notes": notes}
+
+
+# ------------------------------------------------ SAML
+
+def _am_local(tag):
+    return tag.rsplit("}", 1)[-1]
+
+
+def _am_children(elem, name):
+    return [child for child in elem
+            if _am_local(child.tag) == name]
+
+
+def _am_first(elem, name):
+    for child in elem:
+        if _am_local(child.tag) == name:
+            return child
+    return None
+
+
+def _am_binding_short(binding):
+    if not binding:
+        return "?"
+    return binding.rsplit(":", 1)[-1]
+
+
+def _am_cert_expiry(b64_text, clock):
+    """(expiry_date_iso, days_left) for one base64
+    X.509 certificate via the codebase's own
+    parse_cert_der; (None, None) when the bytes
+    do not parse — the card declares that instead
+    of guessing a date."""
+    try:
+        der = base64.b64decode(
+            re.sub(r"\s+", "", b64_text or ""))
+        info = parse_cert_der(der)
+    except Exception:
+        return (None, None)
+    if not info or not info.get("not_after"):
+        return (None, None)
+    not_after = info["not_after"]
+    now = datetime.datetime.fromtimestamp(
+        clock(), tz=datetime.timezone.utc)
+    days = (not_after.date() - now.date()).days
+    return (not_after.date().isoformat(), days)
+
+
+def authmeta_parse_saml(xml_text, clock=None):
+    """Parse one SAML metadata body -> a data dict,
+    or None when the body is not an
+    EntityDescriptor document. Fields are read by
+    LOCAL element name, so any prefix/namespace
+    spelling of the standard parses the same."""
+    import xml.etree.ElementTree as ET
+    clock = clock or time.time
+    try:
+        root = ET.fromstring(xml_text or "")
+    except Exception:
+        return None
+    if _am_local(root.tag) == "EntitiesDescriptor":
+        found = None
+        for child in root:
+            if _am_local(child.tag) == \
+                    "EntityDescriptor":
+                found = child
+                break
+        if found is None:
+            return None
+        root = found
+    if _am_local(root.tag) != "EntityDescriptor":
+        return None
+    data = {"entity_id": root.get("entityID"),
+            "has_idp": False,
+            "want_assertions_signed": None,
+            "sso": [], "slo": [],
+            "nameid_formats": [], "certs": [],
+            "cert_expiry": None,
+            "cert_days_left": None,
+            "cert_unreadable": False}
+    idp = _am_first(root, "IDPSSODescriptor")
+    if idp is None:
+        return data
+    data["has_idp"] = True
+    want = idp.get("WantAssertionsSigned")
+    if want is not None:
+        data["want_assertions_signed"] = \
+            want.strip().lower() == "true"
+    for svc in _am_children(idp, "SingleSignOnService"):
+        data["sso"].append((
+            _am_binding_short(svc.get("Binding")),
+            svc.get("Location")))
+    for svc in _am_children(idp, "SingleLogoutService"):
+        data["slo"].append((
+            _am_binding_short(svc.get("Binding")),
+            svc.get("Location")))
+    for fmt in _am_children(idp, "NameIDFormat"):
+        if fmt.text and fmt.text.strip():
+            data["nameid_formats"].append(
+                fmt.text.strip().rsplit(":", 1)[-1])
+    for key_desc in _am_children(idp, "KeyDescriptor"):
+        for x509 in key_desc.iter():
+            if _am_local(x509.tag) == "X509Certificate" \
+                    and x509.text and x509.text.strip():
+                data["certs"].append(x509.text.strip())
+    if data["certs"]:
+        expiry, days = _am_cert_expiry(
+            data["certs"][0], clock)
+        if expiry is None:
+            data["cert_unreadable"] = True
+        else:
+            data["cert_expiry"] = expiry
+            data["cert_days_left"] = days
+    return data
+
+
+def authmeta_grade_saml(data):
+    """The published SAML grading rules -> notes
+    of (mark, text, why)."""
+    notes = []
+    if data["has_idp"] and \
+            data["want_assertions_signed"] is not True:
+        notes.append((
+            "🟡",
+            "WantAssertionsSigned غير مفعّل: "
+            "المزوّد لا يطلب توقيع التأكيدات",
+            "حين لا يطلب المزوّد توقيع التأكيدات "
+            "قد يقبل الطرف المعتمد تأكيدات غير "
+            "موقّعة إن لم يفرض التوقيع من جهته."))
+    if data["has_idp"] and not data["slo"]:
+        notes.append((
+            "🔵",
+            "لا نقطة خروج موحّد (SLO) معلنة",
+            "غياب SLO يعني أن جلسات الطرف "
+            "المعتمد قد تبقى حيّة بعد خروج "
+            "المستخدم من المزوّد — ملاحظة "
+            "تشغيلية لا ثغرة بذاتها."))
+    if data["cert_days_left"] is not None \
+            and data["cert_days_left"] < 0:
+        notes.append((
+            "🟠",
+            "شهادة التوقيع المضمّنة منتهية منذ "
+            f"{-data['cert_days_left']} يوماً",
+            "شهادة منتهية في البيانات الوصفية "
+            "تعني أن التكاملات التي تثبّت هذه "
+            "النسخة ستفشل في التحقق أو تعمل "
+            "بشهادة مستبدَلة غير موزّعة."))
+    return notes
+
+
+def authmeta_fetch_saml(domain, fetch=None,
+                        clock=None):
+    """-> {"state", "path", "data"}: the published
+    paths in order; the first body that parses as
+    an EntityDescriptor wins. States: ok |
+    invalid (some path answered 200 but nothing
+    parsed) | failed (no HTTP answer at all) |
+    absent (paths answered, none carried
+    metadata)."""
+    fetch = fetch or _am_fetch
+    saw_200 = False
+    saw_http = False
+    for path in _AM_SAML_PATHS:
+        res = fetch(f"https://{domain}{path}")
+        if res["status"] is not None:
+            saw_http = True
+        if res["status"] == 200:
+            data = authmeta_parse_saml(
+                res["body"], clock=clock)
+            if data is not None:
+                return {"state": "ok", "path": path,
+                        "data": data}
+            saw_200 = True
+    if saw_200:
+        return {"state": "invalid", "path": None,
+                "data": None}
+    if not saw_http:
+        return {"state": "failed", "path": None,
+                "data": None}
+    return {"state": "absent", "path": None,
+            "data": None}
+
+
+# ------------------------------------------------ collect + card
+
+def authmeta_collect(text, fetch=None, clock=None):
+    """Both document families for one domain, each
+    in its own declared state. Raises ValueError
+    (Arabic) for a bad target."""
+    domain = authmeta_parse_target(text)
+    discovery = authmeta_fetch_discovery(
+        domain, fetch=fetch)
+    oidc = {"state": discovery["state"],
+            "path": discovery["path"],
+            "status": discovery["status"],
+            "error": discovery["error"],
+            "analysis": None}
+    if discovery["state"] == "ok":
+        oidc["analysis"] = authmeta_analyze_oidc(
+            discovery["doc"])
+    saml_res = authmeta_fetch_saml(
+        domain, fetch=fetch, clock=clock)
+    saml = {"state": saml_res["state"],
+            "path": saml_res["path"],
+            "data": saml_res["data"], "notes": []}
+    if saml_res["state"] == "ok":
+        saml["notes"] = authmeta_grade_saml(
+            saml_res["data"])
+    return {"domain": domain, "oidc": oidc,
+            "saml": saml}
+
+
+def _am_note_lines(notes):
+    if not notes:
+        return ["  ✅ لا ملاحظات بالقواعد المنشورة."]
+    lines = ["  ⚠️ الملاحظات بالقواعد المنشورة:"]
+    for mark, text, why in notes:
+        lines.append(f"  {mark} {text}")
+        lines.append(f"     لماذا: {why}")
+    return lines
+
+
+def _am_oidc_lines(oidc):
+    lines = ["📄 اكتشاف OIDC / OAuth"]
+    if oidc["state"] == "absent":
+        lines.append(
+            "  غير موجود: 404 على المسارين "
+            "المعياريين (openid-configuration "
+            "وoauth-authorization-server).")
+        return lines
+    if oidc["state"] == "invalid":
+        lines.append(
+            f"  المستند على {oidc['path']} موجود "
+            "لكنه ليس JSON صالحاً — لا تقييم ممكناً.")
+        return lines
+    if oidc["state"] == "failed":
+        if oidc["status"] is not None:
+            lines.append(
+                f"  تعذّر الجلب من {oidc['path']}: "
+                f"HTTP {oidc['status']}.")
+        else:
+            lines.append(
+                f"  تعذّر الجلب من {oidc['path']}: "
+                f"خطأ نقل ({oidc['error']}).")
+        return lines
+    ana = oidc["analysis"]
+    lines.append(f"  المصدر: {oidc['path']}")
+    for key, label in _AM_ENDPOINT_FIELDS:
+        value = ana["fields"][key]
+        lines.append(
+            f"  {label}: "
+            + (value if value else "غير معلن"))
+    lines.append(
+        "  أنواع المنح: "
+        + ("، ".join(ana["grant_types"])
+           if ana["grant_types"] else "غير معلنة"))
+    lines.append(
+        "  أنواع الاستجابة: "
+        + ("، ".join(ana["response_types"])
+           if ana["response_types"] else "غير معلنة"))
+    if ana["ccm_declared"]:
+        lines.append(
+            "  طرق تحدي PKCE: "
+            + "، ".join(ana["ccm"]))
+    else:
+        lines.append(
+            "  طرق تحدي PKCE: غير معلن "
+            "(code_challenge_methods_supported "
+            "غائب)")
+    lines.append(
+        "  طرق مصادقة نقطة الرموز: "
+        + ("، ".join(ana["token_auth_methods"])
+           if ana["token_auth_methods"]
+           else "غير معلنة"))
+    lines.append(
+        f"  النطاقات المعلنة (scopes): "
+        f"{ana['scopes_count']}")
+    lines.extend(_am_note_lines(ana["notes"]))
+    return lines
+
+
+def _am_saml_lines(saml):
+    lines = ["📄 بيانات SAML الوصفية"]
+    if saml["state"] == "absent":
+        lines.append(
+            "  غير موجودة على المسارات الشائعة "
+            "الخمسة المنشورة.")
+        return lines
+    if saml["state"] == "invalid":
+        lines.append(
+            "  أجابت بعض المسارات بـ200 لكن أيّاً "
+            "منها لم يحمل واصف كيان (EntityDescriptor) "
+            "صالحاً.")
+        return lines
+    if saml["state"] == "failed":
+        lines.append(
+            "  تعذّر الجلب: لم تُجب المسارات "
+            "الخمسة بأي ردّ HTTP.")
+        return lines
+    data = saml["data"]
+    lines.append(f"  المصدر: {saml['path']}")
+    lines.append(
+        "  معرّف الكيان (entityID): "
+        + (data["entity_id"] or "غير معلن"))
+    if not data["has_idp"]:
+        lines.append(
+            "  الواصف لا يحمل واصف مزوّد هوية "
+            "(IDPSSODescriptor) — لا خدمات IdP "
+            "معلنة فيه.")
+        return lines
+    want = data["want_assertions_signed"]
+    lines.append(
+        "  WantAssertionsSigned: "
+        + ("true" if want is True else
+           "false" if want is False else "غير معلن"))
+    if data["sso"]:
+        for binding, location in data["sso"]:
+            lines.append(
+                f"  نقطة الدخول الموحّد (SSO) "
+                f"[{binding}]: {location}")
+    else:
+        lines.append(
+            "  نقطة الدخول الموحّد (SSO): غير معلنة")
+    if data["slo"]:
+        for binding, location in data["slo"]:
+            lines.append(
+                f"  نقطة الخروج الموحّد (SLO) "
+                f"[{binding}]: {location}")
+    else:
+        lines.append(
+            "  نقطة الخروج الموحّد (SLO): غير معلنة")
+    lines.append(
+        "  هيئات NameID: "
+        + ("، ".join(data["nameid_formats"])
+           if data["nameid_formats"] else "غير معلنة"))
+    if data["certs"]:
+        lines.append(
+            f"  شهادات توقيع مضمّنة: "
+            f"{len(data['certs'])}")
+        if data["cert_expiry"]:
+            if data["cert_days_left"] >= 0:
+                lines.append(
+                    "  انتهاء شهادة التوقيع "
+                    f"الأولى: {data['cert_expiry']} "
+                    f"(بعد {data['cert_days_left']} "
+                    "يوماً)")
+            else:
+                lines.append(
+                    "  انتهاء شهادة التوقيع "
+                    f"الأولى: {data['cert_expiry']} "
+                    "(منتهية منذ "
+                    f"{-data['cert_days_left']} يوماً)")
+        else:
+            lines.append(
+                "  تعذّر قراءة تاريخ الشهادة "
+                "المضمّنة.")
+    else:
+        lines.append("  شهادات توقيع مضمّنة: لا شيء")
+    lines.extend(_am_note_lines(saml["notes"]))
+    return lines
+
+
+def authmeta_card_lookup(text, fetch=None,
+                         clock=None):
+    """Public identity-metadata audit card: the
+    OIDC/OAuth discovery document and the SAML
+    metadata, each in its own declared state,
+    graded by the published rules. Nothing is
+    stored."""
+    try:
+        res = authmeta_collect(
+            text, fetch=fetch, clock=clock)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    lines = [f"🔑 تدقيق بيانات الهوية العلنية — "
+             f"{res['domain']}", ""]
+    lines.extend(_am_oidc_lines(res["oidc"]))
+    lines.append("")
+    lines.extend(_am_saml_lines(res["saml"]))
+    if res["oidc"]["state"] == "absent" \
+            and res["saml"]["state"] == "absent":
+        lines.append(
+            "\nلا مستندات هوية علنية على المسارات "
+            "المعيارية — أكثر النطاقات ليست مزوّد "
+            "هوية، وهذه نتيجة طبيعية لا فشل.")
+    lines.append(
+        "\nهذه المستندات ينشرها مزوّد الهوية نفسه "
+        "للمكاملين — قراءتها وتقييمها هو غرضها، "
+        "والقواعد أعلاه منشورة كما هي في كتالوج "
+        "الأداة. لا يُخزَّن شيء.")
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- v12.91
 # «☁️ رادار حاويات السحابة» (bot v12.91): mega-list
 # stage G1 — the STRONGER SIBLING of the v12.24
@@ -50166,6 +50855,22 @@ def handle_message(msg):
                 "step": "cloudbuckets_await_target"}
             send(chat_id, CLOUDBUCKETS_PROMPT)
         return
+    if text.startswith("/authmeta"):
+        arg = text[len("/authmeta"):].strip()
+        if arg:
+            send(chat_id, "🔎 جارٍ جلب مستندات "
+                          "الهوية العلنية وتقييمها…")
+            try:
+                card = authmeta_card_lookup(arg)
+            except Exception as exc:
+                card = (f"❌ تعذّر إكمال "
+                        f"التدقيق: {exc}")
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "authmeta_await_target"}
+            send(chat_id, AUTHMETA_PROMPT)
+        return
     if text.startswith("/headers"):
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
@@ -52456,6 +53161,17 @@ def handle_message(msg):
             card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
+    if state and state["step"] == \
+            "authmeta_await_target":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ جلب مستندات "
+                      "الهوية العلنية وتقييمها…")
+        try:
+            card = authmeta_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التدقيق: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
     if state and state["step"] in _APP_FILE_STEPS:
         app_file_step(msg, chat_id, state)
         return
@@ -52943,6 +53659,10 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "cloudbuckets_await_target"}
         send(chat_id, CLOUDBUCKETS_PROMPT)
+    elif data == "authmeta_card":
+        STATE[chat_id] = {
+            "step": "authmeta_await_target"}
+        send(chat_id, AUTHMETA_PROMPT)
     elif data == "apkdiff_card":
         STATE[chat_id] = {"step": "apkdiff_await_old"}
         send(chat_id, APKDIFF_PROMPT_OLD)
