@@ -746,7 +746,7 @@ class TestProgramHandlers(unittest.TestCase):
                          "program_await_name")
 
     def test_catalog_and_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.72")
+        self.assertEqual(bot.BOT_VERSION, "v12.73")
         self.assertIn("(55)", bot.CATALOG_NOTE)
         self.assertIn("ملف البرنامج وحارس السياسات",
                       bot.CATALOG_NOTE)
