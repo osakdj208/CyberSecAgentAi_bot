@@ -227,7 +227,7 @@ class ExposureIntegrationTest(unittest.TestCase):
 
 class WiringTest(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.87")
+        self.assertEqual(bot.BOT_VERSION, "v12.88")
 
     def test_prompt_catalog_button(self):
         self.assertIn("تسرّب الأخطاء", bot.ERRORS_PROMPT)
