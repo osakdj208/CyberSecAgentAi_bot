@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.95"
+BOT_VERSION = "v12.96"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -2071,6 +2071,76 @@ CATALOG_NOTE = (
     "موجود / تعذّر التحقق — وفشل "
     "الاستعلام لا يُقرأ غياباً "
     "أبداً. لا يُخزَّن شيء. "
+    "(96) الحزمة العميقة ٢ — خمسة قياسات "
+    "نشطة داخل بوابة اعتماد الأدمن "
+    "على نمط القناري (v12.72) حرفياً: "
+    "يقدّم الطالب رابطاً رئيسياً "
+    "وقائمة مضيفين إضافيين اختيارية "
+    "(حتى ٩) ومرجع تصريح وإثباته، "
+    "فيُحفظ الطلب من نوع deepprobe "
+    "وتُحفظ قائمته في جدول "
+    "deepprobe_hosts، ولا يمسّ أي "
+    "قياس الشبكةَ قبل توقيع الأدمن، "
+    "والاعتماد يشمل المضيفين "
+    "المدرجين بالضبط لا غيرهم. عند "
+    "الاعتماد تجري خمس سيقان — "
+    "مصافحات وطلبات مفردة فقط، بلا "
+    "حمولات وبلا استغلال لأي نتيجة: "
+    "(١) نقل المنطقة AXFR: مجموعة "
+    "خوادم أسماء النطاق عبر DoH "
+    "ومحاولة نقل واحدة لكل خادم حتى "
+    "٣ خوادم عبر dnspython (حاضرة "
+    "في صورة الخدمة؛ وغيابها يُعلن "
+    "«غير متاح في هذه البيئة» ولا "
+    "يُبنى عميل بروتوكول يدوياً)، "
+    "والنقل الناجح يُبلَّغ واقعةً "
+    "وعددَ سجلات وتعدادَ أنواع "
+    "سجلات القمة فقط — السجلات "
+    "نفسها لا تُطبع أبداً. "
+    "(٢) أساليب HTTP: ‏OPTIONS واحد "
+    "(مجموعة Allow المعلنة) ومجسّ "
+    "مفرد بلا جسد لكل من PUT "
+    "وDELETE وTRACE وPATCH عبر "
+    "طلب الثلاثي بلا إعادة توجيه؛ "
+    "القبول قراءة للحالة (ليست "
+    "405/501) تُطبع «يردّ بـ<رمز>»، "
+    "وTRACE يحمل ترويسة قناري "
+    "X-Haris-Probe ويُبلَّغ انعكاسها "
+    "في الرد من عدمه. (٣) مصفوفة "
+    "TLS: مصافحات ssl قياسية مثبتة "
+    "على TLS 1.0 و1.1 و1.2 و1.3 "
+    "(مدعوم/رُفضت المصافحة/تعذّر "
+    "الوصول لكل إصدار) + تشفير "
+    "التفاوض الحر وبروتوكوله. "
+    "(٤) وضع WebSocket: اكتشاف "
+    "محدود لنقاط ws/wss من صفحات "
+    "المضيف الرئيسي وسكربتاته "
+    "(حتى ٦ سكربتات) — والنقاط التي "
+    "تسمّيها الصفحات على مضيفين "
+    "آخرين خارج الاعتماد: تُعدّ "
+    "وتُعلن ولا تُفحص — ولكل مرشحة "
+    "(حتى ٣) مصافحة ترقية واحدة "
+    "بأصل أجنبي (_TRIO_ORIGIN): ‏101 "
+    "= «يقبل الترقية من أصل أجنبي»، "
+    "وعند رفض الأجنبي مصافحة ثانية "
+    "بأصل الموقع نفسه تفرّق بين "
+    "«يرقّي لأصله فقط» (الوضع "
+    "الطبيعي) وغياب الترقية أصلاً؛ "
+    "يُغلق المقبس فور قراءة رأس "
+    "الرد — لا يُبنى أي إطار ولا "
+    "يُرسل أبداً. (٥) أسطول CORS: "
+    "قياس الثلاثي v12.37 نفسه "
+    "(_trio_cors بلا أي تعديل: GET "
+    "وOPTIONS بترويسة أصل غريب "
+    "وحكم انعكاس/اعتماد) على "
+    "المضيف الرئيسي وكل مضيف "
+    "إضافي معتمد، بسطر واحد لكل "
+    "مضيف، وhttps أولاً وhttp "
+    "احتياطاً. كل ساق بحالتها "
+    "المعلنة المستقلة، وفشل ساق لا "
+    "يحجب أخواتها. النتيجة للطالب، "
+    "والأدمن تصله ملاحظة الإكمال "
+    "المعتادة في النمط المبوّب. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2238,6 +2308,9 @@ _PG_DDL = (
            first_seen_ts DOUBLE PRECISION,
            PRIMARY KEY (user_id, domain,
            candidate))""",
+    """CREATE TABLE IF NOT EXISTS deepprobe_hosts(
+           request_id TEXT PRIMARY KEY,
+           hosts_json TEXT)""",
     """CREATE TABLE IF NOT EXISTS honor_results(
            id TEXT PRIMARY KEY, user_id BIGINT,
            program TEXT, outcome TEXT,
@@ -2604,6 +2677,11 @@ def _db_sqlite():
                first_seen_ts REAL,
                PRIMARY KEY (user_id, domain,
                candidate))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS deepprobe_hosts(
+               request_id TEXT PRIMARY KEY,
+               hosts_json TEXT)"""
     )
     conn.execute(
         """CREATE TABLE IF NOT EXISTS honor_results(
@@ -3864,6 +3942,7 @@ MAIN_KB = kb([
     [("🕷️ زاحف السطح العلني", "crawl_card")],
     [("🧩 حارس البارامترات", "params_card"),
      ("🪞 مقياس الانعكاس بالقناري", "canary_card")],
+    [("🔬 الحزمة العميقة ٢", "deepprobe_card")],
     [("📚 مكتبة الأنماط", "plib_card")],
     [("🤝 درع المجتمع", "shield_card")],
     [("🏆 لوحة الشرف", "leaderboard_card")],
@@ -52119,6 +52198,1110 @@ def create_canary_request(chat_id, user,
     notify_admin(req)
 
 
+# ---------------------------------------------------------------- v12.96
+# «🔬 حزمة التدقيق العميق المبوّبة ٢»
+# (/deepprobe), stage G5b of the mega list —
+# a SECOND gated pack beside the v12.72
+# canary, on the canary's gate pattern
+# EXACTLY: the requester submits one main
+# URL plus an optional list of extra hosts
+# (≤9), an authorization reference and a
+# proof; a scan_requests row of kind
+# «deepprobe» is created (the extra-host
+# list is persisted in deepprobe_hosts, so
+# the approval covers EXACTLY the hosts
+# listed in the request — no more, no
+# fewer); NOTHING touches the network
+# before Mohammed's signed approval (the
+# standard approve:/reject: callback
+# decides). On approval five measurement
+# legs run — handshakes and single
+# requests only, no payloads, no post-
+# upgrade messages, no exploitation of
+# anything found:
+#   1) AXFR — the domain's NS set via the
+#      existing DoH machinery (≤3 servers),
+#      one zone-transfer attempt per
+#      server via dnspython (present in
+#      the service image; the leg renders
+#      «غير متاح في هذه البيئة» where the
+#      library is absent — no wire-protocol
+#      client is hand-rolled). A transfer
+#      is reported as a FACT + a record
+#      COUNT + the apex record-type
+#      census; the zone's records
+#      themselves are never printed.
+#   2) HTTP methods — one OPTIONS (the
+#      Allow set) + single body-less
+#      probes for PUT/DELETE/TRACE/PATCH;
+#      «accepted» = the status is not
+#      405/501, printed factually as
+#      «يردّ بـ<code>». TRACE also carries
+#      a canary header (X-Haris-Probe) and
+#      reports whether the response echoes
+#      it.
+#   3) TLS matrix — stdlib-ssl handshakes
+#      pinning TLS 1.0/1.1/1.2/1.3 in turn
+#      (supported / refused / unreachable
+#      per version) + the negotiated
+#      cipher of the default handshake.
+#   4) WebSocket posture — candidate
+#      ws(s) endpoints discovered in the
+#      main host's own pages/JS (bounded;
+#      endpoints the page names on OTHER
+#      hosts are outside the approval —
+#      counted, never probed). Per
+#      candidate (≤3): ONE upgrade
+#      handshake carrying a foreign Origin;
+#      101 = «يقبل الترقية من أصل أجنبي»;
+#      if the foreign origin is refused, a
+#      second handshake with the site's
+#      own origin distinguishes «upgrades
+#      only from its own origin» (normal)
+#      from a dead endpoint. The socket
+#      closes right after the response
+#      head — NO frame is ever built or
+#      sent.
+#   5) CORS fleet — the v12.37 trio
+#      measurement (foreign-Origin
+#      reflection + credentials flag,
+#      _trio_cors reused as-is) on the main
+#      host + every approved extra host,
+#      one line per host.
+# Every leg lands in its own declared
+# state; a leg's failure never masks the
+# others. The result card goes to the
+# requester, the admin gets the gated
+# pattern's completion note.
+
+_DEEPPROBE_MAX_EXTRA_HOSTS = 9
+_DEEPPROBE_MAX_NS = 3
+_DEEPPROBE_MAX_WS = 3
+_DEEPPROBE_WS_JS_CAP = 6
+_DEEPPROBE_METHOD_PROBES = (
+    "PUT", "DELETE", "TRACE", "PATCH")
+_DEEPPROBE_TLS_VERSIONS = (
+    ("TLS 1.0", ssl.TLSVersion.TLSv1),
+    ("TLS 1.1", ssl.TLSVersion.TLSv1_1),
+    ("TLS 1.2", ssl.TLSVersion.TLSv1_2),
+    ("TLS 1.3", ssl.TLSVersion.TLSv1_3))
+_DEEPPROBE_DOCTRINE_LINE = (
+    "قياس فقط: مصافحات وطلبات مفردة بلا "
+    "حمولات وبلا أي رسالة بعد الترقية — "
+    "النتيجة وصفٌ لوضع الهدف لحظة الفحص، "
+    "وليست استغلالاً لأيٍّ مما وُجد.")
+
+DEEPPROBE_PROMPT = (
+    "🔬 الحزمة العميقة ٢ — خمسة قياسات "
+    "نشطة داخل بوابة اعتماد الأدمن، لا "
+    "يبدأ أيٌّ منها قبل توقيعه:\n"
+    "١) محاولة نقل منطقة (AXFR) على "
+    "خوادم أسماء النطاق (حتى ٣).\n"
+    "٢) تعداد أساليب HTTP ‏(OPTIONS + "
+    "مجسّات PUT/DELETE/TRACE/PATCH بلا "
+    "أجساد).\n"
+    "٣) مصفوفة TLS ‏(مصافحات 1.0–1.3 + "
+    "التشفير المتفاوَض عليه).\n"
+    "٤) وضع مصافحة WebSocket ‏(ترقية "
+    "واحدة بأصل أجنبي تُغلق فوراً — لا "
+    "إطارات أبداً).\n"
+    "٥) أسطول CORS: قياس الانعكاس على "
+    "المضيف الرئيسي + حتى ٩ مضيفين "
+    "إضافيين تسمّيهم أنت.\n"
+    "أرسل الآن رابط الهدف الرئيسي "
+    "(مثال: https://example.com).")
+
+_DEEPPROBE_EXTRAS_PROMPT = (
+    "الآن أرسل المضيفين الإضافيين "
+    "لقياس CORS (حتى ٩، مفصولين بفواصل "
+    "أو مسافات — مثال: "
+    "api.example.com, cdn.example.com)، "
+    "أو أرسل «تخطي» إن لم يوجد. اعتماد "
+    "الأدمن سيشمل هذه القائمة بالضبط، "
+    "لا غيرها.")
+
+
+def _deepprobe_validate_url(raw):
+    """User input -> normalized main URL.
+    Like the canary's validator (http(s),
+    a real domain via the web flow's host
+    rules, no credentials) but WITHOUT
+    the query-parameter requirement —
+    the pack's legs work on the bare
+    URL. Arabic ValueError on refusal."""
+    text = (raw or "").strip()
+    if not text or len(text) > 1000 or \
+            " " in text:
+        raise ValueError(
+            "أرسل رابطاً واحداً صحيحاً "
+            "(حتى 1000 حرف، بلا مسافات).")
+    if "://" not in text:
+        text = "https://" + text
+    try:
+        parts = urllib.parse.urlparse(text)
+    except Exception:
+        raise ValueError("تعذّرت قراءة الرابط.")
+    if parts.scheme not in ("http", "https"):
+        raise ValueError(
+            "تُقبل روابط http وhttps فقط.")
+    if parts.username or parts.password:
+        raise ValueError(
+            "الرابط يحمل بيانات اعتماد — "
+            "مرفوض؛ أرسل الرابط دونها.")
+    validate_host(parts.hostname or "")
+    return urllib.parse.urlunparse(
+        parts._replace(fragment=""))
+
+
+def _deepprobe_parse_hosts(text, main_host):
+    """The extra-hosts answer -> (hosts,
+    over_cap_count). Entries are split
+    on commas/whitespace, validated by
+    the web flow's host rules, deduped,
+    the main host dropped (it is covered
+    by the main URL), and the list is
+    capped at _DEEPPROBE_MAX_EXTRA_HOSTS
+    with the overflow COUNTED, never
+    silently lost. ValueError (from
+    validate_host) on a bad entry."""
+    raw = (text or "").replace("،", ",")
+    parts = [p for p in
+             re.split(r"[,\s]+", raw) if p]
+    hosts = []
+    for part in parts:
+        host = validate_host(part)
+        if host == main_host or \
+                host in hosts:
+            continue
+        hosts.append(host)
+    over = 0
+    if len(hosts) > \
+            _DEEPPROBE_MAX_EXTRA_HOSTS:
+        over = len(hosts) - \
+            _DEEPPROBE_MAX_EXTRA_HOSTS
+        hosts = hosts[
+            :_DEEPPROBE_MAX_EXTRA_HOSTS]
+    return hosts, over
+
+
+def deepprobe_save_hosts(request_id, hosts):
+    """Persist the approved-scope host
+    list of a deepprobe request (one row
+    per request, replaced wholesale)."""
+    with db() as c:
+        c.execute(
+            "DELETE FROM deepprobe_hosts "
+            "WHERE request_id=?",
+            (request_id,))
+        c.execute(
+            "INSERT INTO deepprobe_hosts "
+            "(request_id, hosts_json) "
+            "VALUES (?,?)",
+            (request_id,
+             json.dumps(list(hosts))))
+
+
+def deepprobe_get_hosts(request_id):
+    """The persisted extra-host list of a
+    deepprobe request ([] when none)."""
+    with db() as c:
+        row = c.execute(
+            "SELECT hosts_json FROM "
+            "deepprobe_hosts WHERE "
+            "request_id=?",
+            (request_id,)).fetchone()
+    if not row:
+        return []
+    try:
+        hosts = json.loads(
+            row["hosts_json"] or "[]")
+    except Exception:
+        return []
+    return [h for h in hosts
+            if isinstance(h, str)]
+
+
+# ---- leg 1: AXFR ------------------------------------------
+
+def _axfr_via_dnspython(server_ip, domain):
+    """One zone-transfer attempt via
+    dnspython -> (state, payload). state:
+    transferred / refused / timeout /
+    error / unavailable (the library is
+    not importable in this environment —
+    declared, never worked around with a
+    hand-rolled wire client). payload for
+    transferred: {count, apex_types} —
+    the record COUNT plus the apex node's
+    record-type census; no record name or
+    value ever leaves this function."""
+    try:
+        import dns.exception
+        import dns.query
+        import dns.rdatatype
+        import dns.zone
+    except Exception:
+        return "unavailable", None
+    try:
+        zone = dns.zone.from_xfr(
+            dns.query.xfr(server_ip, domain,
+                          timeout=5,
+                          lifetime=12))
+    except dns.exception.Timeout:
+        return "timeout", None
+    except Exception as exc:
+        name = type(exc).__name__
+        if name in ("TransferError",
+                    "FormError") or \
+                isinstance(
+                    exc,
+                    ConnectionRefusedError):
+            return "refused", name
+        return "error", \
+            f"{name}: {str(exc)[:80]}"
+    count = 0
+    apex = set()
+    for node, rdataset in \
+            zone.iterate_rdatasets():
+        count += len(rdataset)
+        if node.to_text() == "@":
+            apex.add(dns.rdatatype.to_text(
+                rdataset.rdtype))
+    return "transferred", {
+        "count": count,
+        "apex_types": sorted(apex)}
+
+
+def _deepprobe_axfr_attempt(ns_host, domain,
+                            doh=None,
+                            xfr=None):
+    """One nameserver's AXFR outcome ->
+    {ns, state, detail, count,
+    apex_types}. The server's address is
+    resolved through the existing DoH
+    machinery; an unresolvable server is
+    its own declared state."""
+    doh = doh or _doh_query
+    xfr = xfr or _axfr_via_dnspython
+    entry = {"ns": ns_host,
+             "state": "error",
+             "detail": None,
+             "count": None,
+             "apex_types": []}
+    answers = doh(ns_host, "A")
+    if not answers:
+        entry["detail"] = (
+            "تعذّر حلّ عنوان خادم الأسماء")
+        return entry
+    state, payload = xfr(answers[0], domain)
+    entry["state"] = state
+    if state == "transferred" and payload:
+        entry["count"] = payload["count"]
+        entry["apex_types"] = \
+            payload["apex_types"]
+    elif payload:
+        entry["detail"] = str(payload)[:100]
+    return entry
+
+
+def deepprobe_axfr(domain, doh=None,
+                   attempt=None):
+    """The AXFR leg -> {state, servers,
+    ns_total}. The NS set comes from the
+    existing DoH machinery; at most
+    _DEEPPROBE_MAX_NS servers are tried,
+    each independently declared."""
+    doh = doh or _doh_query
+    attempt = attempt or \
+        _deepprobe_axfr_attempt
+    answers = doh(domain, "NS")
+    if answers is None:
+        return {"state": "unknown",
+                "servers": [],
+                "ns_total": 0}
+    ns_hosts = sorted({
+        a.strip().rstrip(".").lower()
+        for a in answers
+        if a and a.strip()})
+    servers = [attempt(ns, domain)
+               for ns in
+               ns_hosts[:_DEEPPROBE_MAX_NS]]
+    return {"state": "ok",
+            "servers": servers,
+            "ns_total": len(ns_hosts)}
+
+
+# ---- leg 2: HTTP methods -----------------------------------
+
+def deepprobe_methods(url, request=None,
+                      token_fn=None):
+    """The HTTP-methods leg -> {state,
+    allow, probes, trace_echo, token}.
+    One OPTIONS + one body-less probe per
+    method in _DEEPPROBE_METHOD_PROBES,
+    all through the trio's no-redirect
+    request. TRACE carries the canary
+    header X-Haris-Probe; the echo check
+    reads the response body and headers
+    for the token. A probe's verdict is
+    its raw status (None = transport
+    failure); «accepted» is a READING of
+    the status (not 405/501) done by the
+    card, never a claim here."""
+    request = request or _trio_request
+    token_fn = token_fn or _canary_token
+    opt = request(url, method="OPTIONS")
+    if opt is None:
+        return {"state": "failed"}
+    allow = []
+    for value in (opt["headers"].get(
+            "allow") or []):
+        for piece in value.split(","):
+            piece = piece.strip().upper()
+            if piece and piece not in allow:
+                allow.append(piece)
+    allow.sort()
+    token = token_fn()
+    probes = {}
+    trace_echo = False
+    for method in _DEEPPROBE_METHOD_PROBES:
+        headers = {"X-Haris-Probe": token} \
+            if method == "TRACE" else None
+        resp = request(url, method=method,
+                       headers=headers)
+        if resp is None:
+            probes[method] = None
+            continue
+        probes[method] = resp["status"]
+        if method == "TRACE":
+            body = resp.get("body") or b""
+            if isinstance(body, bytes):
+                body = body.decode(
+                    "utf-8", "replace")
+            echoed = token in body
+            if not echoed:
+                for values in \
+                        resp["headers"].values():
+                    if any(token in v
+                           for v in values):
+                        echoed = True
+                        break
+            trace_echo = echoed
+    return {"state": "ok", "allow": allow,
+            "probes": probes,
+            "trace_echo": trace_echo,
+            "token": token}
+
+
+# ---- leg 3: TLS matrix -------------------------------------
+
+def _tls_handshake(host, port, version):
+    """One stdlib-ssl handshake attempt ->
+    (state, cipher, protocol). state:
+    ok / refused (the handshake was
+    rejected or reset by the peer, or the
+    local stack refuses the pinned
+    version) / unreachable (DNS, route or
+    timeout). version None negotiates
+    freely. Certificate verification is
+    off: this leg measures protocol
+    support, not trust."""
+    ctx = ssl.SSLContext(
+        ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    if version is not None:
+        try:
+            ctx.minimum_version = version
+            ctx.maximum_version = version
+        except Exception:
+            return "refused", None, None
+    try:
+        with socket.create_connection(
+                (host, port),
+                timeout=8) as raw:
+            with ctx.wrap_socket(
+                    raw,
+                    server_hostname=host) \
+                    as ssock:
+                cipher = ssock.cipher()
+                return (
+                    "ok",
+                    cipher[0] if cipher
+                    else None,
+                    ssock.version())
+    except ConnectionResetError:
+        return "refused", None, None
+    except ssl.SSLError:
+        return "refused", None, None
+    except Exception:
+        return "unreachable", None, None
+
+
+def deepprobe_tls_matrix(host, port=443,
+                         handshake=None):
+    """The TLS-matrix leg -> {state,
+    versions: {label: state}, default:
+    {state, cipher, protocol}}. One
+    pinned handshake per published
+    version + one free negotiation for
+    the cipher."""
+    handshake = handshake or _tls_handshake
+    versions = {}
+    for label, version in \
+            _DEEPPROBE_TLS_VERSIONS:
+        state, _cipher, _proto = handshake(
+            host, port, version)
+        versions[label] = state
+    state, cipher, proto = handshake(
+        host, port, None)
+    return {"state": "ok",
+            "versions": versions,
+            "default": {"state": state,
+                        "cipher": cipher,
+                        "protocol": proto}}
+
+
+# ---- leg 4: WebSocket posture ------------------------------
+
+_WS_URL_RE = re.compile(
+    r"wss?://[^\s\"'<>`]+")
+_WS_CTOR_RE = re.compile(
+    r"new\s+WebSocket\s*\(\s*[\"']"
+    r"([^\"']+)")
+
+
+def _deepprobe_ws_extract(text, page_url):
+    """ws(s) endpoint candidates named by
+    a page or script's own text: literal
+    ws:// / wss:// URLs plus absolute or
+    root-relative `new WebSocket(...)`
+    constructor arguments (resolved
+    against the page). Deduped, order
+    preserved."""
+    out = []
+    for match in _WS_URL_RE.finditer(
+            text or ""):
+        url = match.group(0).rstrip(".,;")
+        if url not in out:
+            out.append(url)
+    parts = urllib.parse.urlparse(page_url)
+    ws_scheme = "wss" if \
+        parts.scheme == "https" else "ws"
+    for match in _WS_CTOR_RE.finditer(
+            text or ""):
+        arg = match.group(1).strip()
+        if arg.startswith(
+                ("ws://", "wss://")):
+            url = arg
+        elif arg.startswith("/"):
+            url = (f"{ws_scheme}://"
+                   f"{parts.netloc}{arg}")
+        else:
+            continue
+        if url not in out:
+            out.append(url)
+    return out
+
+
+def _deepprobe_ws_discover(main_url,
+                           fetch):
+    """Bounded discovery on the MAIN
+    host: the main page plus its same-
+    host scripts (≤_DEEPPROBE_WS_JS_CAP),
+    fetched with the polite secrets
+    fetcher. -> (candidates, foreign):
+    candidates are same-host ws(s) URLs;
+    foreign counts endpoints the pages
+    name on OTHER hosts — outside the
+    approval, counted and declared,
+    never probed."""
+    parts = urllib.parse.urlparse(main_url)
+    host = (parts.hostname or "").lower()
+    found = []
+    foreign = 0
+
+    def scan(text, page_url):
+        nonlocal foreign
+        for cand in _deepprobe_ws_extract(
+                text, page_url):
+            cand_host = (
+                urllib.parse.urlparse(
+                    cand).hostname
+                or "").lower()
+            if cand_host == host:
+                if cand not in found:
+                    found.append(cand)
+            elif cand_host:
+                foreign += 1
+
+    home = None
+    try:
+        home = fetch(main_url)
+    except Exception:
+        home = None
+    if home:
+        body = home.get("body") or ""
+        scan(body, main_url)
+        srcs = []
+        for match in re.finditer(
+                r"<script[^>]+src=[\"']"
+                r"([^\"']+)",
+                body, re.IGNORECASE):
+            url = urllib.parse.urljoin(
+                main_url, match.group(1))
+            if (urllib.parse.urlparse(
+                    url).hostname
+                    or "").lower() == host \
+                    and url not in srcs:
+                srcs.append(url)
+        for url in srcs[
+                :_DEEPPROBE_WS_JS_CAP]:
+            try:
+                js = fetch(url)
+            except Exception:
+                continue
+            if js:
+                scan(js.get("body") or "",
+                     url)
+    return found, foreign
+
+
+def _ws_connect(host, port, use_tls,
+                server_hostname):
+    raw = socket.create_connection(
+        (host, port), timeout=8)
+    if use_tls:
+        ctx = ssl.SSLContext(
+            ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx.wrap_socket(
+            raw, server_hostname=server_hostname)
+    return raw
+
+
+def _ws_handshake_once(ws_url, origin,
+                       connect=None):
+    """ONE WebSocket upgrade handshake ->
+    the HTTP status of the response head,
+    or None on transport failure. Sends
+    ONLY the upgrade request bytes, reads
+    ONLY the response head, then closes.
+    No frame is ever built or sent — by
+    construction there is no send after
+    the request, and no payload beyond
+    the handshake headers."""
+    connect = connect or _ws_connect
+    parts = urllib.parse.urlparse(ws_url)
+    host = parts.hostname or ""
+    use_tls = parts.scheme == "wss"
+    port = parts.port or (
+        443 if use_tls else 80)
+    path = parts.path or "/"
+    if parts.query:
+        path += "?" + parts.query
+    key = base64.b64encode(
+        os.urandom(16)).decode("ascii")
+    default_port = 443 if use_tls else 80
+    host_header = host if port == \
+        default_port else f"{host}:{port}"
+    request_text = "\r\n".join([
+        f"GET {path} HTTP/1.1",
+        f"Host: {host_header}",
+        "Upgrade: websocket",
+        "Connection: Upgrade",
+        f"Sec-WebSocket-Key: {key}",
+        "Sec-WebSocket-Version: 13",
+        f"Origin: {origin}",
+        f"User-Agent: {_BROWSER_UA}",
+        "", ""])
+    try:
+        sock = connect(host, port, use_tls,
+                       host)
+        try:
+            sock.settimeout(8)
+            sock.sendall(request_text.encode(
+                "utf-8", "replace"))
+            buf = b""
+            while b"\r\n\r\n" not in buf \
+                    and len(buf) < 16384:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+        finally:
+            try:
+                sock.close()
+            except Exception:
+                pass
+    except Exception:
+        return None
+    head = buf.split(b"\r\n", 1)[0].decode(
+        "iso-8859-1", "replace")
+    match = re.match(
+        r"HTTP/\S+\s+(\d{3})", head)
+    return int(match.group(1)) if match \
+        else None
+
+
+def deepprobe_ws(main_url, fetch=None,
+                 handshake=None):
+    """The WebSocket-posture leg ->
+    {state, found, foreign_skipped,
+    checked: [{url, foreign_status,
+    own_status, verdict}]}. Per candidate
+    (≤_DEEPPROBE_MAX_WS): a foreign-Origin
+    handshake; 101 = foreign_accepted.
+    Otherwise a second handshake with
+    the site's own origin separates
+    own_only (upgrades, but not for
+    strangers — the normal posture) from
+    refused (no upgrade either way);
+    transport failure = failed."""
+    fetch = fetch or _secrets_fetch
+    handshake = handshake or \
+        _ws_handshake_once
+    found, foreign = _deepprobe_ws_discover(
+        main_url, fetch)
+    parts = urllib.parse.urlparse(main_url)
+    own_origin = (f"{parts.scheme}://"
+                  f"{parts.netloc}")
+    checked = []
+    for url in found[:_DEEPPROBE_MAX_WS]:
+        foreign_status = handshake(
+            url, _TRIO_ORIGIN)
+        entry = {"url": url,
+                 "foreign_status":
+                     foreign_status,
+                 "own_status": None,
+                 "verdict": "failed"}
+        if foreign_status == 101:
+            entry["verdict"] = \
+                "foreign_accepted"
+        elif foreign_status is not None:
+            own_status = handshake(
+                url, own_origin)
+            entry["own_status"] = own_status
+            if own_status == 101:
+                entry["verdict"] = "own_only"
+            elif own_status is not None:
+                entry["verdict"] = "refused"
+        checked.append(entry)
+    return {"state": "ok", "found": found,
+            "foreign_skipped": foreign,
+            "checked": checked}
+
+
+# ---- leg 5: CORS fleet -------------------------------------
+
+_CORS_FLEET_LABELS = {
+    "critical": (
+        "🔴 يعكس أصلاً غريباً مع السماح "
+        "بالاعتماد (Allow-Credentials: "
+        "true)"),
+    "reflected": (
+        "🟡 يعكس أصلاً غريباً (بلا سماح "
+        "بالاعتماد)"),
+    "wildcard_credentials": (
+        "🟠 يردّ بنجمة (*) مع السماح "
+        "بالاعتماد"),
+    "none": (
+        "✅ لا انعكاس لأصل غريب"),
+    "failed": (
+        "⚠️ تعذّر القياس (لا ردّ على "
+        "https ولا http)"),
+}
+
+
+def deepprobe_cors_fleet(hosts,
+                         request=None):
+    """The CORS-fleet leg -> {state,
+    hosts: [{host, scheme, verdict}]}.
+    Per host the v12.37 trio measurement
+    (_trio_cors, reused as-is: a GET and
+    an OPTIONS preflight carrying the
+    foreign Origin) on https first, http
+    as fallback; verdict is the trio's
+    own vocabulary, or failed when
+    neither scheme answers."""
+    request = request or _trio_request
+
+    def get(url, headers=None):
+        return request(url, headers=headers)
+
+    def options(url, headers=None):
+        return request(url, method="OPTIONS",
+                       headers=headers)
+
+    entries = []
+    for host in hosts:
+        entry = {"host": host,
+                 "scheme": None,
+                 "verdict": "failed"}
+        for scheme in ("https", "http"):
+            url = f"{scheme}://{host}/"
+            if get(url, headers={
+                    "Origin":
+                        _TRIO_ORIGIN}) is None:
+                continue
+            entry["scheme"] = scheme
+            entry["verdict"] = \
+                _trio_cors(url, get, options) \
+                or "none"
+            break
+        entries.append(entry)
+    return {"state": "ok", "hosts": entries}
+
+
+# ---- the pack ----------------------------------------------
+
+def deepprobe_collect(main_url, extra_hosts,
+                      doh=None,
+                      axfr_attempt=None,
+                      request=None,
+                      fetch=None,
+                      handshake=None,
+                      ws_handshake=None):
+    """The whole pack against ONE approved
+    main URL + its approved extra hosts
+    -> a JSON-safe result dict. Every leg
+    is independently guarded: a leg that
+    raises lands as {state: error} and is
+    declared by the card; the other legs
+    still run. All transports injectable
+    for tests."""
+    parts = urllib.parse.urlparse(main_url)
+    host = (parts.hostname or "").lower()
+    result = {"ok": True,
+              "target": main_url,
+              "host": host,
+              "extra_hosts": list(
+                  extra_hosts or [])}
+
+    def leg(fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except Exception as exc:
+            return {"state": "error",
+                    "detail": str(exc)[:120]}
+
+    result["axfr"] = leg(
+        deepprobe_axfr, host, doh=doh,
+        attempt=axfr_attempt)
+    result["methods"] = leg(
+        deepprobe_methods, main_url,
+        request=request)
+    result["tls"] = leg(
+        deepprobe_tls_matrix, host,
+        handshake=handshake)
+    result["ws"] = leg(
+        deepprobe_ws, main_url,
+        fetch=fetch, handshake=ws_handshake)
+    fleet = [host] + [
+        h for h in result["extra_hosts"]
+        if h != host]
+    result["cors"] = leg(
+        deepprobe_cors_fleet, fleet,
+        request=request)
+    return result
+
+
+def run_approved_deepprobe(req):
+    """Runs ONLY from the approve
+    callback, after the admin's signed
+    approval — the gated pattern's runner
+    for kind «deepprobe». The extra hosts
+    are read back from deepprobe_hosts:
+    the approval covers exactly the list
+    the requester submitted."""
+    hosts = deepprobe_get_hosts(req["id"])
+    return deepprobe_collect(req["ip"],
+                             hosts)
+
+
+def format_deepprobe_report(req, result):
+    """The result card for an approved
+    deepprobe request (requester copy;
+    the admin gets the gated pattern's
+    completion note)."""
+    lines = [
+        f"🔬 الحزمة العميقة ٢ — "
+        f"{result.get('target') or req.get('ip')}",
+        f"طلب {req['id'][:8]} | مرجع "
+        f"التصريح: {req['auth_ref']}",
+        "نُفِّذت بعد اعتماد الأدمن فقط، "
+        "وعلى المضيفين المعتمدين بالضبط.",
+        ""]
+    extras = result.get("extra_hosts") or []
+    if extras:
+        lines.append(
+            "مضيفو CORS الإضافيون "
+            "المعتمدون: " + "، ".join(extras))
+        lines.append("")
+
+    # ---- leg 1: AXFR
+    lines.append("١) نقل المنطقة (AXFR):")
+    axfr = result.get("axfr") or {}
+    if axfr.get("state") == "error":
+        lines.append(
+            "   ⚠️ تعذّرت هذه الساق: "
+            f"{axfr.get('detail') or 'خطأ غير متوقع'}")
+    elif axfr.get("state") == "unknown":
+        lines.append(
+            "   ⚠️ تعذّر جلب خوادم أسماء "
+            "النطاق عبر DoH — لا حكم.")
+    else:
+        servers = axfr.get("servers") or []
+        total = axfr.get("ns_total", 0)
+        if total > len(servers):
+            lines.append(
+                f"   (فُحص {len(servers)} من "
+                f"{total} خادم أسماء — "
+                "السقف المنشور)")
+        for srv in servers:
+            state = srv["state"]
+            if state == "transferred":
+                types = "، ".join(
+                    srv["apex_types"]) or "—"
+                lines.append(
+                    f"   🔴 {srv['ns']}: قَبِل "
+                    f"نقل المنطقة — "
+                    f"{srv['count']} سجلاً "
+                    f"(أنواع القمة: {types}). "
+                    "السجلات نفسها لا تُطبع؛ "
+                    "الواقعة والعدد هما "
+                    "النتيجة.")
+            elif state == "refused":
+                lines.append(
+                    f"   ✅ {srv['ns']}: رفض "
+                    "النقل"
+                    + (f" ({srv['detail']})"
+                       if srv.get("detail")
+                       else "") + ".")
+            elif state == "timeout":
+                lines.append(
+                    f"   ⚠️ {srv['ns']}: "
+                    "انتهت مهلة المحاولة — "
+                    "لا حكم.")
+            elif state == "unavailable":
+                lines.append(
+                    f"   ⚠️ {srv['ns']}: "
+                    "غير متاح في هذه البيئة "
+                    "(مكتبة dnspython غائبة) "
+                    "— لا حكم.")
+            else:
+                lines.append(
+                    f"   ⚠️ {srv['ns']}: خطأ"
+                    + (f" — {srv['detail']}"
+                       if srv.get("detail")
+                       else "") + ".")
+        if not servers:
+            lines.append(
+                "   ⚠️ لا خوادم أسماء "
+                "منشورة لهذا النطاق.")
+    lines.append("")
+
+    # ---- leg 2: HTTP methods
+    lines.append("٢) أساليب HTTP:")
+    methods = result.get("methods") or {}
+    if methods.get("state") == "error":
+        lines.append(
+            "   ⚠️ تعذّرت هذه الساق: "
+            f"{methods.get('detail') or 'خطأ غير متوقع'}")
+    elif methods.get("state") != "ok":
+        lines.append(
+            "   ⚠️ تعذّر قياس الأساليب "
+            "(لا ردّ على OPTIONS).")
+    else:
+        allow = methods.get("allow") or []
+        lines.append(
+            "   Allow المعلن في OPTIONS: "
+            + ("، ".join(allow) if allow
+               else "غير معلن"))
+        for method in \
+                _DEEPPROBE_METHOD_PROBES:
+            status = methods["probes"].get(
+                method)
+            if status is None:
+                lines.append(
+                    f"   ⚠️ {method}: تعذّر "
+                    "المجسّ (فشل نقل).")
+            elif status in (405, 501):
+                lines.append(
+                    f"   ✅ {method}: يردّ "
+                    f"بـ{status} (غير مدعوم).")
+            else:
+                lines.append(
+                    f"   🟡 {method}: يردّ "
+                    f"بـ{status} (ليس رفضَ "
+                    "أسلوب).")
+        if methods.get("trace_echo"):
+            lines.append(
+                "   🟡 TRACE يعكس ترويسة "
+                "المجسّ (X-Haris-Probe) في "
+                "الرد.")
+        else:
+            lines.append(
+                "   ✅ TRACE لا يعكس "
+                "ترويسة المجسّ.")
+    lines.append("")
+
+    # ---- leg 3: TLS matrix
+    lines.append("٣) مصفوفة TLS:")
+    tls = result.get("tls") or {}
+    if tls.get("state") == "error":
+        lines.append(
+            "   ⚠️ تعذّرت هذه الساق: "
+            f"{tls.get('detail') or 'خطأ غير متوقع'}")
+    else:
+        labels = {"ok": "✅ مدعوم",
+                  "refused": "❌ رُفضت "
+                             "المصافحة",
+                  "unreachable": "⚠️ تعذّر "
+                                 "الوصول"}
+        for label, _version in \
+                _DEEPPROBE_TLS_VERSIONS:
+            state = (tls.get("versions")
+                     or {}).get(label)
+            lines.append(
+                f"   {label}: "
+                f"{labels.get(state, '⚠️ غير معروف')}")
+        default = tls.get("default") or {}
+        if default.get("state") == "ok":
+            lines.append(
+                "   التفاوض الحر: "
+                f"{default.get('protocol') or '؟'}"
+                " بتشفير "
+                f"{default.get('cipher') or 'غير مسمّى'}")
+        else:
+            lines.append(
+                "   التفاوض الحر: "
+                f"{labels.get(default.get('state'), '⚠️ غير معروف')}")
+    lines.append("")
+
+    # ---- leg 4: WebSocket posture
+    lines.append("٤) وضع WebSocket:")
+    ws = result.get("ws") or {}
+    if ws.get("state") == "error":
+        lines.append(
+            "   ⚠️ تعذّرت هذه الساق: "
+            f"{ws.get('detail') or 'خطأ غير متوقع'}")
+    else:
+        found = ws.get("found") or []
+        checked = ws.get("checked") or []
+        if not found:
+            lines.append(
+                "   ℹ️ لا نقاط WS مكتشفة "
+                "في الصفحات العامة.")
+        else:
+            lines.append(
+                f"   اكتُشفت {len(found)} "
+                f"نقطة، فُحصت "
+                f"{len(checked)} منها "
+                "(السقف المنشور).")
+            for entry in checked:
+                verdict = entry["verdict"]
+                if verdict == \
+                        "foreign_accepted":
+                    lines.append(
+                        f"   ⚠️ {entry['url']}: "
+                        "يقبل الترقية من أصل "
+                        "أجنبي (101).")
+                elif verdict == "own_only":
+                    lines.append(
+                        f"   ✅ {entry['url']}: "
+                        "يقبل الترقية بأصله "
+                        "نفسه ويرفض الأصل "
+                        "الأجنبي "
+                        f"({entry['foreign_status']}).")
+                elif verdict == "refused":
+                    lines.append(
+                        f"   ✅ {entry['url']}: "
+                        "لا ترقية — أجنبي "
+                        f"{entry['foreign_status']}"
+                        " / أصلي "
+                        f"{entry['own_status']}.")
+                else:
+                    lines.append(
+                        f"   ⚠️ {entry['url']}: "
+                        "تعذّرت المصافحة "
+                        "(فشل نقل).")
+        if ws.get("foreign_skipped"):
+            lines.append(
+                f"   ℹ️ وُجدت "
+                f"{ws['foreign_skipped']} "
+                "نقطة على مضيفين آخرين — "
+                "خارج الاعتماد، لم تُفحص.")
+    lines.append("")
+
+    # ---- leg 5: CORS fleet
+    lines.append("٥) أسطول CORS:")
+    cors = result.get("cors") or {}
+    if cors.get("state") == "error":
+        lines.append(
+            "   ⚠️ تعذّرت هذه الساق: "
+            f"{cors.get('detail') or 'خطأ غير متوقع'}")
+    else:
+        for entry in cors.get("hosts") or []:
+            label = _CORS_FLEET_LABELS.get(
+                entry["verdict"],
+                entry["verdict"])
+            lines.append(
+                f"   {entry['host']}: "
+                f"{label}")
+    lines.append("")
+    lines.append(_DEEPPROBE_DOCTRINE_LINE)
+    return "\n".join(lines)
+
+
+def create_deepprobe_request(chat_id, user,
+                             state):
+    """Create the gated deepprobe request
+    (kind «deepprobe») once URL + extra
+    hosts + reference + proof are
+    collected — the standard gated
+    pattern: persist the request AND its
+    approved-scope host list, tell the
+    requester nothing runs before
+    approval, notify the admin. NO
+    network of any kind happens here."""
+    req = {
+        "id": uuid.uuid4().hex,
+        "user_id": user.get("id"),
+        "username": user.get("username")
+        or user.get("first_name", "?"),
+        "ip": state["url"],
+        "auth_ref": state["auth_ref"],
+        "proof_file_id": state.get(
+            "proof_file_id"),
+        "proof_text": state.get(
+            "proof_text"),
+        "top_ports": 0, "status": "pending",
+        "kind": "deepprobe",
+        "created_at": time.time(),
+        "expires_at": time.time()
+        + APPROVAL_TTL_HOURS * 3600,
+    }
+    save_request(req)
+    deepprobe_save_hosts(
+        req["id"],
+        state.get("extra_hosts") or [])
+    STATE.pop(chat_id, None)
+    extras = state.get("extra_hosts") or []
+    scope = f"المضيف الرئيسي: {req['ip']}"
+    if extras:
+        scope += ("\nمضيفو CORS الإضافيون: "
+                  + "، ".join(extras))
+    send(chat_id,
+         f"⏳ تم إنشاء طلب الحزمة العميقة ٢ "
+         f"{req['id'][:8]}.\n{scope}\n"
+         "لن يبدأ أي قياس قبل موافقة "
+         "الأدمن. ستصلك النتيجة هنا.")
+    notify_admin(req)
+
+
+
 # ---------------------------------------------------------------- v12.74
 # «عين Censys + مطابقة العيون» (bot v12.74): stage
 # T6 of the merged students' queue — the Censys
@@ -53886,6 +55069,26 @@ def handle_message(msg):
                 "step": "canary_await_url"}
             send(chat_id, CANARY_PROMPT)
         return
+    if text.startswith("/deepprobe"):
+        arg = text[len("/deepprobe"):].strip()
+        if arg:
+            try:
+                url = _deepprobe_validate_url(arg)
+            except ValueError as exc:
+                send(chat_id, f"❌ {exc}",
+                     MAIN_KB)
+                return
+            STATE[chat_id] = {
+                "step": "deepprobe_await_extras",
+                "url": url}
+            send(chat_id,
+                 f"الرابط الرئيسي: {url}\n"
+                 + _DEEPPROBE_EXTRAS_PROMPT)
+        else:
+            STATE[chat_id] = {
+                "step": "deepprobe_await_url"}
+            send(chat_id, DEEPPROBE_PROMPT)
+        return
     if text.startswith("/archurls"):
         arg = text[len("/archurls"):].strip()
         if arg:
@@ -55573,6 +56776,99 @@ def handle_message(msg):
         create_canary_request(chat_id, user,
                               state)
         return
+    if state and state["step"] == \
+            "deepprobe_await_url":
+        try:
+            url = _deepprobe_validate_url(text)
+        except ValueError as exc:
+            send(chat_id,
+                 f"❌ {exc}\nأرسل رابطاً "
+                 "صحيحاً، أو /start للإلغاء.")
+            return
+        state.update(step="deepprobe_await_extras",
+                     url=url)
+        send(chat_id,
+             f"الرابط الرئيسي: {url}\n"
+             + _DEEPPROBE_EXTRAS_PROMPT)
+        return
+    if state and state["step"] == \
+            "deepprobe_await_extras":
+        if text in ("تخطي", "skip", "-"):
+            hosts, over = [], 0
+        else:
+            main_host = urllib.parse.urlparse(
+                state["url"]).hostname or ""
+            try:
+                hosts, over = \
+                    _deepprobe_parse_hosts(
+                        text, main_host)
+            except ValueError as exc:
+                send(chat_id,
+                     f"❌ {exc}\nأعد إرسال "
+                     "القائمة، أو «تخطي».")
+                return
+        state.update(
+            step="deepprobe_await_ref",
+            extra_hosts=hosts)
+        note = ""
+        if over:
+            note = (f"\n(قُصّت القائمة عند "
+                    f"{_DEEPPROBE_MAX_EXTRA_HOSTS} "
+                    f"مضيفين؛ بقي {over} "
+                    "خارجها — السقف المنشور.)")
+        send(chat_id,
+             "المضيفون الإضافيون: "
+             + ("، ".join(hosts) if hosts
+                else "لا يوجد")
+             + note
+             + "\nالآن أرسل مرجع التصريح — "
+             "إثبات أنك تملك هذا الموقع "
+             "أو لديك تصريح مكتوب لفحصه.")
+        return
+    if state and state["step"] == \
+            "deepprobe_await_ref":
+        if not (4 <= len(text) <= 120):
+            send(chat_id,
+                 "❌ مرجع التصريح يجب أن "
+                 "يكون بين 4 و120 حرفاً. "
+                 "أعد الإرسال.")
+            return
+        state.update(
+            step="deepprobe_await_proof",
+            auth_ref=text)
+        send(chat_id,
+             "الآن أرسل إثبات التصريح "
+             "ليتحقق منه الأدمن قبل القرار: "
+             "مستند أو صورة (لوحة الاستضافة، "
+             "فاتورة النطاق، تصريح مكتوب)، "
+             "أو اكتب تفاصيل الإثبات نصاً. "
+             "إن لم يوجد إثبات جاهز أرسل "
+             "«تخطي» — وسيبقى القرار "
+             "النهائي للأدمن.")
+        return
+    if state and state["step"] == \
+            "deepprobe_await_proof":
+        proof_file_id = None
+        proof_text = None
+        if msg.get("document"):
+            proof_file_id = \
+                msg["document"]["file_id"]
+            proof_text = msg.get("caption") \
+                or "مستند إثبات مرفق"
+        elif msg.get("photo"):
+            proof_file_id = \
+                msg["photo"][-1]["file_id"]
+            proof_text = msg.get("caption") \
+                or "صورة إثبات مرفقة"
+        elif text and text not in ("تخطي",
+                                   "skip"):
+            proof_text = text[:1000]
+        state.update(
+            proof_file_id=proof_file_id,
+            proof_text=proof_text)
+        create_deepprobe_request(chat_id, user,
+                                 state)
+        return
     if state and state["step"] == "archurls_await_domain":
         STATE.pop(chat_id, None)
         send(chat_id, "🗄️ جارٍ جمع روابط "
@@ -56160,6 +57456,20 @@ def notify_admin(req):
                       "(ثلاثة مجسّات GET بوسم حميد: "
                       "استبدال/إضافة/ترميز — قياس فقط)")
         target_line = f"الرابط: {req['ip']}"
+    elif kind == "deepprobe":
+        title = "🔔 طلب حزمة عميقة ٢ بانتظار قرارك\n"
+        scope_line = ("النوع: حزمة عميقة ٢ 🔬 "
+                      "(AXFR + أساليب HTTP + "
+                      "مصفوفة TLS + مصافحة "
+                      "WebSocket + أسطول CORS) "
+                      "— قياس فقط، على "
+                      "المضيفين المدرجين بالضبط")
+        target_line = f"الرابط الرئيسي: {req['ip']}"
+        _dp_hosts = deepprobe_get_hosts(req["id"])
+        if _dp_hosts:
+            target_line += ("\nمضيفو CORS "
+                            "الإضافيون: "
+                            + "، ".join(_dp_hosts))
     elif kind == "full":
         title = "🔔 طلب تقييم شامل لمنظومة بانتظار قرارك\n"
         scope_line = ("النوع: تقييم شامل 🏢 (اكتشاف نطاقات فرعية + منافذ + "
@@ -56626,6 +57936,10 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "canary_await_url"}
         send(chat_id, CANARY_PROMPT)
+    elif data == "deepprobe_card":
+        STATE[chat_id] = {
+            "step": "deepprobe_await_url"}
+        send(chat_id, DEEPPROBE_PROMPT)
     elif data.startswith("archghosts:"):
         send(chat_id, "👻 جارٍ استخراج الأشباح "
                       "من فهارس الأرشيف العامة…")
@@ -57150,7 +58464,8 @@ def handle_callback(cb):
         is_web = kind in ("web", "origin")
         send(chat_id, f"✅ اعتمدت {rid[:8]}، جارٍ الفحص…")
         send(req["user_id"], f"🔄 بدأ فحص {req['ip']}، "
-             + ("المجسّات قد تستغرق حتى دقيقة…" if kind == "canary"
+             + ("الحزمة العميقة قد تستغرق حتى ثلاث دقائق…" if kind == "deepprobe"
+                else "المجسّات قد تستغرق حتى دقيقة…" if kind == "canary"
                 else "الفحص الموحّد قد يستغرق حتى ١٥ دقيقة…" if kind == "unified"
                 else "التقييم الشامل قد يستغرق حتى ١٥ دقيقة…" if kind == "full"
                 else "العميق قد يستغرق حتى ٢٥ دقيقة…" if is_web and req.get("deep")
@@ -57182,6 +58497,10 @@ def handle_callback(cb):
                 result = run_approved_canary(req)
                 transition(rid, "scanning", "completed", result=json.dumps(result))
                 send_long(req["user_id"], format_canary_report(req, result), MAIN_KB)
+            elif kind == "deepprobe":
+                result = run_approved_deepprobe(req)
+                transition(rid, "scanning", "completed", result=json.dumps(result))
+                send_long(req["user_id"], format_deepprobe_report(req, result), MAIN_KB)
             else:
                 result = run_approved_scan(req)
                 transition(rid, "scanning", "completed", result=json.dumps(result))
