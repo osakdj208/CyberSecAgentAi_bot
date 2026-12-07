@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.68"
+BOT_VERSION = "v12.69"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -903,6 +903,24 @@ CATALOG_NOTE = (
     "المخالف يُرفض تلقائياً عند الإرسال "
     "مع سبب مطبوع ولا يصل قائمة الانتظار "
     "أصلاً. "
+    "(63) معدّاد النطاقات الفرعية السلبي — "
+    "لأي نطاق: تعداد مدمج بلا تكرار لأسمائه "
+    "الفرعية المعروفة علناً من مصادر سلبية "
+    "مستقلة قِيست فعلياً قبل التوصيل (crt.sh "
+    "وCertSpotter من سجلّات الشفافية، "
+    "وHackerTarget)، بنسبٍ لكل مصدر: ما أعاده "
+    "من أسماء صالحة وما انفرد به وحده، وأقدم "
+    "تواريخ ظهور (حتى ٥) من تواريخ سجلّات "
+    "الشفافية، وتنبيه Wildcard DNS من جسّ "
+    "DNS-over-HTTPS واحد لاسم عشوائي غير "
+    "موجود (وغياب التنبيه لا يُدّعى ضماناً) "
+    "— وفشل أي مصدر يُعلن باسمه ولا يوقف "
+    "الباقي، وفشلها كلها بطاقة فشل صادقة لا "
+    "تعداد فارغ مُلبَّس. الجذر نفسه لا يدخل "
+    "قائمة الفرعيات ويُذكر من أعاده من "
+    "المصادر. قياس سلبي خالص: خوادم الهدف "
+    "لا تُمسّ إطلاقاً، وبطاقة فورية لا "
+    "يُخزَّن منها شيء. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2527,6 +2545,7 @@ MAIN_KB = kb([
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
+    [("🔎 معدّاد النطاقات الفرعية", "subs_card")],
     [("📚 مكتبة الأنماط", "plib_card")],
     [("🤝 درع المجتمع", "shield_card")],
     [("🏆 لوحة الشرف", "leaderboard_card")],
@@ -29410,6 +29429,356 @@ def techwatch_lazy_tick(now=None):
 
 
 
+# ---------------------------------------------------------------- v12.69
+# «معدّاد النطاقات الفرعية السلبي» (bot v12.69):
+# the FIRST stage of the students' 100-tool table
+# queue (T1) — the subfinder-class capability
+# rebuilt as pure passive measurement. For any
+# domain, a deduplicated census of its
+# publicly-known subdomains assembled from
+# independent PUBLIC records; the target's own
+# servers are never probed for names.
+# Measured sources (2026-12-07, from this egress —
+# only sources that actually answered are wired):
+#   * crt.sh — via the existing _crtsh_entries
+#     machinery (JSON; names + entry dates).
+#   * CertSpotter — api.certspotter.com/v1/
+#     issuances (JSON; dns_names + not_before).
+#   * HackerTarget — api.hackertarget.com/
+#     hostsearch (CSV «host,ip» lines; no dates).
+# NOT wired, by measurement: RapidDNS answers,
+# but its /subdomain page is a DNS-record history
+# table (name/value/type/date rows for the
+# queried names themselves), not a subdomain
+# census — extraction from it is not a reliable
+# name source. The Wayback CDX host index did
+# not answer within 60 seconds from this egress
+# at all.
+# Every source is independently failure-tolerant:
+# a failed source is named in-card («تعذّر مصدر
+# X») and never blocks the rest; if ALL fail the
+# card is an honest failure, never an empty
+# census dressed as fact.
+# Merge rules (published here and in the
+# README): names are normalised (lowercase,
+# trailing dot stripped, the «*.» wildcard
+# prefix stripped and the name kept), must pass
+# validate_host and must equal the queried
+# domain or end with «.<domain>» — anything
+# else is rejected. The ROOT itself is excluded
+# from the subdomain list (it is not a
+# subdomain) and reported separately (which
+# sources returned it). Per-source counts:
+# «returned» = distinct valid names that source
+# gave (root included); «unique» = census names
+# that ONLY that source has. Per-name source
+# tags are NOT printed (a 100-name card stays
+# readable); attribution is summarised per
+# source instead. First-seen: the earliest date
+# any CT source carries for a name; the card
+# shows the 5 oldest dated names; a name without
+# a date is never assigned one.
+# Wildcard: ONE DoH probe of a random
+# nonexistent label (the existing _doh_query
+# machinery); if it resolves, the published
+# warning prints. If it does not resolve, NO
+# claim is made either way, and a DoH failure
+# declares the check skipped.
+# Instant card — nothing is stored.
+
+_SUBS_NAMES_CAP = 100
+_SUBS_OLDEST_CAP = 5
+
+_SUBS_SOURCE_ORDER = ("crtsh", "certspotter",
+                      "hackertarget")
+_SUBS_SOURCE_LABELS = {
+    "crtsh": "crt.sh (سجلّات الشفافية)",
+    "certspotter": "CertSpotter (سجلّات الشفافية)",
+    "hackertarget": "HackerTarget",
+}
+
+_SUBS_DOCTRINE_LINE = (
+    "🔒 تعداد سلبي من سجلّات عامة فقط — لم تُمسّ "
+    "خوادم الهدف إطلاقاً، ولا يُخزَّن شيء من هذه "
+    "البطاقة.")
+
+SUBS_PROMPT = (
+    "🔎 معدّاد النطاقات الفرعية السلبي: أرسل اسم "
+    "النطاق (مثال: example.com) — أجمع أسماءه "
+    "الفرعية المعروفة علناً من سجلّات عامة مستقلة "
+    "وأدمجها بلا تكرار، دون لمس خوادم الهدف.")
+
+
+def _subs_fetch_crtsh(domain, crtsh_entries=None):
+    """{name: earliest date | None} from crt.sh via
+    the existing machinery, or None when the query
+    failed (failure is never dressed as 'no
+    subdomains')."""
+    entries = (crtsh_entries or _crtsh_entries)(
+        domain)
+    if entries is None:
+        return None
+    return radar_census(entries, domain)
+
+
+def _subs_fetch_certspotter(domain):
+    """{name: 'YYYY-MM-DD' | None} from the
+    CertSpotter public issuances API, or None when
+    the query failed."""
+    try:
+        data = _bot_get_json(
+            "https://api.certspotter.com/v1/issuances"
+            f"?domain={domain}&expand=dns_names",
+            timeout=15)
+    except Exception:
+        return None
+    if not isinstance(data, list):
+        return None
+    out = {}
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        day = None
+        not_before = item.get("not_before")
+        if isinstance(not_before, str) and \
+                len(not_before) >= 10:
+            day = not_before[:10]
+        for name in item.get("dns_names") or []:
+            if not isinstance(name, str):
+                continue
+            if name not in out or (
+                    day is not None and
+                    (out[name] is None or
+                     day < out[name])):
+                out[name] = day
+    return out
+
+
+def _subs_fetch_hackertarget(domain):
+    """{name: None} from HackerTarget's hostsearch
+    CSV («host,ip» lines — the source carries no
+    dates), or None when the query failed or the
+    service answered an error/quota notice."""
+    try:
+        text = _bot_get_text(
+            "https://api.hackertarget.com/hostsearch/"
+            f"?q={domain}", timeout=15)
+    except Exception:
+        return None
+    if not text or not text.strip():
+        return None
+    low = text.strip().lower()
+    if low.startswith("error") or \
+            "api count exceeded" in low:
+        return None
+    out = {}
+    for line in text.splitlines():
+        host = line.split(",", 1)[0].strip()
+        if host:
+            out[host] = None
+    return out
+
+
+def _subs_normalize(raw):
+    """One raw name -> normalised name, or None
+    when it cannot be a host name at all."""
+    name = str(raw or "").strip().lower().rstrip(".")
+    if name.startswith("*."):
+        name = name[2:]
+    if not name:
+        return None
+    try:
+        validate_host(name)
+    except ValueError:
+        return None
+    return name
+
+
+def subs_merge(domain, results):
+    """Pure merge of per-source {raw: day} maps
+    (None = that source failed) into the census.
+    Returns {names, per_source, root_sources,
+    failed, ok_sources} — see the section header
+    for the published rules."""
+    names = {}
+    per_source = {}
+    root_sources = []
+    failed = []
+    for key in _SUBS_SOURCE_ORDER:
+        label = _SUBS_SOURCE_LABELS[key]
+        res = results.get(key)
+        if res is None:
+            failed.append(key)
+            per_source[key] = {
+                "label": label, "failed": True,
+                "returned": 0, "unique": 0}
+            continue
+        seen = set()
+        for raw, day in (res or {}).items():
+            name = _subs_normalize(raw)
+            if name is None:
+                continue
+            if name != domain and \
+                    not name.endswith("." + domain):
+                continue
+            seen.add(name)
+            day = str(day)[:10] if day else None
+            if name == domain:
+                continue
+            slot = names.setdefault(
+                name, {"sources": set(),
+                       "first_seen": None})
+            slot["sources"].add(key)
+            if day is not None and (
+                    slot["first_seen"] is None or
+                    day < slot["first_seen"]):
+                slot["first_seen"] = day
+        if domain in seen:
+            root_sources.append(key)
+        per_source[key] = {
+            "label": label, "failed": False,
+            "returned": len(seen), "unique": 0}
+    for slot in names.values():
+        if len(slot["sources"]) == 1:
+            only = next(iter(slot["sources"]))
+            per_source[only]["unique"] += 1
+    return {
+        "names": names,
+        "per_source": per_source,
+        "root_sources": root_sources,
+        "failed": failed,
+        "ok_sources": len(_SUBS_SOURCE_ORDER) -
+        len(failed)}
+
+
+def _subs_wildcard(domain, doh_query=None):
+    """True when a random nonexistent label under
+    the domain resolves (Wildcard DNS), False when
+    it resolves to nothing, None when the DoH
+    probe itself failed (the check is then
+    declared skipped — no claim either way)."""
+    doh = doh_query or _doh_query
+    label = "nx" + "".join(
+        random.choice("0123456789abcdef")
+        for _ in range(12))
+    a = doh(f"{label}.{domain}", "A")
+    aaaa = doh(f"{label}.{domain}", "AAAA")
+    if a is None and aaaa is None:
+        return None
+    return bool(a) or bool(aaaa)
+
+
+def subs_census_card(text, crtsh_entries=None,
+                     certspotter_fetch=None,
+                     hackertarget_fetch=None,
+                     doh_query=None):
+    """The instant passive-census card for one
+    domain. Fetchers are injectable for tests; the
+    defaults hit the measured public sources."""
+    try:
+        domain = validate_host(text)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    results = {
+        "crtsh": _subs_fetch_crtsh(
+            domain, crtsh_entries),
+        "certspotter": (certspotter_fetch or
+                        _subs_fetch_certspotter)(
+            domain),
+        "hackertarget": (hackertarget_fetch or
+                         _subs_fetch_hackertarget)(
+            domain)}
+    census = subs_merge(domain, results)
+    header = (f"🔎 معدّاد النطاقات الفرعية السلبي "
+              f"— {domain}")
+    if census["ok_sources"] == 0:
+        lines = [header, "",
+                 "❌ تعذّرت جميع المصادر السلبية "
+                 "الآن:"]
+        for key in _SUBS_SOURCE_ORDER:
+            lines.append(
+                f"  • {_SUBS_SOURCE_LABELS[key]}")
+        lines.append(
+            "لا تعداد صادقاً ممكناً — أعد المحاولة "
+            "لاحقاً، فغياب الجواب لا يعني غياب "
+            "الأسماء.")
+        lines.append("")
+        lines.append(_SUBS_DOCTRINE_LINE)
+        return "\n".join(lines)
+    names = census["names"]
+    total = len(names)
+    lines = [header, ""]
+    lines.append(
+        f"📊 الإجمالي: {total} اسماً فرعياً فريداً "
+        f"من {census['ok_sources']} "
+        f"من {len(_SUBS_SOURCE_ORDER)} مصادر.")
+    lines.append("")
+    lines.append("📚 المصادر:")
+    for key in _SUBS_SOURCE_ORDER:
+        info = census["per_source"][key]
+        if info["failed"]:
+            lines.append(
+                f"  • {info['label']}: ⚠️ تعذّر هذا "
+                "المصدر — لم يُحتسب في هذا التعداد")
+        else:
+            lines.append(
+                f"  • {info['label']}: أعاد "
+                f"{info['returned']} اسماً صالحاً — "
+                f"{info['unique']} منها فريدة لهذا "
+                "المصدر وحده")
+    if census["root_sources"]:
+        labels = "، ".join(
+            _SUBS_SOURCE_LABELS[key]
+            for key in census["root_sources"])
+        lines.append(
+            f"  (النطاق نفسه ظهر في: {labels} — "
+            "وهو ليس اسماً فرعياً فلا يدخل القائمة)")
+    wild = _subs_wildcard(domain, doh_query)
+    lines.append("")
+    if wild is True:
+        lines.append(
+            "⚠️ هذا النطاق يستخدم Wildcard DNS — "
+            "قد تكون بعض الأسماء وهمية (صدى تهيئة "
+            "لا خدمات حقيقية).")
+    elif wild is None:
+        lines.append(
+            "ℹ️ تعذّر فحص Wildcard DNS الآن — "
+            "تُخطّي هذا الفحص ولا يُدّعى شيء عنه.")
+    dated = sorted(
+        ((slot["first_seen"], name)
+         for name, slot in names.items()
+         if slot["first_seen"]),
+        key=lambda pair: (pair[0], pair[1]))
+    lines.append("")
+    if dated:
+        lines.append("🕰️ الأقدم ظهوراً:")
+        for day, name in dated[:_SUBS_OLDEST_CAP]:
+            lines.append(f"  • {name} — {day}")
+    else:
+        lines.append(
+            "🕰️ لا تواريخ ظهور متاحة من المصادر "
+            "الناجحة لهذا النطاق.")
+    lines.append("")
+    if total:
+        ordered = sorted(names)
+        shown = ordered[:_SUBS_NAMES_CAP]
+        lines.append(
+            f"📋 الأسماء ({len(shown)} من {total}):")
+        for name in shown:
+            lines.append(f"  • {name}")
+        if total > len(shown):
+            lines.append(
+                f"  …و{total - len(shown)} اسماً "
+                "آخر لم تُعرض")
+    else:
+        lines.append(
+            "📋 لم تُرجع المصادر الناجحة أي اسم "
+            "فرعي معروف علناً لهذا النطاق.")
+    lines.append("")
+    lines.append(_SUBS_DOCTRINE_LINE)
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- v12.66
 # «خريطة المقابر والحقول البكر» (bot v12.66): the
 # seventh stage of the student program. For one of
@@ -31653,6 +32022,23 @@ def handle_message(msg):
                 "step": "satmap_await_name"}
             send(chat_id, SATMAP_PROMPT)
         return
+    if text.startswith("/subs"):
+        arg = text[len("/subs"):].strip()
+        if arg:
+            send(chat_id, "🔎 جارٍ جمع التعداد "
+                          "السلبي من السجلّات "
+                          "العامة…")
+            try:
+                card = subs_census_card(arg)
+            except Exception as exc:
+                card = (f"❌ تعذّر إكمال التعداد: "
+                        f"{exc}")
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "subs_await_domain"}
+            send(chat_id, SUBS_PROMPT)
+        return
     if text.startswith("/reportqa"):
         arg = text[len("/reportqa"):].strip()
         if "\n" in arg:
@@ -32849,6 +33235,18 @@ def handle_message(msg):
         send_long(chat_id, satmap_card(
             user.get("id"), text), MAIN_KB)
         return
+    if state and state["step"] == "subs_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ جمع التعداد "
+                      "السلبي من السجلّات "
+                      "العامة…")
+        try:
+            card = subs_census_card(text)
+        except Exception as exc:
+            card = (f"❌ تعذّر إكمال التعداد: "
+                    f"{exc}")
+        send_long(chat_id, card, MAIN_KB)
+        return
     if state and state["step"] == \
             "plibadd_await_class":
         send(chat_id, PLIBADD_PROMPT,
@@ -33607,6 +34005,10 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "satmap_await_name"}
         send(chat_id, SATMAP_PROMPT)
+    elif data == "subs_card":
+        STATE[chat_id] = {
+            "step": "subs_await_domain"}
+        send(chat_id, SUBS_PROMPT)
     elif data == "plib_card":
         send(chat_id, plib_home_text(),
              plib_home_kb())
