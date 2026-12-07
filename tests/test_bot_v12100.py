@@ -784,12 +784,12 @@ class TestGhostFamilyHandlers(unittest.TestCase):
 class TestGhostFamilyHonesty(unittest.TestCase):
 
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.101")
+        self.assertEqual(bot.BOT_VERSION, "v12.102")
 
     def test_catalog_item_101(self):
         self.assertIn("(101) عائلة ظلّ وشبح الحسابات",
                       bot.CATALOG_NOTE)
-        self.assertNotIn("(103)", bot.CATALOG_NOTE)
+        self.assertNotIn("(104)", bot.CATALOG_NOTE)
 
     def test_menu_has_family_entry(self):
         blob = json.dumps(bot.MAIN_KB,
