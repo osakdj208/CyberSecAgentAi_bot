@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.90"
+BOT_VERSION = "v12.91"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1827,6 +1827,34 @@ CATALOG_NOTE = (
     "باسمه. لا يُخزَّن شيء إطلاقاً: "
     "لا الملف ولا بصماته ولا الحكم "
     "— البطاقة تُحسَب وتزول. "
+    "(90) رادار حاويات السحابة — "
+    "الشقيق الأقوى لـ/buckets: "
+    "يشتقّ أسماء حاويات مرشّحة من "
+    "أسماء المنظمة نفسها بقواعد "
+    "أوسع منشورة (النطاق كاملاً "
+    "بنقطته وبشرطاته، واسم النطاق، "
+    "وأسماء النطاقات الفرعية "
+    "المنشورة في سجلّات الشهادات "
+    "بهيئتَيها، ولواحق قائمة "
+    "الـ19 كلمة المنشورة التحاقاً "
+    "والتصاقاً) "
+    "ويجسّ وجودها وحالة إدراجها "
+    "على أربع منصات (S3 وGCS "
+    "وWasabi وحسابات Azure) بسقف "
+    "60 اسماً مفحوصاً لكل منصة "
+    "والباقي معدود. القائمة "
+    "العلنية تُطبع بعدد ملفات أول "
+    "صفحة وبعدد مفاتيحها إن نُشر "
+    "وبعلامة ابتوارها — أسماء "
+    "الملفات لا تُعرض أبداً ولا "
+    "يُفتح أي ملف. قاعدة Azure "
+    "أدقّ من الشقيق: موجود إن "
+    "أجاب بأي HTTP، وغائب إن فشل "
+    "حلّ اسمه DNS فقط، وغير حاسم "
+    "إن فشل النقل لسبب آخر، "
+    "وحالة الحاويات لا تُستنتج "
+    "من جذر الحساب أبداً. لا "
+    "يُخزَّن شيء. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -3606,6 +3634,7 @@ MAIN_KB = kb([
     [("🧾 بانية سلسلة الإثبات", "proofchain_card")],
     [("🧪 وصفة مختبر المطابقة", "labrecipe_card")],
     [("🗂️ فرز الملفات المشبوهة", "filetriage_card")],
+    [("☁️ رادار حاويات السحابة", "cloudbuckets_card")],
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
@@ -40295,6 +40324,651 @@ def proofchain_family_of(text):
             return key
     return None
 
+
+# ---------------------------------------------------------------- v12.91
+# «☁️ رادار حاويات السحابة» (bot v12.91): mega-list
+# stage G1 — the STRONGER SIBLING of the v12.24
+# «🪣 الدلاء السحابية» (/buckets), built under the
+# standing rule that an existing tool is never
+# rebuilt as itself. /buckets (v12.24, untouched)
+# derives <=40 candidate names from the registrable
+# label ALONE and probes S3/GCS/Azure. This radar
+# measures what it does not:
+#   * BASES FROM THE FULL DOMAIN AND THE ORG'S OWN
+#     CT-PUBLISHED NAMES: the dotted domain itself,
+#     its hyphenated form, the label, and — from the
+#     public certificate census — each published
+#     subdomain's hyphenated form and leftmost
+#     label. /buckets never looks beyond the label
+#     and never consults the census.
+#   * THE PUBLISHED 19-WORD SUFFIX SET (backup,
+#     backups, dev, test, staging, prod, assets,
+#     static, media, files, data, uploads, images,
+#     docs, archive, public, private, storage,
+#     bucket) — test/public/private/bucket are not
+#     in the v12.24 word set at all.
+#   * A FOURTH PROVIDER: Wasabi, via its global
+#     path-style endpoint, with region-honest
+#     verdicts (a redirect/error answer is «غير
+#     حاسم», never absence).
+#   * LISTING DETAIL: KeyCount and IsTruncated are
+#     parsed, so a public listing reports the page's
+#     key count and whether it runs past one page;
+#     v12.24 counts entries only.
+#   * A REFINED AZURE RULE (published below): an
+#     account is «absent» ONLY when its name fails
+#     to resolve (DNS); any other transport failure
+#     is «غير حاسم», never dressed as absence —
+#     v12.24 lumps every transport failure into
+#     absent. Container-level exposure is still
+#     never inferred from the account root.
+#   * CAP: <=60 CHECKED NAMES PER PROVIDER-RUN
+#     (v12.24: 40 candidates total); the unchecked
+#     remainder is counted on the card.
+# DOCTRINE (shared with v12.24, restated): candidate
+# names derive ONLY from the target's own names by
+# the published rules below — no dictionary beyond
+# the published suffix set. STATUS ONLY: for a
+# publicly listable bucket the card reports that it
+# is listable plus the number of entries on the
+# first listing page — object names are never
+# rendered and no object is ever fetched (probe
+# URLs are bucket-level endpoints only; a test spy
+# pins their shapes). Nothing is stored.
+
+_CB_TIMEOUT = 8
+_CB_SOFT_DEADLINE = 240   # seconds per collect; probes
+                          # past it are «تعذّر الحكم»
+_CB_MAX_CHECKED = 60      # per provider-run
+_CB_MAX_BODY = 262144     # 256 KB read cap per probe
+_CB_CT_BASE_CAP = 8       # census names used as bases
+_CB_MAX_SHOWN_FOUND = 12  # per provider on the card
+_CB_WORDS = ("backup", "backups", "dev", "test",
+             "staging", "prod", "assets", "static",
+             "media", "files", "data", "uploads",
+             "images", "docs", "archive", "public",
+             "private", "storage", "bucket")
+_CB_CONCAT_WORDS = _CB_WORDS[:11]
+_CB_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9.\-]*[a-z0-9]$")
+_CB_LABEL_RE = re.compile(
+    r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+_CB_IPLIKE_RE = re.compile(r"^\d+\.\d+\.\d+\.\d+$")
+_CB_PROVIDERS = ("AWS S3", "Google GCS", "Wasabi",
+                 "Azure Blob")
+
+CLOUDBUCKETS_PROMPT = (
+    "☁️ رادار حاويات السحابة: أرسل اسم نطاق "
+    "(مثال: example.com) أو اسم منظمة واحداً، "
+    "وسأشتقّ أسماء حاويات مرشّحة من أسماء المنظمة "
+    "نفسها — النطاق كاملاً وأشكاله وأسماء نطاقاته "
+    "الفرعية المنشورة في سجلّات الشهادات — وأجسّ "
+    "وجودها وحالة إدراجها على أربع منصات (S3 وGCS "
+    "وWasabi وAzure). الحالة فقط: لا يُفتح أي ملف "
+    "ولا تُعرض أسماء الملفات أبداً.")
+
+
+def cloudbuckets_parse_target(text):
+    """(mode, domain, label): mode «domain» for a
+    validated domain (label = the registrable
+    label), «name» for one bare organisation label.
+    Raises ValueError with an Arabic message —
+    nothing is guessed into validity."""
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        raw = urllib.parse.urlparse(raw).hostname or ""
+    raw = raw.strip().lower().rstrip(".")
+    domain = None
+    try:
+        domain = validate_host(raw)
+    except ValueError:
+        domain = None
+    if domain:
+        parts = domain.split(".")
+        label = parts[-2] if len(parts) >= 2 \
+            else parts[0]
+        return ("domain", domain, label)
+    if "." not in raw and len(raw) >= 3 \
+            and _CB_LABEL_RE.match(raw):
+        return ("name", raw, raw)
+    raise ValueError(
+        "أرسل اسم نطاق صحيحاً (مثال: example.com) "
+        "أو اسم منظمة واحداً (مثال: acme).")
+
+
+def cloudbuckets_ct_bases(domain, ct_fetch=None):
+    """(bases, labels, state, total, used) from the
+    public certificate census: for each published
+    name (root excluded, alphabetical, capped at
+    _CB_CT_BASE_CAP) its hyphenated full form and
+    its leftmost label. state is «ok» or «failed» —
+    a failed census is declared, never dressed as
+    an empty one."""
+    fetch = ct_fetch or _crtsh_entries
+    try:
+        entries = fetch(domain)
+    except Exception:
+        entries = None
+    if entries is None:
+        return ([], [], "failed", 0, 0)
+    census = radar_census(entries, domain)
+    names = sorted(n for n in census if n != domain)
+    bases, labels = [], []
+    for name in names[:_CB_CT_BASE_CAP]:
+        hyph = name.replace(".", "-")
+        label = name.split(".")[0]
+        for base in (hyph, label):
+            if base not in bases:
+                bases.append(base)
+        if label not in labels:
+            labels.append(label)
+    return (bases, labels, "ok", len(names),
+            min(len(names), _CB_CT_BASE_CAP))
+
+
+def cloudbuckets_bases(mode, domain, label, ct_bases):
+    """The published base forms, in order: the
+    dotted domain itself, its hyphenated form, the
+    registrable label, then the census bases. A
+    bare name contributes itself alone."""
+    out = []
+
+    def add(base):
+        if base and base not in out:
+            out.append(base)
+
+    if mode == "domain":
+        add(domain)
+        add(domain.replace(".", "-"))
+        add(label)
+        for base in ct_bases:
+            add(base)
+    else:
+        add(label)
+    return out
+
+
+def cloudbuckets_candidates(bases, label, ct_labels):
+    """The full ordered candidate list: the bare
+    bases, then «-word» variants per base in base
+    order over the published 19-word set, then
+    bare-concat variants over the first 11 words
+    on the label-class bases (the registrable
+    label + census leftmost labels). Deduped,
+    order-stable, NOT capped here — the
+    per-provider cap is applied at check time and
+    the remainder counted."""
+    out, seen = [], set()
+
+    def add(name):
+        if name and name not in seen:
+            seen.add(name)
+            out.append(name)
+
+    for base in bases:
+        add(base)
+    for base in bases:
+        for word in _CB_WORDS:
+            add(f"{base}-{word}")
+    for base in [label] + list(ct_labels):
+        for word in _CB_CONCAT_WORDS:
+            add(f"{base}{word}")
+    return out
+
+
+def _cb_valid_name(name):
+    """S3/GCS/Wasabi bucket-name validity as
+    published: 3–63 chars of lowercase letters,
+    digits, dots and hyphens, starting and ending
+    alphanumeric, no empty label, never IP-shaped."""
+    return (3 <= len(name) <= 63
+            and ".." not in name
+            and not _CB_IPLIKE_RE.match(name)
+            and bool(_CB_NAME_RE.match(name)))
+
+
+def cloudbuckets_provider_names(candidates):
+    """(checked, remainder): the validity-filtered
+    list capped at _CB_MAX_CHECKED, in generation
+    order; the rest is counted, never hidden."""
+    valid = [n for n in candidates
+             if _cb_valid_name(n)]
+    return (valid[:_CB_MAX_CHECKED],
+            max(0, len(valid) - _CB_MAX_CHECKED))
+
+
+def cloudbuckets_azure_names(candidates):
+    """(checked, remainder): Azure storage-account
+    names are 3–24 lowercase alphanumerics with NO
+    hyphens or dots, so every candidate is
+    flattened and filtered by that rule (reusing
+    the v12.24 _AZURE_NAME_RE); deduped after
+    flattening, capped like the other providers."""
+    out, seen = [], set()
+    for name in candidates:
+        flat = name.replace("-", "").replace(".", "")
+        if _AZURE_NAME_RE.match(flat) \
+                and flat not in seen:
+            seen.add(flat)
+            out.append(flat)
+    return (out[:_CB_MAX_CHECKED],
+            max(0, len(out) - _CB_MAX_CHECKED))
+
+
+def _cb_fetch(url):
+    """One plain HTTPS probe -> {"status", "body",
+    "error", "error_kind"}. HTTP statuses are DATA
+    (never raised); transport failures classify
+    into dns|timeout|transport so the Azure rule
+    can tell a name that does not resolve from a
+    network that merely failed. Redirects are
+    evidence (an S3 301 names the region), never
+    followed blindly — the v12.24 opener."""
+    import socket
+    req = urllib.request.Request(
+        url, headers={"User-Agent": _BROWSER_UA})
+    opener = urllib.request.build_opener(
+        _BucketsNoRedirect())
+    try:
+        with opener.open(req,
+                         timeout=_CB_TIMEOUT) as resp:
+            return {"status": getattr(resp, "status",
+                                      None)
+                    or getattr(resp, "code", None),
+                    "body": resp.read(_CB_MAX_BODY)
+                    .decode("utf-8", "replace"),
+                    "error": None, "error_kind": None}
+    except urllib.error.HTTPError as exc:
+        try:
+            body = exc.read(_CB_MAX_BODY).decode(
+                "utf-8", "replace")
+        except Exception:
+            body = ""
+        return {"status": exc.code, "body": body,
+                "error": None, "error_kind": None}
+    except Exception as exc:
+        kind = "transport"
+        for item in (getattr(exc, "reason", None), exc):
+            if isinstance(item, socket.gaierror):
+                kind = "dns"
+                break
+            if isinstance(item, (TimeoutError,
+                                socket.timeout)):
+                kind = "timeout"
+                break
+        return {"status": None, "body": "",
+                "error": type(exc).__name__,
+                "error_kind": kind}
+
+
+def _cb_listing(body):
+    """(count, key_count, truncated) from one
+    listing page: the COUNT of <Contents> entries
+    on this page only (object names are never
+    extracted anywhere), the S3 <KeyCount> when
+    the page carries it, and the <IsTruncated>
+    flag."""
+    body = body or ""
+    match = re.search(r"<KeyCount>(\d+)</KeyCount>",
+                      body)
+    return (_buckets_count_entries(body),
+            int(match.group(1)) if match else None,
+            "<IsTruncated>true</IsTruncated>" in body)
+
+
+def _cb_verdict(status, note=""):
+    return {"status": status, "count": None,
+            "key_count": None, "truncated": False,
+            "note": note}
+
+
+def _cb_listable(body):
+    count, key_count, truncated = _cb_listing(body)
+    return {"status": "listable", "count": count,
+            "key_count": key_count,
+            "truncated": truncated, "note": ""}
+
+
+def cloudbuckets_interpret_s3(name, res, fetch=None,
+                              _depth=0):
+    """S3 probe result -> verdict with status in
+    listable|private|absent|unknown, on the
+    v12.24 semantics plus listing detail: 200 +
+    ListBucketResult is a public listing, 403 an
+    existing private bucket, 404 + NoSuchBucket
+    absence (a bare 404 is undecided), and a 301
+    names the region endpoint in its body — it is
+    re-probed ONCE and judged by the same rules."""
+    if res.get("error") or res.get("status") is None:
+        return _cb_verdict("unknown",
+                           "تعذّر الوصول إلى S3")
+    status, body = res["status"], res.get("body") or ""
+    if status == 200 and "<ListBucketResult" in body:
+        return _cb_listable(body)
+    if status == 403:
+        return _cb_verdict("private")
+    if status == 404:
+        if "NoSuchBucket" in body:
+            return _cb_verdict("absent")
+        return _cb_verdict(
+            "unknown", "ردّ 404 بلا توقيع NoSuchBucket")
+    if status == 301:
+        match = re.search(r"<Endpoint>([^<]+)</Endpoint>",
+                          body)
+        if match and fetch is not None and _depth == 0:
+            endpoint = match.group(1).strip()
+            again = cloudbuckets_interpret_s3(
+                name, fetch(f"https://{endpoint}/"),
+                fetch, _depth=1)
+            if again["status"] in ("listable",
+                                   "private"):
+                again["note"] = f"المنطقة: {endpoint}"
+                return again
+        return _cb_verdict(
+            "private", "موجود في منطقة أخرى (301)")
+    return _cb_verdict("unknown",
+                       f"ردّ غير متوقّع: {status}")
+
+
+def cloudbuckets_interpret_gcs(name, res):
+    """GCS probe result -> verdict: the XML API
+    answers a public listing with 200, a private
+    bucket with 403, and an absent one with
+    404 NoSuchBucket; anything else is undecided."""
+    if res.get("error") or res.get("status") is None:
+        return _cb_verdict("unknown",
+                           "تعذّر الوصول إلى GCS")
+    status, body = res["status"], res.get("body") or ""
+    if status == 200 and "<ListBucketResult" in body:
+        return _cb_listable(body)
+    if status == 403:
+        return _cb_verdict("private")
+    if status == 404:
+        if "NoSuchBucket" in body:
+            return _cb_verdict("absent")
+        return _cb_verdict(
+            "unknown", "ردّ 404 بلا توقيع NoSuchBucket")
+    return _cb_verdict("unknown",
+                       f"ردّ غير متوقّع: {status}")
+
+
+def cloudbuckets_interpret_wasabi(name, res):
+    """Wasabi probe result -> verdict, via the
+    global path-style endpoint (s3.wasabisys.com,
+    Wasabi's us-east-1 endpoint): 200 +
+    ListBucketResult is a public listing, 403 an
+    existing private bucket, 404 + NoSuchBucket
+    absence. A 301/400 may mean the bucket lives
+    in another Wasabi region — the answer from
+    this endpoint does not decide, so it is
+    «غير حاسم», never absence."""
+    if res.get("error") or res.get("status") is None:
+        return _cb_verdict("unknown",
+                           "تعذّر الوصول إلى Wasabi")
+    status, body = res["status"], res.get("body") or ""
+    if status == 200 and "<ListBucketResult" in body:
+        return _cb_listable(body)
+    if status == 403:
+        return _cb_verdict("private")
+    if status == 404:
+        if "NoSuchBucket" in body:
+            return _cb_verdict("absent")
+        return _cb_verdict(
+            "unknown", "ردّ 404 بلا توقيع NoSuchBucket")
+    if status in (301, 400):
+        return _cb_verdict(
+            "unknown",
+            "قد تكون الحاوية في منطقة Wasabi أخرى — "
+            "الردّ من هذا الطرف لا يحسم")
+    return _cb_verdict("unknown",
+                       f"ردّ غير متوقّع: {status}")
+
+
+def cloudbuckets_interpret_azure(name, res):
+    """Azure probe result -> verdict with status in
+    exists|absent|unknown ONLY, under the refined
+    published rule: ANY HTTP answer at the service
+    root means the storage account exists; a DNS
+    failure means the name does not resolve, so
+    the account is absent; any OTHER transport
+    failure is «غير حاسم» — never dressed as
+    absence. Container-level exposure is never
+    inferred from the account root."""
+    if res.get("status") is not None:
+        return _cb_verdict(
+            "exists", f"أجاب HTTP {res['status']}")
+    if res.get("error_kind") == "dns":
+        return _cb_verdict(
+            "absent",
+            "لا يُحلّ الاسم — لا حساب بهذا الاسم "
+            "على الأرجح")
+    return _cb_verdict(
+        "unknown",
+        "تعذّر الحكم — فشل نقل غير DNS")
+
+
+def cloudbuckets_collect(text, fetch=None,
+                         ct_fetch=None, clock=None):
+    """Derive the candidate names from the target's
+    own names and probe them on S3, GCS, Wasabi
+    and Azure -> the full result dict the card
+    renders. Probes past the soft deadline are
+    recorded as unknown, never skipped silently;
+    results hold only NON-absent verdicts while
+    counts tally every verdict per provider."""
+    fetch = fetch or _cb_fetch
+    clock = clock or time.time
+    mode, domain, label = cloudbuckets_parse_target(
+        text)
+    ct_bases, ct_labels, ct_state = [], [], "na"
+    ct_total = ct_used = 0
+    if mode == "domain":
+        (ct_bases, ct_labels, ct_state,
+         ct_total, ct_used) = cloudbuckets_ct_bases(
+            domain, ct_fetch)
+    bases = cloudbuckets_bases(mode, domain, label,
+                               ct_bases)
+    candidates = cloudbuckets_candidates(
+        bases, label, ct_labels)
+    names, remainder = cloudbuckets_provider_names(
+        candidates)
+    azure, azure_remainder = cloudbuckets_azure_names(
+        candidates)
+    per = {}
+    for provider in _CB_PROVIDERS:
+        per[provider] = {
+            "checked": 0, "remainder": 0,
+            "counts": {"listable": 0, "private": 0,
+                       "exists": 0, "absent": 0,
+                       "unknown": 0},
+            "results": []}
+    per["AWS S3"]["remainder"] = remainder
+    per["Google GCS"]["remainder"] = remainder
+    per["Wasabi"]["remainder"] = remainder
+    per["Azure Blob"]["remainder"] = azure_remainder
+    started = clock()
+
+    def run(provider, name, url, interpret):
+        slot = per[provider]
+        if clock() - started > _CB_SOFT_DEADLINE:
+            verdict = _cb_verdict(
+                "unknown", "تجاوز حدّ وقت الفحص")
+        else:
+            try:
+                verdict = interpret(name, fetch(url))
+            except Exception:
+                verdict = _cb_verdict(
+                    "unknown", "تعذّر المجسّ")
+        slot["checked"] += 1
+        slot["counts"][verdict["status"]] = \
+            slot["counts"].get(verdict["status"], 0) + 1
+        if verdict["status"] != "absent":
+            slot["results"].append(
+                {"name": name, **verdict})
+
+    for name in names:
+        run("AWS S3", name,
+            f"https://{name}.s3.amazonaws.com/",
+            lambda n, r: cloudbuckets_interpret_s3(
+                n, r, fetch))
+        run("Google GCS", name,
+            f"https://storage.googleapis.com/{name}",
+            cloudbuckets_interpret_gcs)
+        run("Wasabi", name,
+            f"https://s3.wasabisys.com/{name}",
+            cloudbuckets_interpret_wasabi)
+    for name in azure:
+        run("Azure Blob", name,
+            f"https://{name}.blob.core.windows.net/",
+            cloudbuckets_interpret_azure)
+    return {"mode": mode, "domain": domain,
+            "label": label, "bases": bases,
+            "generated": len(candidates),
+            "ct_state": ct_state,
+            "ct_total": ct_total, "ct_used": ct_used,
+            "providers": per}
+
+
+def _cb_found_lines(provider, slot):
+    """The found-items block for one provider:
+    public listings first (with the fix line),
+    then private buckets / existing accounts,
+    capped with the overflow counted."""
+    lines = []
+    results = slot["results"]
+    public = [r for r in results
+              if r["status"] == "listable"]
+    closed = [r for r in results
+              if r["status"] in ("private", "exists")]
+    unknown = [r for r in results
+               if r["status"] == "unknown"]
+    shown = 0
+    for item in public:
+        if shown >= _CB_MAX_SHOWN_FOUND:
+            break
+        shown += 1
+        lines.append(
+            f"  🌐 {item['name']} — قائمته علنية: "
+            f"{item['count']} ملفاً في أول صفحة إدراج"
+            + (f" (مفاتيح الصفحة: {item['key_count']})"
+               if item["key_count"] is not None
+               else "")
+            + (" — 📄 القائمة أطول من صفحة واحدة"
+               if item["truncated"] else "")
+            + " (أسماء الملفات لا تُعرض أبداً)")
+        if item["note"]:
+            lines.append(f"    {item['note']}")
+        lines.append(
+            f"    الإصلاح: {_BUCKETS_FIX_PUBLIC}")
+    for item in closed:
+        if shown >= _CB_MAX_SHOWN_FOUND:
+            break
+        shown += 1
+        icon = "🔒" if item["status"] == "private" \
+            else "🔵"
+        kind = "موجود ومغلق" \
+            if item["status"] == "private" \
+            else "حساب موجود"
+        note = f" — {item['note']}" if item["note"] \
+            else ""
+        lines.append(
+            f"  {icon} {item['name']} — {kind}{note}")
+    hidden = len(public) + len(closed) - shown
+    if hidden > 0:
+        lines.append(
+            f"  …و{hidden} نتيجة موجودة أخرى فوق "
+            f"حدّ العرض")
+    for item in unknown[:3]:
+        lines.append(
+            f"  ❔ {item['name']} — تعذّر الحكم"
+            + (f" ({item['note']})"
+               if item["note"] else ""))
+    if len(unknown) > 3:
+        lines.append(
+            f"  ❔ …و{len(unknown) - 3} أسماء أخرى "
+            f"تعذّر الحكم عليها")
+    return lines
+
+
+def cloudbuckets_card_lookup(text, fetch=None,
+                             ct_fetch=None, clock=None):
+    """Cloud-bucket radar card: candidate names
+    derived from the organisation's own names
+    (full domain forms + census names), probed on
+    four providers; status only, entry COUNTS for
+    public listings, object names never shown."""
+    try:
+        res = cloudbuckets_collect(
+            text, fetch=fetch, ct_fetch=ct_fetch,
+            clock=clock)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    per = res["providers"]
+    lines = [f"☁️ رادار حاويات السحابة — "
+             f"{res['domain']}",
+             f"  الاشتقاق: {len(res['bases'])} أسماء "
+             f"أساسية من أسماء المنظمة نفسها → "
+             f"{res['generated']} اسماً مرشّحاً "
+             f"بقواعد منشورة؛ يُفحص حتى "
+             f"{_CB_MAX_CHECKED} اسماً لكل منصة "
+             f"والباقي معدود لا مخفي."]
+    if res["mode"] == "domain":
+        if res["ct_state"] == "ok":
+            lines.append(
+                f"  تعداد الشهادات: {res['ct_total']} "
+                f"اسماً منشوراً تحت النطاق، استُخدم "
+                f"{res['ct_used']} منها أسماءً أساسية.")
+        else:
+            lines.append(
+                "  تعداد الشهادات: تعذّر جلبه — "
+                "اكتُفي بأشكال النطاق نفسه.")
+    else:
+        lines.append(
+            "  وضع الاسم الواحد: لا نطاق فلا تعداد "
+            "شهادات — الاشتقاق من الاسم وحده.")
+    found_any = False
+    for provider in _CB_PROVIDERS:
+        slot = per[provider]
+        counts = slot["counts"]
+        lines.append("")
+        lines.append(
+            f"{provider}: فُحص {slot['checked']} "
+            f"اسماً"
+            + (f" (وتُرك {slot['remainder']} فوق "
+               f"الحدّ)" if slot["remainder"] else "")
+            + f" — 🌐 قائمة علنية {counts['listable']}"
+              f" · 🔒 موجود مغلق {counts['private']}"
+              f" · حساب موجود {counts['exists']}"
+              f" · غير موجود {counts['absent']}"
+              f" · تعذّر الحكم {counts['unknown']}")
+        lines.extend(_cb_found_lines(provider, slot))
+        if counts["listable"] or counts["private"] \
+                or counts["exists"]:
+            found_any = True
+    if not found_any:
+        lines.append(
+            "\n✅ لا حاويات مكتشفة بالأسماء المولّدة "
+            "على المنصات الأربع.")
+    lines.append(
+        "\nوجود الحاوية ليس عيباً — القائمة العلنية "
+        "هي الإشارة؛ الأسماء مشتقة من أسماء المنظمة "
+        "نفسها فقط. الفحص حالة فقط: لا يُفتح أي ملف "
+        "ولا يُنزَّل أي محتوى، وأسماء الملفات داخل "
+        "الحاويات المفتوحة لا تُعرض أبداً — يُذكر "
+        "عددها في صفحة الإدراج الأولى فقط. حسابات "
+        "Azure تُحسم بدرجة «موجود/غير موجود/غير "
+        "حاسم» من جذر الحساب فقط لأن خدمتها لا تكشف "
+        "حالة الحاويات من الجذر — وغياب أي نتيجة "
+        "ليس ضماناً بغياب حاوية باسم لم تولّده "
+        "القواعد. الشقيق الأقدم /buckets يشتقّ من "
+        "اسم النطاق وحده على ثلاث منصات؛ هذا الرادار "
+        "يضيف أشكال النطاق الكاملة وأسماء الشهادات "
+        "المنشورة ومنصة رابعة وتفصيل الإدراج "
+        "(عدد المفاتيح والابتوار) وقاعدة Azure "
+        "الأدقّ.")
+    return "\n".join(lines)
+
+
+
 # ---------------------------------------------------------------- v12.90
 # «🗂️ فرز الملفات المشبوهة بالتجزئة» (bot v12.90):
 # stage E10 of the expert list — suspicious-file
@@ -49475,6 +50149,23 @@ def handle_message(msg):
                 "step": "filetriage_await_input"}
             send(chat_id, FILETRIAGE_PROMPT)
         return
+    if text.startswith("/cloudbuckets"):
+        arg = text[len("/cloudbuckets"):].strip()
+        if arg:
+            send(chat_id, "🔎 جارٍ اشتقاق أسماء "
+                          "الحاويات المرشّحة وجسّ "
+                          "حالتها على المنصات الأربع…")
+            try:
+                card = cloudbuckets_card_lookup(arg)
+            except Exception as exc:
+                card = (f"❌ تعذّر إكمال "
+                        f"الفحص: {exc}")
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "cloudbuckets_await_target"}
+            send(chat_id, CLOUDBUCKETS_PROMPT)
+        return
     if text.startswith("/headers"):
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
@@ -51753,6 +52444,18 @@ def handle_message(msg):
             "filetriage_await_input":
         filetriage_file_step(msg, chat_id, state)
         return
+    if state and state["step"] == \
+            "cloudbuckets_await_target":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ اشتقاق أسماء "
+                      "الحاويات المرشّحة وجسّ "
+                      "حالتها على المنصات الأربع…")
+        try:
+            card = cloudbuckets_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
     if state and state["step"] in _APP_FILE_STEPS:
         app_file_step(msg, chat_id, state)
         return
@@ -52236,6 +52939,10 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "filetriage_await_input"}
         send(chat_id, FILETRIAGE_PROMPT)
+    elif data == "cloudbuckets_card":
+        STATE[chat_id] = {
+            "step": "cloudbuckets_await_target"}
+        send(chat_id, CLOUDBUCKETS_PROMPT)
     elif data == "apkdiff_card":
         STATE[chat_id] = {"step": "apkdiff_await_old"}
         send(chat_id, APKDIFF_PROMPT_OLD)
