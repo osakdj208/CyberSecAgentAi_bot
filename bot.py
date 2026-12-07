@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.100"
+BOT_VERSION = "v12.101"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -2355,6 +2355,7 @@ CATALOG_NOTE = (
     "أقدم. والخط الثابت: البوت لا يطلب "
     "كلمة مرور ولا رمز جلسة ولا كود "
     "تحقق لأي حساب — أبداً. "
+    "(102) الشبح الأحمر (للمالك فقط، ببوابة حساب الأدمن نفسه): طبقة تدقيق عميق لأرشيفات المالك المُصدَّرة من منصاته — محلّل الأرشيف /redarchive (يُحلَّل ولا يُخزَّن، والملف يُحذف فور التحليل، ولا يبقى إلا وقائع بأعداد ومعرّفات مقنّعة في ذاكرة المحادثة)، وجرد النزيف /redbleed، وخريطة الربط وسلسلة السقوط /redlink، ومدقّق إعادة الاستعمال /redreuse (مع فحص تسرّب بريد المالك عبر XposedOrNot بتصريحه الضمني برفع أرشيفه)، وجولة الجلسات /redsessions (سجلّات التصدير + جولة موجَّهة بيد المالك)، وتدقيق الاسترداد /redrecovery، وتقرير PDF الأحمر /redreport. غير المالك يُرفض عند كل مدخل قبل أي معالجة. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -4131,6 +4132,7 @@ MAIN_KB = kb([
      ("🔐 مقيّم قوة كلمات المرور", "pwcheck_card")],
     [("🔗 فحص حساب تواصل", "social_card")],
     [("👻 عائلة الظل والشبح", "ghost_family")],
+    [("🔴 الشبح الأحمر", "redghost_family")],
     [("🪣 الدلاء السحابية", "buckets_card")],
     [("🐳 أسرار Docker", "docker_card")],
     [("📋 صيد مواقع اللصق", "pastes_card")],
@@ -30442,6 +30444,1234 @@ STRANGEREYE_PROMPT = (
     "الحقول العلنية، وبقناع البريد "
     "والهاتف دائماً.\n"
     + _GHOST_HONEST_LINE)
+
+
+# ---------------------------------------------------------------- v12.101
+# «🔴 الشبح الأحمر» (bot v12.101): the Red Ghost —
+# the OWNER-ONLY deep self-audit tier Mohammed
+# approved on 2026-12-02 (the third step of the
+# social chain, after the v12.99 expansion and the
+# v12.100 shadow/ghost family). This tier audits
+# the OWNER's own exported platform archives: data
+# he already holds, about his own accounts, that he
+# uploads himself. The seven tools of the tier:
+#   /redghost     tier home (the menu below)
+#   /redarchive   محلّل الأرشيف — one uploaded
+#                 export (ZIP or a single
+#                 JSON/HTML/CSV/TXT file) analyzed
+#                 locally: structure census, date
+#                 span, identifier inventory. The
+#                 archive is ANALYZED, NEVER
+#                 STORED: the file rides through
+#                 _app_temp_file and is deleted on
+#                 every path, no row is written
+#                 anywhere, and only the derived
+#                 FACTS (counts + MASKED
+#                 identifiers) ride in the chat's
+#                 in-memory session state — the
+#                 /apkdiff precedent.
+#   /redbleed     جرد النزيف — what this archive
+#                 would bleed if it leaked:
+#                 categories of personal data
+#                 present, with counts.
+#   /redlink      خريطة الربط وسلسلة السقوط —
+#                 which identifiers inside the
+#                 archive tie the accounts
+#                 together, and what falls if the
+#                 hub falls. Identifiers print
+#                 MASKED only.
+#   /redreuse     مدقّق إعادة الاستعمال —
+#                 identifiers reused across the
+#                 archive, credential-shaped line
+#                 counts, and — with the owner's
+#                 own upload as his authorization,
+#                 per the 2026-12-02 spec — a
+#                 XposedOrNot breach read of his
+#                 own top emails (the /pwned
+#                 machinery). Raw addresses are
+#                 used transiently in memory
+#                 during the analysis and never
+#                 stored or printed.
+#   /redsessions  جولة الجلسات — the login /
+#                 session records the export
+#                 itself carries (device, masked
+#                 IP, place, date), plus the
+#                 guided checklist the owner runs
+#                 BY HIS OWN HAND inside each
+#                 platform — the bot never logs
+#                 in anywhere.
+#   /redrecovery  تدقيق الاسترداد — the recovery
+#                 emails/phones the export
+#                 declares (MASKED) and their
+#                 consistency with the archive's
+#                 own identifiers.
+#   /redreport    تقرير PDF الأحمر — the whole
+#                 session rendered as a PDF
+#                 document for the owner only
+#                 (the v12.43 reportlab stack).
+# THE GATE IS ABSOLUTE: every entry point —
+# command, menu callback, and the upload step
+# itself — first checks the caller against
+# ADMIN_ID (the bot's existing admin constant;
+# no second copy of the number lives here). A
+# non-owner gets the family's polite refusal and
+# ZERO further processing: no state is created,
+# no file is accepted or downloaded. The gate is
+# test-enforced at every entry.
+# The standing line is absolute and unchanged:
+# the bot NEVER asks for a password, a session
+# token or a verification code — not here, not
+# anywhere. Export content that is shaped like a
+# credential is INVENTORIED (a count per published
+# category) and its value is never captured,
+# stored or echoed. Identifiers print through
+# the family's masks only (social_mask_email for
+# mail; last-two-digits for phones; first octet
+# for IPs). Scan bounds are published below and
+# declared on the card whenever one is hit.
+
+_RED_MAX_ENTRIES = 2000        # zip entries censused
+_RED_MAX_SCAN_FILE = 4 * 1024 * 1024   # per-entry read cap
+_RED_TEXT_PER_FILE = 512 * 1024        # per-entry text scan cap
+_RED_TEXT_TOTAL = 8 * 1024 * 1024      # whole-archive text cap
+_RED_JSON_MAX = 2 * 1024 * 1024        # per-entry JSON parse cap
+_RED_ID_CAP = 15               # masked identifiers per kind
+_RED_SESSION_CAP = 30          # session records kept
+_RED_BREACH_CAP = 3            # owner emails breach-checked
+_RED_FILES_SAMPLE = 12
+
+_RED_TEXT_EXTS = frozenset((
+    "json", "txt", "html", "htm", "csv", "js", "xml",
+    "md", "eml", "log"))
+_RED_KIND_BY_EXT = (
+    ("صور", frozenset(("jpg", "jpeg", "png", "gif",
+                       "webp", "heic", "bmp", "svg"))),
+    ("فيديو", frozenset(("mp4", "mov", "mkv", "avi",
+                         "webm"))),
+    ("صوت", frozenset(("mp3", "ogg", "oga", "wav",
+                       "m4a", "opus"))),
+    ("مستندات", frozenset(("pdf", "doc", "docx",
+                           "odt", "rtf"))),
+    ("بيانات ونصوص", frozenset(("json", "csv", "js",
+                                "xml", "html", "htm",
+                                "txt", "md", "eml",
+                                "mbox"))),
+    ("أرشيفات", frozenset(("zip", "tar", "gz", "7z",
+                           "rar"))),
+)
+_RED_CRED_PATTERNS = (
+    ("password",
+     re.compile(r"(?i)\bpass(word|wd|phrase)?\b"
+                r"\s*[:=]"),
+     "أسطر «كلمة مرور» بصيغة مفتاح:قيمة"),
+    ("api_key",
+     re.compile(r"(?i)\b(api[_-]?key|access[_-]?key"
+                r"|client[_-]?secret)\b\s*[:=]"),
+     "أسطر مفاتيح API / أسرار عميل"),
+    ("token",
+     re.compile(r"(?i)\b(auth[_-]?token"
+                r"|access[_-]?token"
+                r"|refresh[_-]?token"
+                r"|session[_-]?(id|token|key))\b"
+                r"\s*[:=]"),
+     "أسطر رموز وصول / جلسات"),
+)
+_RED_HANDLE_RE = re.compile(
+    r"(?<![\w.@])@([A-Za-z0-9_][A-Za-z0-9_.]{2,29})")
+_RED_URL_RE = re.compile(r"https?://([A-Za-z0-9.-]+"
+                         r"\.[A-Za-z]{2,})")
+_RED_IPV4_RE = re.compile(
+    r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_RED_DATE_RE = re.compile(
+    r"(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:[0-3]\d)")
+_RED_SESSION_KEYS = frozenset((
+    "ip", "ip_address", "ipaddress", "user_agent",
+    "useragent", "device", "device_name",
+    "device_type", "client", "location", "country",
+    "city", "session_id", "login_time",
+    "last_active", "created_at"))
+_RED_SESSION_ANCHORS = frozenset((
+    "ip", "ip_address", "ipaddress", "user_agent",
+    "useragent", "device", "device_name", "client"))
+
+_RED_REFUSAL = (
+    "🔴 هذا الطابق لمالك البوت فقط — «الشبح "
+    "الأحمر» يدقّق أرشيفات المالك وحساباته هو، "
+    "فلا يُفتح لغيره ولا يقبل منه أي ملف.")
+_RED_FOOTER = (
+    "🔴 جلسة حمراء واحدة في ذاكرة هذه المحادثة "
+    "فقط: الأرشيف حُلّل ولم يُخزَّن في أي قاعدة، "
+    "والملف حُذف فور التحليل، والمعرّفات لا "
+    "تُطبع إلا مقنّعة. البوت لا يطلب كلمة مرور "
+    "ولا رمز جلسة ولا كود تحقق لأي حساب — أبداً.")
+
+REDGHOST_HOME = (
+    "🔴 الشبح الأحمر — طبقة المالك فقط\n"
+    "تدقيق عميق لأرشيفات حساباتك أنت، من ملفات "
+    "التصدير الرسمية التي ترفعها بنفسك. الأرشيف "
+    "يُحلَّل محلياً ولا يُخزَّن، والملف يُحذف فور "
+    "التحليل، ولا يبقى إلا ملخّص وقائع (أعداد "
+    "ومعرّفات مقنّعة) في ذاكرة هذه المحادثة.\n\n"
+    "الأدوات السبع:\n"
+    "• /redarchive — محلّل الأرشيف: ارفع تصدير "
+    "منصة (ZIP أو ملف واحد) لبدء جلسة حمراء\n"
+    "• /redbleed — جرد النزيف: ما الذي سينزفه "
+    "هذا الأرشيف لو تسرّب\n"
+    "• /redlink — خريطة الربط وسلسلة السقوط: ما "
+    "الذي يربط حساباتك، وما الذي يسقط بسقوطه\n"
+    "• /redreuse — مدقّق إعادة الاستعمال: "
+    "المعرّفات المعاد استعمالها + فحص تسرّب "
+    "بريدك عبر XposedOrNot\n"
+    "• /redsessions — جولة الجلسات: سجلّات "
+    "الدخول داخل التصدير + جولة موجَّهة بيدك "
+    "داخل منصاتك\n"
+    "• /redrecovery — تدقيق الاسترداد: بريد "
+    "وهاتف الاسترداد المعلنان داخل التصدير "
+    "واتساقهما\n"
+    "• /redreport — تقرير PDF الأحمر: الجلسة "
+    "كلها مستنداً واحداً للمالك فقط\n\n"
+    + _RED_FOOTER)
+
+REDGHOST_ARCHIVE_PROMPT = (
+    "🔴 محلّل الأرشيف: أرسل ملف التصدير الرسمي "
+    "من أي منصة كمستند — أرشيف ZIP أو ملفاً "
+    "واحداً (JSON/HTML/CSV/TXT) حتى 20MB.\n"
+    "سأحلّله محلياً: تعداد بنيته ومداه الزمني "
+    "وجرد معرّفاته، ثم تعمل بقية الأدوات الحمراء "
+    "على نفس الجلسة. الملف يُحذف فور انتهاء "
+    "التحليل ولا يُخزَّن في أي مكان، والمعرّفات "
+    "لا تُطبع إلا مقنّعة.\n"
+    "لن أطلب منك كلمة مرور ولا رمز جلسة ولا كود "
+    "تحقق — ملف التصدير وحده يكفي، أو /start "
+    "للإلغاء.")
+
+
+def _redghost_owner(user_id):
+    """The Red Ghost gate: the caller must BE the
+    admin of record (ADMIN_ID — the codebase's one
+    admin constant). No second copy of the number
+    exists in this tier."""
+    return bool(ADMIN_ID) and user_id == ADMIN_ID
+
+
+def _red_mask_phone(raw):
+    """A phone as the tier may print it: the plus
+    sign when present, then dots and the last two
+    digits — enough for the owner to recognise his
+    own number, never the number itself."""
+    digits = re.sub(r"\D", "", raw or "")
+    plus = "+" if (raw or "").strip().startswith(
+        "+") else ""
+    if len(digits) < 2:
+        return "•••"
+    return f"{plus}•••{digits[-2:]}"
+
+
+def _red_mask_ip(ip):
+    parts = str(ip or "").split(".")
+    if len(parts) == 4 and all(
+            p.isdigit() and int(p) <= 255
+            for p in parts):
+        return f"{parts[0]}.•••"
+    return "•••"
+
+
+def _red_day(value):
+    """Any date-ish value -> 'YYYY-MM-DD' or None.
+    ISO strings and unix epochs (s or ms) only;
+    anything else is never guessed."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)) \
+            and not isinstance(value, bool):
+        ts = float(value)
+        if ts > 1e12:
+            ts /= 1000.0
+        if ts <= 0:
+            return None
+        try:
+            return datetime.datetime.fromtimestamp(
+                ts, datetime.timezone.utc
+            ).date().isoformat()
+        except (OverflowError, OSError, ValueError):
+            return None
+    m = _RED_DATE_RE.search(str(value))
+    return m.group(0) if m else None
+
+
+def _red_ext(name):
+    base = (name or "").rsplit("/", 1)[-1]
+    if "." not in base:
+        return ""
+    return base.rsplit(".", 1)[-1].lower()
+
+
+def _red_kind_of(name):
+    ext = _red_ext(name)
+    for label, exts in _RED_KIND_BY_EXT:
+        if ext in exts:
+            return label
+    return "أخرى"
+
+
+def _red_parse_json_bytes(raw):
+    """JSON document -> object or None. Handles the
+    window.YTD.<name>.part0 = [...] wrapper the X
+    archive ships by slicing to the outermost
+    brackets; anything unparseable returns None —
+    never a guessed structure."""
+    if raw is None:
+        return None
+    text = raw.decode("utf-8", "replace")
+    try:
+        return json.loads(text)
+    except Exception:
+        pass
+    if "window.YTD" in text:
+        starts = [i for i in (text.find("["),
+                              text.find("{")) if i >= 0]
+        ends = [i for i in (text.rfind("]"),
+                            text.rfind("}")) if i >= 0]
+        if starts and ends:
+            try:
+                return json.loads(
+                    text[min(starts):max(ends) + 1])
+            except Exception:
+                return None
+    return None
+
+
+def _red_session_record(obj):
+    """One JSON object -> a session summary dict or
+    None. An object counts as a session record when
+    at least two published signal keys are present
+    AND at least one anchor (IP / user agent /
+    device / client) is among them. IP is masked
+    and the device string truncated at extraction —
+    the raw record never rides along."""
+    keys = {str(k).lower(): k for k in obj.keys()}
+    hits = set(keys) & _RED_SESSION_KEYS
+    if len(hits) < 2 or not (
+            set(keys) & _RED_SESSION_ANCHORS):
+        return None
+
+    def pick(*names):
+        for n in names:
+            if n in keys:
+                val = obj[keys[n]]
+                if val not in (None, ""):
+                    return val
+        return None
+
+    ip = pick("ip", "ip_address", "ipaddress")
+    device = pick("user_agent", "useragent",
+                  "device", "device_name",
+                  "device_type", "client")
+    date = _red_day(pick("created_at", "login_time",
+                         "date", "time", "timestamp",
+                         "last_active"))
+    place = pick("location", "country", "city")
+    return {
+        "date": date,
+        "device": (str(device)[:60]
+                   if device else None),
+        "ip": _red_mask_ip(ip) if ip else None,
+        "place": (str(place)[:40]
+                  if place else None),
+    }
+
+
+def _red_walk_json(node, acc, depth=0):
+    """Bounded structural walk of one parsed export
+    document: message/chat/contact list counts by
+    published key rules, session records, and
+    recovery declarations. Counts are structural
+    (what the file's own shape carries) — the card
+    labels them as such."""
+    if depth > 6 or acc["nodes"] > 200000:
+        return
+    acc["nodes"] += 1
+    if isinstance(node, dict):
+        rec = _red_session_record(node)
+        if rec is not None:
+            key = (rec["date"], rec["device"],
+                   rec["ip"])
+            if key not in acc["session_keys"]:
+                acc["session_keys"].add(key)
+                acc["sessions"].append(rec)
+        for k, val in node.items():
+            lk = str(k).lower()
+            if lk == "messages" \
+                    and isinstance(val, list):
+                acc["messages"] = (
+                    acc["messages"] or 0) + len(val)
+            elif lk in ("contacts", "chats"):
+                if isinstance(val, list):
+                    acc[lk] = (acc[lk] or 0) + len(val)
+                elif isinstance(val, dict) \
+                        and isinstance(
+                            val.get("list"), list):
+                    acc[lk] = (acc[lk] or 0) + len(
+                        val["list"])
+            if ("recover" in lk or "backup" in lk) \
+                    and isinstance(val, str):
+                if _SOCIAL_EMAIL_FULL_RE.match(
+                        val.strip()):
+                    acc["recovery_emails"].add(
+                        social_mask_email(
+                            val.strip()))
+                else:
+                    digits = re.sub(r"\D", "", val)
+                    if 9 <= len(digits) <= 15:
+                        acc["recovery_phones"].add(
+                            _red_mask_phone(val))
+            _red_walk_json(val, acc, depth + 1)
+    elif isinstance(node, list):
+        for item in node[:2000]:
+            _red_walk_json(item, acc, depth + 1)
+
+
+def _red_platform_guess(names, sample):
+    low = [n.lower() for n in names]
+    if any("takeout" in n for n in low):
+        return "Google Takeout"
+    if "window.YTD" in sample:
+        return "X (تويتر)"
+    if any(n.endswith("result.json") for n in low) \
+            and '"chats"' in sample:
+        return "Telegram"
+    if any("instagram" in n for n in low) or any(
+            n.endswith("followers_1.json")
+            for n in low):
+        return "Instagram"
+    if any("facebook" in n for n in low) or any(
+            "your_posts" in n for n in low) or any(
+            n.endswith("profile_information.json")
+            for n in low):
+        return "Facebook"
+    return "غير معروف"
+
+
+def redghost_analyze_path(path, filename,
+                          xon_fetch=None):
+    """One export file on disk -> the session FACTS
+    dict (JSON-safe; counts and MASKED identifiers
+    only — a raw email, phone or credential value
+    never enters it). Raises ValueError with an
+    Arabic reason on an unusable file."""
+    import zipfile
+    name = (filename or "تصدير").strip() or "تصدير"
+    is_zip = zipfile.is_zipfile(path)
+    if name.lower().endswith(".zip") and not is_zip:
+        raise ValueError(
+            "الملف يحمل امتداد .zip لكنه ليس أرشيف "
+            "ZIP صالحاً.")
+    census = []        # (arcname, size, date_time)
+    scan = []          # (arcname, raw bytes)
+    if is_zip:
+        with zipfile.ZipFile(path) as zf:
+            infos = [i for i in zf.infolist()
+                     if not i.is_dir()]
+            for info in infos:
+                census.append((info.filename,
+                               info.file_size,
+                               info.date_time))
+            for info in infos[:_RED_MAX_ENTRIES]:
+                raw = None
+                if info.file_size <= \
+                        _RED_MAX_SCAN_FILE:
+                    try:
+                        raw = zf.read(info)
+                    except Exception:
+                        raw = None
+                scan.append((info.filename, raw))
+    else:
+        size = os.path.getsize(path)
+        with open(path, "rb") as fh:
+            raw = fh.read(_RED_MAX_SCAN_FILE)
+        census.append((name, size, None))
+        scan.append((name, raw))
+    total_files = len(census)
+    total_bytes = sum(s for _, s, _ in census)
+
+    by_kind = {}
+    media_files = 0
+    for arcname, _, _ in census:
+        kind = _red_kind_of(arcname)
+        by_kind[kind] = by_kind.get(kind, 0) + 1
+        if kind in ("صور", "فيديو", "صوت"):
+            media_files += 1
+    recovery_files = [
+        a for a, _, _ in census
+        if "recover" in a.lower()][:_RED_ID_CAP]
+
+    acc = {"messages": None, "chats": None,
+           "contacts": None, "sessions": [],
+           "session_keys": set(), "nodes": 0,
+           "recovery_emails": set(),
+           "recovery_phones": set()}
+    emails = {}
+    phones = {}
+    handles = {}
+    domains = {}
+    ips = {}
+    dates = []
+    cred = {key: 0 for key, _, _ in
+            _RED_CRED_PATTERNS}
+    text_scanned = 0
+    text_truncated = False
+    sample_parts = []
+    for arcname, raw in scan:
+        if raw is None:
+            continue
+        ext = _red_ext(arcname)
+        if ext in ("json", "js") and len(raw) <= \
+                _RED_JSON_MAX:
+            doc = _red_parse_json_bytes(raw)
+            if doc is not None:
+                _red_walk_json(doc, acc)
+        is_text = ext in _RED_TEXT_EXTS or (
+            not ext and b"\x00" not in raw[:1024])
+        if not is_text:
+            continue
+        chunk = raw[:_RED_TEXT_PER_FILE]
+        if text_scanned + len(chunk) > \
+                _RED_TEXT_TOTAL:
+            text_truncated = True
+            continue
+        text_scanned += len(chunk)
+        text = chunk.decode("utf-8", "replace")
+        if sum(len(p) for p in sample_parts) < \
+                256 * 1024:
+            sample_parts.append(text[:65536])
+        for m in _SOCIAL_EMAIL_RE.findall(text):
+            key = m.lower()
+            emails[key] = emails.get(key, 0) + 1
+        for m in _SOCIAL_PHONE_RE.findall(text):
+            digits = re.sub(r"\D", "", m)
+            if 9 <= len(digits) <= 15:
+                key = _red_mask_phone(m)
+                phones[key] = phones.get(key, 0) + 1
+        for m in _RED_HANDLE_RE.finditer(text):
+            handle = m.group(1)
+            if handle.isdigit():
+                continue
+            key = "@" + handle
+            handles[key] = handles.get(key, 0) + 1
+        for m in _RED_URL_RE.findall(text):
+            dom = m.lower()
+            domains[dom] = domains.get(dom, 0) + 1
+        for m in _RED_IPV4_RE.findall(text):
+            parts = m.split(".")
+            if all(int(p) <= 255 for p in parts):
+                key = _red_mask_ip(m)
+                ips[key] = ips.get(key, 0) + 1
+        dates.extend(_RED_DATE_RE.findall(text))
+        for line in text.splitlines():
+            for key, rx, _label in \
+                    _RED_CRED_PATTERNS:
+                if rx.search(line):
+                    cred[key] += 1
+    for _arcname, _size, dt in census:
+        if dt:
+            try:
+                dates.append(
+                    "%04d-%02d-%02d"
+                    % (dt[0], dt[1], dt[2]))
+            except Exception:
+                pass
+    sample = "\n".join(sample_parts)
+
+    def top(counter, cap):
+        rows = sorted(counter.items(),
+                      key=lambda kv: (-kv[1], kv[0]))
+        return [{"v": v, "n": n}
+                for v, n in rows[:cap]]
+
+    email_rows = [
+        {"v": social_mask_email(e), "n": n}
+        for e, n in sorted(
+            emails.items(),
+            key=lambda kv: (-kv[1], kv[0]))
+        [:_RED_ID_CAP]]
+    sessions = acc["sessions"][:_RED_SESSION_CAP]
+    devices = {s["device"] for s in acc["sessions"]
+               if s["device"]}
+    places = sorted({s["place"]
+                     for s in acc["sessions"]
+                     if s["place"]})
+
+    breaches = {}
+    top_emails = sorted(
+        emails.items(),
+        key=lambda kv: (-kv[1], kv[0]))
+    for email, _n in top_emails[:_RED_BREACH_CAP]:
+        res = social_xon_check(email,
+                               fetch=xon_fetch)
+        breaches[social_mask_email(email)] = {
+            "state": res["state"],
+            "count": res["count"],
+            "names": res["names"][:5]}
+
+    return {
+        "source_name": name,
+        "platform": _red_platform_guess(
+            [a for a, _, _ in census], sample),
+        "total_files": total_files,
+        "total_bytes": total_bytes,
+        "entries_scanned": len(scan),
+        "entries_truncated":
+            total_files > _RED_MAX_ENTRIES,
+        "text_bytes": text_scanned,
+        "text_truncated": text_truncated,
+        "by_kind": by_kind,
+        "media_files": media_files,
+        "files_sample": [a for a, _, _ in
+                         census[:_RED_FILES_SAMPLE]],
+        "date_min": min(dates) if dates else None,
+        "date_max": max(dates) if dates else None,
+        "messages": acc["messages"],
+        "chats": acc["chats"],
+        "contacts": acc["contacts"],
+        "emails_total": len(emails),
+        "emails": email_rows,
+        "phones_total": len(phones),
+        "phones": top(phones, _RED_ID_CAP),
+        "handles_total": len(handles),
+        "handles": top(handles, _RED_ID_CAP),
+        "domains": top(domains, 10),
+        "url_hits": sum(domains.values()),
+        "ips_total": len(ips),
+        "ips": [v for v, _n in sorted(
+            ips.items(),
+            key=lambda kv: (-kv[1], kv[0]))
+            [:10]],
+        "cred": cred,
+        "sessions": sessions,
+        "sessions_total": len(acc["sessions"]),
+        "session_devices": len(devices),
+        "session_places": places[:8],
+        "recovery_emails": sorted(
+            acc["recovery_emails"]),
+        "recovery_phones": sorted(
+            acc["recovery_phones"]),
+        "recovery_files": recovery_files,
+        "breaches": breaches,
+    }
+
+
+def redghost_analyze_bytes(data, filename,
+                           xon_fetch=None):
+    """Upload bytes -> facts. The bytes ride
+    through _app_temp_file, so the uploaded file
+    is deleted on EVERY path — success, parse
+    failure, or crash (the established upload
+    pattern, mkstemp-tracked in tests)."""
+    with _app_temp_file(data, ".bin") as path:
+        return redghost_analyze_path(
+            path, filename, xon_fetch=xon_fetch)
+
+
+def _red_span(facts):
+    if facts["date_min"] and facts["date_max"]:
+        return (f"{facts['date_min']} ← "
+                f"{facts['date_max']}")
+    return "غير مقروء من الأرشيف"
+
+
+def redghost_archive_card(facts):
+    lines = [
+        "🔴 الشبح الأحمر — محلّل الأرشيف",
+        f"المصدر: «{facts['source_name']}» — "
+        f"المنصة المرجّحة من علامات الملفات: "
+        f"{facts['platform']} (ترجيح من العلامات، "
+        "لا تأكيد)",
+        f"الملفات: {facts['total_files']} "
+        f"({_app_fmt_bytes(facts['total_bytes'])})"
+        " — الأنواع: " + "، ".join(
+            f"{k} {v}"
+            for k, v in facts["by_kind"].items()),
+        f"المدى الزمني داخل الأرشيف: "
+        f"{_red_span(facts)}",
+    ]
+    struct = []
+    if facts["chats"] is not None:
+        struct.append(f"محادثات {facts['chats']}")
+    if facts["messages"] is not None:
+        struct.append(f"رسائل {facts['messages']}")
+    if facts["contacts"] is not None:
+        struct.append(
+            f"جهات اتصال {facts['contacts']}")
+    if struct:
+        lines.append(
+            "البنية (بعدّ هيكل الملفات نفسها): "
+            + " · ".join(struct))
+    lines.append(
+        f"فُحص نصياً {facts['text_bytes']} بايت "
+        f"من {facts['entries_scanned']} ملفاً")
+    if facts["entries_truncated"]:
+        lines.append(
+            f"⚠️ تجاوز الأرشيف حدّ الفحص "
+            f"({_RED_MAX_ENTRIES} ملف) — فُحص أول "
+            "الملفات واعتُبر الباقي في التعداد "
+            "العام فقط")
+    if facts["text_truncated"]:
+        lines.append(
+            "⚠️ تجاوز النص حدّ الفحص الكلّي — "
+            "بعض الملفات الأخيرة لم تُقرأ نصياً")
+    if facts["files_sample"]:
+        lines.append("عيّنة من الملفات:")
+        lines += [f"• {n}"
+                  for n in facts["files_sample"]]
+    lines.append(
+        "الجلسة جاهزة — تعمل الآن على نفس "
+        "الأرشيف: /redbleed · /redlink · "
+        "/redreuse · /redsessions · "
+        "/redrecovery · /redreport")
+    lines.append(_RED_FOOTER)
+    return "\n".join(lines)
+
+
+def _red_bleed_rows(facts):
+    rows = [
+        ("عناوين بريد فريدة", facts["emails_total"]),
+        ("أرقام هاتف فريدة", facts["phones_total"]),
+        ("معرّفات (@) فريدة",
+         facts["handles_total"]),
+        ("روابط (مرّات ظهور نطاقاتها)",
+         facts["url_hits"]),
+        ("نطاقات مرتبطة", len(facts["domains"])),
+        ("عناوين IP فريدة (مقنّعة)",
+         facts["ips_total"]),
+        ("سجلّات جلسات / دخول",
+         facts["sessions_total"]),
+        ("ملفات وسائط", facts["media_files"]),
+        ("أسطر بيانات اعتماد الشكل",
+         sum(facts["cred"].values())),
+        ("بيانات استرداد معلنة",
+         len(facts["recovery_emails"])
+         + len(facts["recovery_phones"])
+         + len(facts["recovery_files"])),
+    ]
+    if facts["messages"] is not None:
+        rows.append(("رسائل (بعدّ البنية)",
+                     facts["messages"]))
+    if facts["chats"] is not None:
+        rows.append(("محادثات (بعدّ البنية)",
+                     facts["chats"]))
+    if facts["contacts"] is not None:
+        rows.append(("جهات اتصال (بعدّ البنية)",
+                     facts["contacts"]))
+    return rows
+
+
+def redghost_bleed_card(facts):
+    lines = [
+        "🔴 الشبح الأحمر — جرد النزيف",
+        "لو تسرّب هذا الأرشيف وحده، فهذا ما "
+        "سيخرج منه (أعداد من داخل الملفات نفسها؛ "
+        "المعرّفات مقنّعة):",
+    ]
+    for label, n in _red_bleed_rows(facts):
+        mark = "موجود" if n else "غير موجود"
+        lines.append(f"• {label}: {n} — {mark}")
+    lines.append(
+        f"المدى الزمني للنزيف: {_red_span(facts)}")
+    if facts["emails"]:
+        lines.append(
+            "أكثر بريد ظهوراً: "
+            + facts["emails"][0]["v"]
+            + f" ({facts['emails'][0]['n']} مرة)")
+    lines.append(
+        "الجرد من الأرشيف وحده — ما تحتفظ به "
+        "المنصات نفسها خارج التصدير ليس هنا ولا "
+        "يُدّعى.")
+    lines.append(_RED_FOOTER)
+    return "\n".join(lines)
+
+
+def redghost_link_card(facts):
+    lines = [
+        "🔴 الشبح الأحمر — خريطة الربط وسلسلة "
+        "السقوط",
+        "مبنية مما داخل الأرشيف وحده — المعرّفات "
+        "مقنّعة، والأعداد مرّات ظهور داخل "
+        "الملفات:",
+    ]
+    hub = facts["emails"][0] if facts["emails"] \
+        else None
+    if hub:
+        lines.append(
+            f"المحور: {hub['v']} — ظهر "
+            f"{hub['n']} مرة؛ كل حساب سجّلته به "
+            "أو ربطته به يقف خلفه.")
+        br = facts["breaches"].get(hub["v"])
+        if br and br["state"] == "breached":
+            lines.append(
+                f"⚠️ المحور نفسه ظهر في "
+                f"{br['count']} تسرّباً معروفاً "
+                "(XposedOrNot) — سقوطه أخطر حلقة "
+                "في السلسلة.")
+    else:
+        lines.append(
+            "لا بريد داخل الأرشيف — لا محور بريدي "
+            "تُبنى عليه الخريطة.")
+    for row in facts["emails"][1:6]:
+        lines.append(
+            f"• بريد مرتبط: {row['v']} "
+            f"({row['n']} مرة)")
+    for row in facts["phones"][:5]:
+        lines.append(
+            f"• هاتف مرتبط: {row['v']} "
+            f"({row['n']} مرة)")
+    for row in facts["handles"][:5]:
+        lines.append(
+            f"• معرّف مرتبط: {row['v']} "
+            f"({row['n']} مرة)")
+    if facts["domains"]:
+        lines.append(
+            "نطاقات تتكرر في الروابط: " + "، ".join(
+                f"{r['v']} ({r['n']})"
+                for r in facts["domains"][:5]))
+    rec = facts["recovery_emails"]
+    if hub and hub["v"] in rec:
+        lines.append(
+            "⚠️ حلقة الاسترداد هي المحور نفسه: "
+            "بريد الاسترداد المعلن هو أكثر بريد "
+            "ظهوراً — من يسقط به يستردّ به كل "
+            "شيء.")
+    elif rec:
+        lines.append(
+            "حلقة الاسترداد معلنة ببريد مستقل: "
+            + "، ".join(rec[:3]))
+    if facts["sessions_total"]:
+        lines.append(
+            f"اتساع الجلسات: "
+            f"{facts['sessions_total']} سجلّاً على "
+            f"{facts['session_devices']} جهازاً"
+            + ((" من " + "، ".join(
+                facts["session_places"]))
+               if facts["session_places"] else "")
+            + " — كل جلسة حيّة باب آخر على نفس "
+              "السلسلة.")
+    lines.append(_RED_FOOTER)
+    return "\n".join(lines)
+
+
+def redghost_reuse_card(facts):
+    lines = [
+        "🔴 الشبح الأحمر — مدقّق إعادة الاستعمال",
+        "الأعداد مرّات ظهور داخل هذا الأرشيف "
+        "وحده (لا ادّعاء عن منصات لم تُرفع):",
+    ]
+    reused = []
+    for kind, rows in (("بريد", facts["emails"]),
+                       ("هاتف", facts["phones"]),
+                       ("معرّف", facts["handles"])):
+        for row in rows:
+            if row["n"] >= 2:
+                reused.append(
+                    f"• {kind} {row['v']} — أُعيد "
+                    f"استعماله {row['n']} مرة")
+    if reused:
+        lines.append("معرّفات معاد استعمالها:")
+        lines += reused[:15]
+    else:
+        lines.append(
+            "لا معرّف تكرّر ظهوره داخل الأرشيف.")
+    labels = {key: label for key, _rx, label in
+              _RED_CRED_PATTERNS}
+    cred_lines = [
+        f"• {labels[k]}: {n}"
+        for k, n in facts["cred"].items() if n]
+    if cred_lines:
+        lines.append(
+            "بيانات اعتماد الشكل (تُجرَد ولا "
+            "تُقرأ قيمها أبداً):")
+        lines += cred_lines
+        lines.append(
+            "وجودها داخل تصدير يعني أن تسرّب "
+            "التصدير يسرّبها معه — انقلها لمدير "
+            "كلمات مرور واحذفها من الملفات.")
+    if facts["breaches"]:
+        lines.append(
+            "فحص تسرّب بريدك (XposedOrNot — "
+            "بتصريحك الضمني برفع أرشيفك أنت):")
+        for masked, br in facts["breaches"].items():
+            if br["state"] == "breached":
+                lines.append(
+                    f"• {masked}: ظهر في "
+                    f"{br['count']} تسرّباً — "
+                    + "، ".join(br["names"]))
+            elif br["state"] == "clean":
+                lines.append(
+                    f"• {masked}: لم يظهر في قاعدة "
+                    "XposedOrNot — غياب الظهور ليس "
+                    "براءة.")
+            else:
+                lines.append(
+                    f"• {masked}: تعذّر فحص "
+                    "التسرّب الآن.")
+    lines.append(_RED_FOOTER)
+    return "\n".join(lines)
+
+
+_RED_SESSIONS_GUIDE = (
+    "الجولة الموجَّهة — بيدك أنت داخل كل منصة "
+    "(البوت لا يدخل أي حساب):\n"
+    "• افتح «الإعدادات ← الأمان ← الجلسات / "
+    "الأجهزة النشطة» في كل منصة تملكها\n"
+    "• قارن الأجهزة والأماكن بما في بطاقة "
+    "الجلسات أعلاه وبما تعرفه عن نفسك\n"
+    "• أنهِ فوراً أي جلسة لا تعرفها، ثم بدّل "
+    "كلمة المرور من جهاز تثق به وفعّل التحقق "
+    "بخطوتين\n"
+    "• جلسة قديمة على جهاز بعتَه أو فقدتَه "
+    "ليست «قديمة وآمنة» — إناؤها أولوية")
+
+
+def redghost_sessions_card(facts):
+    lines = [
+        "🔴 الشبح الأحمر — جولة الجلسات",
+        "سجلّات الدخول كما سجّلها التصدير نفسه "
+        "(IP مقنّع للشبكة الأولى فقط):",
+    ]
+    if facts["sessions"]:
+        lines.append(
+            f"المجموع: {facts['sessions_total']} "
+            f"سجلّاً · أجهزة مختلفة: "
+            f"{facts['session_devices']}")
+        for s in facts["sessions"][:15]:
+            bits = [s["date"] or "بلا تاريخ"]
+            if s["device"]:
+                bits.append(s["device"])
+            if s["ip"]:
+                bits.append(s["ip"])
+            if s["place"]:
+                bits.append(s["place"])
+            lines.append("• " + " · ".join(bits))
+        if facts["sessions_total"] > 15:
+            lines.append(
+                f"…و{facts['sessions_total'] - 15} "
+                "سجلّاً آخر في الجلسة")
+    else:
+        lines.append(
+            "لا سجلّات جلسات داخل هذا التصدير — "
+            "بعض المنصات لا تُصدّرها، وهذا لا يعني "
+            "غياب الجلسات.")
+    lines.append(_RED_SESSIONS_GUIDE)
+    lines.append(_RED_FOOTER)
+    return "\n".join(lines)
+
+
+def redghost_recovery_card(facts):
+    lines = [
+        "🔴 الشبح الأحمر — تدقيق الاسترداد",
+        "ما يعلنه التصدير نفسه عن طريق الرجوع "
+        "إلى حساباتك (مقنّعاً دائماً):",
+    ]
+    if facts["recovery_emails"]:
+        lines.append(
+            "بريد استرداد معلن: "
+            + "، ".join(facts["recovery_emails"]))
+    if facts["recovery_phones"]:
+        lines.append(
+            "هاتف استرداد معلن: "
+            + "، ".join(facts["recovery_phones"]))
+    if facts["recovery_files"]:
+        lines.append(
+            "ملفات استرداد داخل الأرشيف: "
+            + "، ".join(facts["recovery_files"]))
+    if not (facts["recovery_emails"]
+            or facts["recovery_phones"]
+            or facts["recovery_files"]):
+        lines.append(
+            "لا بيانات استرداد معلنة داخل هذا "
+            "التصدير — راجعها بيدك داخل كل منصة: "
+            "إعدادات الأمان ← طرق الاسترداد.")
+    email_vals = {r["v"] for r in facts["emails"]}
+    phone_vals = {r["v"] for r in facts["phones"]}
+    for masked in facts["recovery_emails"]:
+        if masked in email_vals:
+            lines.append(
+                f"⚠️ بريد الاسترداد {masked} هو "
+                "نفسه بريد يظهر داخل الأرشيف — "
+                "نقطة سقوط واحدة: من يملكه يملك "
+                "الاسترداد.")
+    for masked in facts["recovery_phones"]:
+        if masked in phone_vals:
+            lines.append(
+                f"⚠️ هاتف الاسترداد {masked} هو "
+                "نفسه هاتف يظهر داخل الأرشيف — "
+                "نقطة سقوط واحدة.")
+    if facts["recovery_emails"] and not any(
+            m in email_vals
+            for m in facts["recovery_emails"]):
+        lines.append(
+            "✅ بريد الاسترداد مستقل عن بريد "
+            "الحسابات الظاهر في الأرشيف — حلقة "
+            "منفصلة كما يجب.")
+    lines.append(
+        "التدقيق مما داخل التصدير وحده — ما "
+        "تعلنه المنصات في إعداداتها ولا تُصدّره "
+        "لا يظهر هنا.")
+    lines.append(_RED_FOOTER)
+    return "\n".join(lines)
+
+
+def _red_pdf_render(facts):
+    """Session facts -> the Red PDF bytes, on the
+    v12.43 reportlab stack (bundled Arabic font,
+    shaped text). Raises on any stack problem; the
+    caller turns that into an honest error card."""
+    from reportlab.lib.enums import TA_CENTER, \
+        TA_RIGHT
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.platypus import (Paragraph,
+                                    SimpleDocTemplate,
+                                    Spacer)
+    font_path = _pdf_font_path()
+    if not os.path.exists(font_path):
+        raise FileNotFoundError(font_path)
+    if _PDF_FONT_NAME not in \
+            pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(
+            TTFont(_PDF_FONT_NAME, font_path))
+
+    def style(name, size, leading, align=TA_RIGHT,
+              space_after=4):
+        return ParagraphStyle(
+            name, fontName=_PDF_FONT_NAME,
+            fontSize=size, leading=leading,
+            alignment=align, spaceAfter=space_after)
+
+    st_title = style("rt", 20, 30, TA_CENTER, 8)
+    st_h1 = style("rh1", 14.5, 23, TA_RIGHT, 6)
+    st_body = style("rb", 11, 18.5)
+    st_small = style("rs", 9.5, 15.5)
+
+    def P(st, text):
+        return Paragraph(_pdf_shape(text), st)
+
+    story = [
+        P(st_title, "تقرير الشبح الأحمر"),
+        P(st_body,
+          "تدقيق مالك-فقط لأرشيف مُصدَّر — للمالك "
+          "وحده، والمعرّفات مقنّعة في كل سطر."),
+        P(st_body,
+          f"المصدر: {facts['source_name']} · "
+          f"المنصة المرجّحة: {facts['platform']}"),
+        P(st_body,
+          f"الملفات: {facts['total_files']} "
+          f"({_app_fmt_bytes(facts['total_bytes'])})"
+          f" · المدى الزمني: {_red_span(facts)}"),
+    ]
+    story.append(P(st_h1, "جرد النزيف"))
+    for label, n in _red_bleed_rows(facts):
+        story.append(P(st_body, f"• {label}: {n}"))
+    story.append(P(st_h1, "خريطة الربط"))
+    hub = facts["emails"][0] if facts["emails"] \
+        else None
+    if hub:
+        story.append(P(
+            st_body,
+            f"المحور: {hub['v']} ({hub['n']} مرة)"))
+        br = facts["breaches"].get(hub["v"])
+        if br and br["state"] == "breached":
+            story.append(P(
+                st_body,
+                f"المحور ظهر في {br['count']} "
+                "تسرّباً معروفاً (XposedOrNot)."))
+    for row in facts["phones"][:5]:
+        story.append(P(
+            st_body,
+            f"هاتف مرتبط: {row['v']} "
+            f"({row['n']} مرة)"))
+    for row in facts["handles"][:5]:
+        story.append(P(
+            st_body,
+            f"معرّف مرتبط: {row['v']} "
+            f"({row['n']} مرة)"))
+    story.append(P(st_h1, "إعادة الاستعمال"))
+    reused = [
+        f"{r['v']} ×{r['n']}"
+        for rows in (facts["emails"],
+                     facts["phones"],
+                     facts["handles"])
+        for r in rows if r["n"] >= 2]
+    story.append(P(
+        st_body,
+        "معرّفات معاد استعمالها: "
+        + ("، ".join(reused[:12])
+           if reused else "لا شيء تكرّر")))
+    labels = {key: label for key, _rx, label in
+              _RED_CRED_PATTERNS}
+    for k, n in facts["cred"].items():
+        if n:
+            story.append(P(
+                st_body, f"• {labels[k]}: {n}"))
+    story.append(P(st_h1, "الجلسات"))
+    story.append(P(
+        st_body,
+        f"سجلّات: {facts['sessions_total']} · "
+        f"أجهزة: {facts['session_devices']}"))
+    for s in facts["sessions"][:10]:
+        bits = [s["date"] or "بلا تاريخ"]
+        if s["device"]:
+            bits.append(s["device"])
+        if s["ip"]:
+            bits.append(s["ip"])
+        if s["place"]:
+            bits.append(s["place"])
+        story.append(P(st_body,
+                       "• " + " · ".join(bits)))
+    story.append(P(st_h1, "الاسترداد"))
+    if facts["recovery_emails"]:
+        story.append(P(
+            st_body,
+            "بريد استرداد: "
+            + "، ".join(facts["recovery_emails"])))
+    if facts["recovery_phones"]:
+        story.append(P(
+            st_body,
+            "هاتف استرداد: "
+            + "، ".join(facts["recovery_phones"])))
+    if not (facts["recovery_emails"]
+            or facts["recovery_phones"]):
+        story.append(P(
+            st_body,
+            "لا بيانات استرداد معلنة داخل "
+            "الأرشيف."))
+    story.append(Spacer(1, 5 * mm))
+    story.append(P(
+        st_small,
+        "ملاحظة الصدق: وُلّد هذا التقرير محلياً "
+        "من أرشيف رفعه المالك بنفسه وحُلّل لحظة "
+        "الطلب؛ الأرشيف لم يُخزَّن وحُذف ملفه فور "
+        "التحليل، وكل معرّف فيه مقنّع (بريد: أول "
+        "حرفين + النطاق · هاتف: آخر رقمين · IP: "
+        "الشبكة الأولى). الأعداد بنيوية من هيكل "
+        "الملفات ومحتواها النصي ضمن حدود فحص "
+        "معلنة، وغياب بند يعني أنه لم يظهر داخل "
+        "الأرشيف — لا أنه غير موجود خارجه."))
+    import io
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf, pagesize=A4, leftMargin=16 * mm,
+        rightMargin=16 * mm, topMargin=15 * mm,
+        bottomMargin=15 * mm,
+        title="تقرير الشبح الأحمر",
+        author="Haris AI — CyberSecAgent")
+    doc.build(story)
+    return buf.getvalue()
+
+
+def _redghost_session_facts(chat_id):
+    st = STATE.get(chat_id) or {}
+    if st.get("step") == "redghost_session":
+        return st.get("facts")
+    return None
+
+
+def _redghost_tool(chat_id, user_id, kind):
+    """One gated render command (bleed / link /
+    reuse / sessions / recovery / report): gate
+    first, then the in-memory session, then the
+    card. A non-owner is refused before anything
+    is read; an owner without a session is pointed
+    at the upload."""
+    if not _redghost_owner(user_id):
+        send(chat_id, _RED_REFUSAL, MAIN_KB)
+        return
+    facts = _redghost_session_facts(chat_id)
+    if facts is None:
+        STATE[chat_id] = {
+            "step": "redghost_await_archive"}
+        send(chat_id,
+             "🔴 لا جلسة حمراء بعد في هذه "
+             "المحادثة.\n" + REDGHOST_ARCHIVE_PROMPT)
+        return
+    if kind == "report":
+        try:
+            pdf = _red_pdf_render(facts)
+        except Exception as exc:
+            send(chat_id,
+                 "❌ تعذّر توليد ملف PDF في بيئة "
+                 f"البوت ({type(exc).__name__}) — "
+                 "البطاقات النصية الستّ متاحة من "
+                 "/redghost.", MAIN_KB)
+            return
+        try:
+            send_document(
+                chat_id, "red-ghost-report.pdf",
+                pdf,
+                caption="🔴 تقرير الشبح الأحمر — "
+                        "للمالك فقط")
+        except Exception as exc:
+            send(chat_id,
+                 f"❌ تعذّر إرسال المستند: {exc}",
+                 MAIN_KB)
+        return
+    card = {
+        "bleed": redghost_bleed_card,
+        "link": redghost_link_card,
+        "reuse": redghost_reuse_card,
+        "sessions": redghost_sessions_card,
+        "recovery": redghost_recovery_card,
+    }[kind](facts)
+    send_long(chat_id, card, MAIN_KB)
+
+
+def redghost_archive_step(msg, chat_id, user_id,
+                          state):
+    """The upload step for /redarchive. The gate
+    is re-checked HERE, before any download: a
+    forged or inherited state in a non-owner chat
+    is refused and dropped, and the file is never
+    fetched. A failed input keeps the step alive
+    for a resend; /start cancels."""
+    if not _redghost_owner(user_id):
+        STATE.pop(chat_id, None)
+        send(chat_id, _RED_REFUSAL, MAIN_KB)
+        return
+    doc = msg.get("document")
+    if not doc:
+        send(chat_id,
+             "❌ أرسل ملف التصدير كمستند (ZIP أو "
+             "ملف JSON/HTML/CSV/TXT)، أو /start "
+             "للإلغاء.")
+        return
+    if (doc.get("file_size") or 0) > _APP_MAX_BYTES:
+        send(chat_id,
+             "❌ حجم الملف يتجاوز حد التحليل "
+             "(20MB) — وهو حدّ واجهة تيليجرام "
+             "لتنزيل ملفات البوتات. قسّم التصدير "
+             "أو أعد الإرسال، أو /start للإلغاء.")
+        return
+    try:
+        data = download_app_bytes(doc["file_id"])
+    except Exception as exc:
+        send(chat_id,
+             f"❌ تعذّر تنزيل الملف: {exc} أعد "
+             "الإرسال أو /start للإلغاء.")
+        return
+    send(chat_id, "🔴 جارٍ تحليل الأرشيف محلياً…")
+    try:
+        facts = redghost_analyze_bytes(
+            data, doc.get("file_name") or "تصدير")
+    except Exception as exc:
+        send(chat_id,
+             f"❌ تعذّر تحليل الأرشيف: {exc} أعد "
+             "الإرسال أو /start للإلغاء.")
+        return
+    STATE[chat_id] = {"step": "redghost_session",
+                      "facts": facts}
+    send_long(chat_id, redghost_archive_card(facts),
+              MAIN_KB)
 
 
 # ---------------------------------------------------------------- v12.60
@@ -59386,6 +60616,45 @@ def handle_message(msg):
         send_long(chat_id, ghost_blackholes_card(),
                   MAIN_KB)
         return
+    if text.startswith("/redghost"):
+        if not _redghost_owner(user.get("id")):
+            send(chat_id, _RED_REFUSAL, MAIN_KB)
+        else:
+            send_long(chat_id, REDGHOST_HOME,
+                      MAIN_KB)
+        return
+    if text.startswith("/redarchive"):
+        if not _redghost_owner(user.get("id")):
+            send(chat_id, _RED_REFUSAL, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "redghost_await_archive"}
+            send(chat_id, REDGHOST_ARCHIVE_PROMPT)
+        return
+    if text.startswith("/redbleed"):
+        _redghost_tool(chat_id, user.get("id"),
+                       "bleed")
+        return
+    if text.startswith("/redlink"):
+        _redghost_tool(chat_id, user.get("id"),
+                       "link")
+        return
+    if text.startswith("/redreuse"):
+        _redghost_tool(chat_id, user.get("id"),
+                       "reuse")
+        return
+    if text.startswith("/redsessions"):
+        _redghost_tool(chat_id, user.get("id"),
+                       "sessions")
+        return
+    if text.startswith("/redrecovery"):
+        _redghost_tool(chat_id, user.get("id"),
+                       "recovery")
+        return
+    if text.startswith("/redreport"):
+        _redghost_tool(chat_id, user.get("id"),
+                       "report")
+        return
     if text.startswith("/ghosthunt"):
         arg = text[len("/ghosthunt"):].strip()
         if arg:
@@ -62677,6 +63946,11 @@ def handle_message(msg):
         filetriage_file_step(msg, chat_id, state)
         return
     if state and state["step"] == \
+            "redghost_await_archive":
+        redghost_archive_step(
+            msg, chat_id, user.get("id"), state)
+        return
+    if state and state["step"] == \
             "cloudbuckets_await_target":
         STATE.pop(chat_id, None)
         send(chat_id, "🔎 جارٍ اشتقاق أسماء "
@@ -63470,6 +64744,12 @@ def handle_callback(cb):
         send(chat_id, BRANDWATCH_PROMPT)
     elif data == "ghost_family":
         send(chat_id, GHOST_FAMILY_MENU, MAIN_KB)
+    elif data == "redghost_family":
+        if not _redghost_owner(user.get("id")):
+            send(chat_id, _RED_REFUSAL, MAIN_KB)
+        else:
+            send_long(chat_id, REDGHOST_HOME,
+                      MAIN_KB)
     elif data == "ghosthunt_card":
         STATE[chat_id] = {
             "step": "ghosthunt_await_input"}
