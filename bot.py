@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.92"
+BOT_VERSION = "v12.93"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1887,6 +1887,66 @@ CATALOG_NOTE = (
     "المستندين معاً نتيجة طبيعية "
     "تُطبع كما هي: أكثر النطاقات "
     "ليست مزوّد هوية. لا يُخزَّن شيء. "
+    "(92) تعداد سطح المصادقة العلني — "
+    "يعدّ بوّابات الدخول التي تنشرها "
+    "المنظمة نفسها من ثلاث سيقان، لكلّ "
+    "ساق حالتها الصادقة المستقلة: "
+    "أسماء في سجلّات الشهادات العامة "
+    "تطابق قائمة أنماط مصادقة منشورة "
+    "(login وauth وsso وaccounts "
+    "وaccount وid وidentity وoauth "
+    "وsaml وcas وsecure وmy وportal "
+    "وsignin وregister) بقاعدة منشورة: "
+    "النمط يطابق حين يساوي الوسم "
+    "الأيسر للاسم أو أحد مكوّناته "
+    "المفصولة بشرطة — ومسارات في "
+    "فهارس الأرشيف العامة تطابق "
+    "قائمة أنماط مسارات منشورة "
+    "(/login و/signin و/sign-in "
+    "و/oauth و/authorize و/register "
+    "و/signup و/account و/saml "
+    "و/.well-known/) بعدد وأمثلة "
+    "ثلاثة لكل نمط، من بيانات الفهرس "
+    "الوصفية فقط دون جلب أي لقطة — "
+    "وعَلَما وجود مستندَي الهوية "
+    "العلنية من جامعي v12.92 كما "
+    "خرجا (موجود أو غير موجود أو "
+    "تعذّر التحقق). البطاقة تُختم "
+    "بسطرها الثابت: هذا تعداد سطح "
+    "معلن — وجود بوابة دخول ليس "
+    "عيباً. لا يُخزَّن شيء. "
+    "(93) سياسة كلمات المرور المعلنة — "
+    "يقرأ ما تعلنه المنظمة نفسها: "
+    "المسار المعياري "
+    "/.well-known/change-password "
+    "بجلب واحد مهذّب دون تتبّع "
+    "التحويلات: ردّ مباشر = موجود، "
+    "وتحويل = موجود يُطبع منه مضيف "
+    "الهدف فقط لا مساره أبداً، "
+    "و404/410 = غير موجود، وما "
+    "عداها = تعذّر التحقق بدليله. "
+    "ثم صفحات تسجيل مرشّحة من فهرس "
+    "الأرشيف (مسارات تطابق رموز "
+    "الترشيح المنشورة register "
+    "وsignup وsign-up وjoin "
+    "وcreate-account) تُجلب ثلاث "
+    "منها كحدّ أقصى، وتُستخرج جُمل "
+    "السياسة بقاعدة منشورة: جملة "
+    "تحمل password وإشارة واحدة "
+    "على الأقل من إشارات الطول أو "
+    "الفئات المنشورة (at least N "
+    "وminimum N وN characters "
+    "وbetween N and M وuppercase "
+    "وlowercase وnumber وdigit "
+    "وsymbol وspecial character "
+    "وletter) — وتُقتبس حرفياً "
+    "بسقف 160 حرفاً للجملة وستّ "
+    "جمل إجمالاً تحت «نص كما نشرته "
+    "المنظمة». غياب الاقتباس يُعلَن "
+    "«لا سياسة معلنة قابلة "
+    "للاستخراج» — والبطاقة لا تعيد "
+    "صياغة سياسة لم تستطع "
+    "اقتباسها أبداً. لا يُخزَّن شيء. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -3668,6 +3728,8 @@ MAIN_KB = kb([
     [("🗂️ فرز الملفات المشبوهة", "filetriage_card")],
     [("☁️ رادار حاويات السحابة", "cloudbuckets_card")],
     [("🔑 تدقيق بيانات الهوية العلنية", "authmeta_card")],
+    [("🚪 تعداد سطح المصادقة", "authsurface_card"),
+     ("📜 سياسة كلمات المرور المعلنة", "pwpolicy_card")],
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
@@ -40358,6 +40420,711 @@ def proofchain_family_of(text):
     return None
 
 
+# ---------------------------------------------------------------- v12.93
+# «🚪 تعداد سطح المصادقة العلني» (/authsurface) +
+# «📜 قارئ سياسة كلمات المرور المعلنة» (/pwpolicy)
+# (bot v12.93): mega-list stage G3 — a census of
+# the authentication surface an organization
+# PUBLISHES itself, and a reader for its DECLARED
+# password policy. Doctrine: every input is
+# something the organization already made public —
+# names in public certificate-transparency logs,
+# paths in public archive indexes, identity
+# documents the provider publishes (the v12.92
+# collectors, reused as-is), and policy sentences
+# quoted VERBATIM from the organization's own
+# registration pages. Nothing is probed beyond the
+# codebase's polite fetchers, every extraction
+# pattern is published below, absence is declared
+# and never filled, and nothing is stored.
+#
+# /authsurface — three legs, each independently
+# declared on failure:
+#   (a) CT NAMES: the certificate census (the
+#       codebase's _crtsh_entries + radar_census)
+#       matched against the PUBLISHED auth-name
+#       pattern list — login, auth, sso, accounts,
+#       account, id, identity, oauth, saml, cas,
+#       secure, my, portal, signin, register. The
+#       published matching rule: a pattern matches
+#       a name when it equals the name's LEFTMOST
+#       label or one of that label's hyphen-
+#       separated components (my-login matches
+#       «my» and «login»). Each printed name
+#       carries its matched patterns.
+#   (b) ARCHIVE PATHS: the v12.70 archive indexes
+#       (Wayback CDX + Common Crawl, metadata only
+#       — no capture is ever fetched) matched
+#       against the PUBLISHED auth-path pattern
+#       list — /login, /signin, /sign-in, /oauth,
+#       /authorize, /register, /signup, /account,
+#       /saml, /.well-known/. The published rule:
+#       a pattern matches when it appears in the
+#       URL's path (the patterns begin with «/»,
+#       so a match starts at a segment boundary);
+#       a path may count under several patterns.
+#       Per pattern: the count and up to 3 example
+#       paths.
+#   (c) IDENTITY DOCUMENTS: the v12.92 collectors'
+#       own outcomes as two flags — OIDC/OAuth
+#       discovery present?, SAML metadata
+#       present? A collector state of ok = موجود,
+#       absent = غير موجود, anything else (invalid
+#       or failed) = تعذّر التحقق, stated as such.
+# The card closes with the standing line: «هذا
+# تعداد سطح معلن — وجود بوابة دخول ليس عيباً».
+#
+# /pwpolicy — two parts:
+#   (a) THE STANDARD CHANGE-PASSWORD PATH: one
+#       polite fetch of /.well-known/change-
+#       password WITHOUT following redirects (the
+#       well-known's whole job is often to point
+#       at the real page). Any 2xx = موجود يردّ
+#       مباشرة; any 3xx = موجود يعيد التوجيه, and
+#       only the redirect target's HOST is printed
+#       — never its path; 404/410 = غير موجود; any
+#       other status or a transport failure =
+#       تعذّر التحقق with its evidence.
+#   (b) DECLARED POLICY EXTRACTION: candidate
+#       registration pages from the archive
+#       indexes (paths matching the published
+#       candidate tokens register|signup|sign-up|
+#       join|create-account), at most 3 fetched
+#       with the polite fetcher. From each fetched
+#       page, policy sentences are extracted by
+#       the PUBLISHED rule: after stripping HTML,
+#       a sentence (split on ., !, ?) that contains
+#       «password» AND at least one published cue —
+#       a length cue (at least N / minimum of N /
+#       N characters / between N and M) or a class
+#       cue (uppercase, lowercase, number(s),
+#       digit(s), symbol(s), special character(s),
+#       letter(s)). Quotes are printed VERBATIM
+#       under «نص كما نشرته المنظمة», each capped
+#       at 160 characters, at most 6 in total. No
+#       candidates or no matching sentence -> the
+#       honest line «لا سياسة معلنة قابلة
+#       للاستخراج». The card NEVER paraphrases a
+#       policy it could not quote.
+
+_AS_TIMEOUT = 10
+_AS_MAX_BODY = 1048576     # 1 MB read cap per page
+
+_AS_NAME_PATTERNS = (
+    "login", "auth", "sso", "accounts", "account",
+    "id", "identity", "oauth", "saml", "cas",
+    "secure", "my", "portal", "signin", "register")
+_AS_PATH_PATTERNS = (
+    "/login", "/signin", "/sign-in", "/oauth",
+    "/authorize", "/register", "/signup",
+    "/account", "/saml", "/.well-known/")
+_AS_NAMES_PRINT_CAP = 25
+
+AUTHSURFACE_PROMPT = (
+    "🚪 تعداد سطح المصادقة العلني: أرسل اسم "
+    "نطاق (مثال: example.com)، وسأعدّ بوّابات "
+    "الدخول التي تنشرها المنظمة نفسها: أسماء "
+    "مطابقة لأنماط مصادقة منشورة في سجلّات "
+    "الشهادات العامة، ومسارات مصادقة في فهارس "
+    "الأرشيف العامة، ووجود مستندات الهوية "
+    "العلنية من عدمه. هذا تعداد سطح معلن — "
+    "وجود بوابة دخول ليس عيباً.")
+
+PWPOLICY_PROMPT = (
+    "📜 سياسة كلمات المرور المعلنة: أرسل اسم "
+    "نطاق (مثال: example.com)، وسأقرأ ما تعلنه "
+    "المنظمة نفسها: وجود المسار المعياري "
+    "لتغيير كلمة المرور، وجُمل سياسة كلمات "
+    "المرور المنشورة في صفحات تسجيلها كما هي "
+    "حرفياً — لا أعيد صياغة سياسة لم أستطع "
+    "اقتباسها.")
+
+
+class _ASNoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refusing to follow makes a 3xx surface as
+    an HTTPError carrying its Location header —
+    the change-password well-known check needs
+    the redirect itself, not its destination."""
+
+    def redirect_request(self, req, fp, code, msg,
+                         headers, newurl):
+        return None
+
+
+_AS_NOFOLLOW_OPENER = urllib.request.build_opener(
+    _ASNoRedirect())
+
+
+def _as_fetch(url, follow=True):
+    """One polite HTTPS GET -> {"status", "body",
+    "location", "error", "error_kind"}. HTTP
+    statuses are DATA (never raised); transport
+    failures classify into dns|timeout|transport
+    like the v12.92 fetcher. With follow=False a
+    redirect is returned as its own status with
+    the Location header captured."""
+    import socket
+    req = urllib.request.Request(
+        url, headers={"User-Agent": _BROWSER_UA})
+    try:
+        if follow:
+            ctx = urllib.request.urlopen(
+                req, timeout=_AS_TIMEOUT)
+        else:
+            ctx = _AS_NOFOLLOW_OPENER.open(
+                req, timeout=_AS_TIMEOUT)
+        with ctx as resp:
+            return {"status": getattr(resp, "status",
+                                      None)
+                    or getattr(resp, "code", None),
+                    "body": resp.read(_AS_MAX_BODY)
+                    .decode("utf-8", "replace"),
+                    "location": None,
+                    "error": None, "error_kind": None}
+    except urllib.error.HTTPError as exc:
+        location = None
+        try:
+            location = exc.headers.get("Location")
+        except Exception:
+            location = None
+        try:
+            body = exc.read(_AS_MAX_BODY).decode(
+                "utf-8", "replace")
+        except Exception:
+            body = ""
+        return {"status": exc.code, "body": body,
+                "location": location,
+                "error": None, "error_kind": None}
+    except Exception as exc:
+        kind = "transport"
+        for item in (getattr(exc, "reason", None), exc):
+            if isinstance(item, socket.gaierror):
+                kind = "dns"
+                break
+            if isinstance(item, (TimeoutError,
+                                socket.timeout)):
+                kind = "timeout"
+                break
+        return {"status": None, "body": "",
+                "location": None,
+                "error": type(exc).__name__,
+                "error_kind": kind}
+
+
+# ------------------------------------------------ /authsurface legs
+
+def authsurface_match_name(name):
+    """The published name rule -> the matched
+    patterns (in the published list's order): a
+    pattern matches when it equals the name's
+    leftmost label or one of that label's
+    hyphen-separated components."""
+    label = (name or "").split(".")[0]
+    parts = label.split("-")
+    return [pat for pat in _AS_NAME_PATTERNS
+            if pat in parts]
+
+
+def authsurface_ct_leg(domain, ct_fetch=None):
+    """Leg (a): the CT census matched against the
+    published name patterns -> {"state", "total",
+    "matches": [(name, [patterns])]} sorted by
+    name. A failed census is state «failed»,
+    never an empty census."""
+    fetch = ct_fetch or _crtsh_entries
+    try:
+        entries = fetch(domain)
+    except Exception:
+        entries = None
+    if entries is None:
+        return {"state": "failed", "total": 0,
+                "matches": []}
+    census = radar_census(entries, domain)
+    matches = []
+    for name in sorted(census):
+        tags = authsurface_match_name(name)
+        if tags:
+            matches.append((name, tags))
+    return {"state": "ok", "total": len(census),
+            "matches": matches}
+
+
+def authsurface_archive_leg(domain,
+                            wayback_fetch=None,
+                            cc_fetch=None):
+    """Leg (b): the archive indexes' URL paths
+    matched against the published path patterns
+    -> {"state", "total_urls", "patterns":
+    {pattern: {"count", "examples"}},
+    "failed_sources"}. Index metadata only; both
+    indexes failing is state «failed»."""
+    wayback = (wayback_fetch or
+               _arch_fetch_wayback)(domain)
+    crawl = (cc_fetch or
+             _arch_fetch_commoncrawl)(domain)
+    merged = arch_merge(domain, wayback, crawl)
+    if merged["ok_sources"] == 0:
+        return {"state": "failed", "total_urls": 0,
+                "patterns": {},
+                "failed_sources": merged["failed"]}
+    patterns = {pat: {"count": 0, "examples": []}
+                for pat in _AS_PATH_PATTERNS}
+    for url in merged["urls"]:
+        path = _arch_url_path(url).lower()
+        host = _arch_url_host(url)
+        for pat in _AS_PATH_PATTERNS:
+            if pat not in path:
+                continue
+            slot = patterns[pat]
+            slot["count"] += 1
+            if len(slot["examples"]) < 3:
+                display = path if host == domain \
+                    else f"{host}{path}"
+                if display not in slot["examples"]:
+                    slot["examples"].append(display)
+    return {"state": "ok",
+            "total_urls": len(merged["urls"]),
+            "patterns": patterns,
+            "failed_sources": merged["failed"]}
+
+
+def _as_doc_flag(state):
+    if state == "ok":
+        return "present"
+    if state == "absent":
+        return "absent"
+    return "unknown"
+
+
+def authsurface_identity_leg(domain, fetch=None):
+    """Leg (c): the v12.92 collectors' outcomes as
+    two flags -> {"oidc", "saml", "oidc_state",
+    "saml_state"} with each flag one of
+    present|absent|unknown."""
+    disc = authmeta_fetch_discovery(domain,
+                                    fetch=fetch)
+    saml = authmeta_fetch_saml(domain, fetch=fetch)
+    return {"oidc": _as_doc_flag(disc["state"]),
+            "saml": _as_doc_flag(saml["state"]),
+            "oidc_state": disc["state"],
+            "saml_state": saml["state"]}
+
+
+def authsurface_collect(text, ct_fetch=None,
+                        wayback_fetch=None,
+                        cc_fetch=None, id_fetch=None):
+    """The three legs for one domain, each in its
+    own declared state. Raises ValueError
+    (Arabic) for a bad target."""
+    domain = validate_host((text or "").strip())
+    return {
+        "domain": domain,
+        "ct": authsurface_ct_leg(domain, ct_fetch),
+        "archive": authsurface_archive_leg(
+            domain, wayback_fetch, cc_fetch),
+        "identity": authsurface_identity_leg(
+            domain, id_fetch)}
+
+
+_AS_FLAG_LINES = {
+    "present": "موجود ✅",
+    "absent": "غير موجود",
+    "unknown": "تعذّر التحقق"}
+
+
+def _as_ct_lines(ct):
+    lines = ["🏷️ أسماء بوّابات في سجلّات "
+             "الشهادات العامة (CT):"]
+    if ct["state"] == "failed":
+        lines.append(
+            "  تعذّر جلب تعداد الشهادات — هذه "
+            "الساق معلنة فاشلة ولا تُخمَّن "
+            "نتائجها.")
+        return lines
+    if not ct["matches"]:
+        lines.append(
+            f"  لا أسماء مطابقة لأنماط المصادقة "
+            f"المنشورة في تعداد من "
+            f"{ct['total']} اسماً.")
+        return lines
+    lines.append(
+        f"  {len(ct['matches'])} اسماً مطابقاً "
+        f"من أصل {ct['total']} اسماً في "
+        f"التعداد:")
+    shown = ct["matches"][:_AS_NAMES_PRINT_CAP]
+    for name, tags in shown:
+        lines.append(
+            f"  • {name} — "
+            f"[{'، '.join(tags)}]")
+    extra = len(ct["matches"]) - len(shown)
+    if extra > 0:
+        lines.append(
+            f"  • … و{extra} اسماً مطابقاً "
+            f"آخر لا يُعرض.")
+    return lines
+
+
+def _as_archive_lines(arch):
+    lines = ["🗄️ مسارات مصادقة في فهارس "
+             "الأرشيف العامة:"]
+    if arch["state"] == "failed":
+        lines.append(
+            "  تعذّر فهرسا الأرشيف العام الآن — "
+            "هذه الساق معلنة فاشلة، وغياب الجواب "
+            "لا يعني غياب المسارات.")
+        return lines
+    if arch["failed_sources"]:
+        names = " و".join(
+            _ARCH_SOURCE_LABELS[key]
+            for key in arch["failed_sources"])
+        lines.append(
+            f"  ⚠️ تعذّر أحد الفهارس ({names}) — "
+            f"التعداد جزئي من الفهرس الآخر.")
+    lines.append(
+        f"  من أصل {arch['total_urls']} رابطاً "
+        f"مؤرشفاً:")
+    hit = False
+    for pat in _AS_PATH_PATTERNS:
+        slot = arch["patterns"][pat]
+        if not slot["count"]:
+            continue
+        hit = True
+        lines.append(
+            f"  • {pat} — {slot['count']} "
+            f"مساراً (أمثلة: "
+            f"{'، '.join(slot['examples'])})")
+    if not hit:
+        lines.append(
+            "  لا مسارات مطابقة للأنماط "
+            "المنشورة.")
+    return lines
+
+
+def _as_identity_lines(ident):
+    lines = ["🔑 مستندات الهوية العلنية "
+             "(تدقيق v12.92):"]
+    for key, label in (
+            ("oidc", "اكتشاف OIDC/OAuth"),
+            ("saml", "بيانات SAML الوصفية")):
+        flag = ident[key]
+        line = f"  • {label}: " \
+               f"{_AS_FLAG_LINES[flag]}"
+        if flag == "unknown":
+            line += f" (حالة الجامع: " \
+                    f"{ident[key + '_state']})"
+        lines.append(line)
+    return lines
+
+
+def authsurface_card_lookup(text, ct_fetch=None,
+                            wayback_fetch=None,
+                            cc_fetch=None,
+                            id_fetch=None):
+    """Public authentication-surface census card:
+    CT names, archive paths, and identity-
+    document presence, each leg independently
+    declared. Nothing is stored."""
+    try:
+        res = authsurface_collect(
+            text, ct_fetch=ct_fetch,
+            wayback_fetch=wayback_fetch,
+            cc_fetch=cc_fetch, id_fetch=id_fetch)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    lines = [f"🚪 تعداد سطح المصادقة العلني — "
+             f"{res['domain']}", ""]
+    lines.extend(_as_ct_lines(res["ct"]))
+    lines.append("")
+    lines.extend(_as_archive_lines(res["archive"]))
+    lines.append("")
+    lines.extend(_as_identity_lines(res["identity"]))
+    lines.append(
+        "\nهذا تعداد سطح معلن — وجود بوابة "
+        "دخول ليس عيباً. الأسماء والمسارات من "
+        "سجلّات وفهارس عامة فقط، والأنماط "
+        "المطابِقة منشورة كما هي في كتالوج "
+        "الأداة. لا يُخزَّن شيء.")
+    return "\n".join(lines)
+
+
+# ------------------------------------------------ /pwpolicy
+
+_PW_CHANGE_PATH = "/.well-known/change-password"
+_PW_CANDIDATE_RE = re.compile(
+    r"(register|signup|sign-up|join|"
+    r"create-account)")
+_PW_CANDIDATES_CAP = 3
+_PW_QUOTES_CAP = 6
+_PW_QUOTE_CHARS_CAP = 160
+
+_PW_CUE_PATTERNS = (
+    r"\bat least\s+\d+",
+    r"\bminimum\s+(?:of\s+)?\d+",
+    r"\b\d+\s*(?:or more\s+)?characters?\b",
+    r"\bbetween\s+\d+\s+and\s+\d+"
+    r"(?:\s+characters?)?\b",
+    r"\buppercase\b",
+    r"\blowercase\b",
+    r"\bnumbers?\b",
+    r"\bdigits?\b",
+    r"\bsymbols?\b",
+    r"\bspecial\s+characters?\b",
+    r"\bletters?\b")
+_PW_CUES = tuple(
+    re.compile(pat, re.IGNORECASE)
+    for pat in _PW_CUE_PATTERNS)
+
+def pwpolicy_change_password(domain, fetch=None):
+    """The standard change-password well-known,
+    fetched WITHOUT following redirects ->
+    {"state": present|redirect|absent|failed,
+    "host", "status", "error"}. For a redirect
+    only the target's HOST is ever surfaced."""
+    fetch = fetch or _as_fetch
+    res = fetch(
+        f"https://{domain}{_PW_CHANGE_PATH}",
+        follow=False)
+    status = res["status"]
+    if status is None:
+        return {"state": "failed", "host": None,
+                "status": None,
+                "error": res["error"]}
+    if 200 <= status < 300:
+        return {"state": "present", "host": None,
+                "status": status, "error": None}
+    if 300 <= status < 400:
+        host = None
+        location = res.get("location")
+        if location:
+            absolute = urllib.parse.urljoin(
+                f"https://{domain}/", location)
+            host = urllib.parse.urlsplit(
+                absolute).hostname
+        return {"state": "redirect", "host": host,
+                "status": status, "error": None}
+    if status in (404, 410):
+        return {"state": "absent", "host": None,
+                "status": status, "error": None}
+    return {"state": "failed", "host": None,
+            "status": status, "error": None}
+
+
+def pwpolicy_candidates(domain,
+                        wayback_fetch=None,
+                        cc_fetch=None):
+    """Candidate registration pages from the
+    archive indexes (metadata only) -> {"state",
+    "candidates", "total"}: URLs whose path
+    matches the published candidate tokens,
+    sorted for determinism, capped at
+    _PW_CANDIDATES_CAP fetches. Both indexes
+    failing is state «failed»."""
+    wayback = (wayback_fetch or
+               _arch_fetch_wayback)(domain)
+    crawl = (cc_fetch or
+             _arch_fetch_commoncrawl)(domain)
+    merged = arch_merge(domain, wayback, crawl)
+    if merged["ok_sources"] == 0:
+        return {"state": "failed",
+                "candidates": [], "total": 0}
+    found = []
+    for url in sorted(merged["urls"]):
+        path = _arch_url_path(url).lower()
+        if _PW_CANDIDATE_RE.search(path):
+            found.append(url)
+    return {"state": "ok",
+            "candidates":
+                found[:_PW_CANDIDATES_CAP],
+            "total": len(found)}
+
+
+def _pw_strip_html(page):
+    """Tags and script/style bodies out, entities
+    unescaped, whitespace collapsed — plain text
+    for the sentence rule."""
+    import html as _html
+    text = re.sub(
+        r"(?is)<(script|style)[^>]*>.*?</\1>",
+        " ", page or "")
+    text = re.sub(r"(?s)<[^>]+>", " ", text)
+    text = _html.unescape(text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def pwpolicy_extract_quotes(page):
+    """The published extraction rule over one
+    page's HTML -> verbatim policy sentences: a
+    sentence contains «password» AND at least one
+    published cue. Each quote is capped at
+    _PW_QUOTE_CHARS_CAP characters, the list at
+    _PW_QUOTES_CAP, duplicates removed."""
+    text = _pw_strip_html(page)
+    quotes = []
+    for chunk in re.split(r"(?<=[.!?])\s+", text):
+        sent = chunk.strip()
+        if len(sent) < 12:
+            continue
+        if "password" not in sent.lower():
+            continue
+        if not any(cue.search(sent)
+                   for cue in _PW_CUES):
+            continue
+        if len(sent) > _PW_QUOTE_CHARS_CAP:
+            sent = sent[:_PW_QUOTE_CHARS_CAP] \
+                .rstrip() + "…"
+        if sent not in quotes:
+            quotes.append(sent)
+        if len(quotes) >= _PW_QUOTES_CAP:
+            break
+    return quotes
+
+
+def pwpolicy_pages_quotes(candidates, fetch=None):
+    """Fetch each candidate page with the polite
+    fetcher (redirects followed); quotes come
+    from 200 bodies only -> {"fetched",
+    "ok_pages", "quotes"}."""
+    fetch = fetch or _as_fetch
+    quotes = []
+    ok_pages = 0
+    for url in candidates:
+        res = fetch(url)
+        if res["status"] == 200 and res["body"]:
+            ok_pages += 1
+            for quote in pwpolicy_extract_quotes(
+                    res["body"]):
+                if quote not in quotes:
+                    quotes.append(quote)
+                if len(quotes) >= _PW_QUOTES_CAP:
+                    break
+    return {"fetched": len(candidates),
+            "ok_pages": ok_pages,
+            "quotes": quotes[:_PW_QUOTES_CAP]}
+
+
+def pwpolicy_collect(text, fetch=None,
+                     wayback_fetch=None,
+                     cc_fetch=None):
+    """The change-password well-known plus the
+    declared-policy extraction for one domain.
+    Raises ValueError (Arabic) for a bad
+    target."""
+    domain = validate_host((text or "").strip())
+    change = pwpolicy_change_password(
+        domain, fetch=fetch)
+    cand = pwpolicy_candidates(
+        domain, wayback_fetch, cc_fetch)
+    pages = {"fetched": 0, "ok_pages": 0,
+             "quotes": []}
+    if cand["state"] == "ok" and cand["candidates"]:
+        pages = pwpolicy_pages_quotes(
+            cand["candidates"], fetch=fetch)
+    return {"domain": domain, "change": change,
+            "candidates": cand, "pages": pages}
+
+
+def _pw_change_lines(change):
+    lines = ["🔁 المسار المعياري لتغيير كلمة "
+             "المرور (/.well-known/"
+             "change-password):"]
+    state = change["state"]
+    if state == "present":
+        lines.append(
+            f"  موجود — يردّ مباشرة "
+            f"(HTTP {change['status']}).")
+    elif state == "redirect":
+        if change["host"]:
+            lines.append(
+                f"  موجود — يعيد التوجيه إلى "
+                f"المضيف: {change['host']} "
+                f"(HTTP {change['status']}؛ "
+                f"يُطبع المضيف فقط، لا مسار "
+                f"الهدف).")
+        else:
+            lines.append(
+                f"  موجود — يعيد التوجيه "
+                f"(HTTP {change['status']}) "
+                f"دون ترويسة وجهة قابلة "
+                f"للقراءة.")
+    elif state == "absent":
+        lines.append(
+            f"  غير موجود "
+            f"(HTTP {change['status']}).")
+    else:
+        if change["status"] is not None:
+            lines.append(
+                f"  تعذّر التحقق "
+                f"(HTTP {change['status']}).")
+        else:
+            lines.append(
+                f"  تعذّر التحقق: خطأ نقل "
+                f"({change['error']}).")
+    return lines
+
+
+def _pw_pages_lines(cand, pages):
+    lines = ["📄 صفحات التسجيل المرشّحة من "
+             "فهرس الأرشيف:"]
+    if cand["state"] == "failed":
+        lines.append(
+            "  تعذّر فهرسا الأرشيف العام الآن — "
+            "لا صفحات مرشّحة، وهذه الساق معلنة "
+            "فاشلة.")
+        return lines
+    if cand["total"] == 0:
+        lines.append(
+            "  لا صفحات تسجيل مرشّحة في فهرس "
+            "الأرشيف (لا مسار يطابق رموز "
+            "الترشيح المنشورة).")
+    else:
+        lines.append(
+            f"  وُجدت {cand['total']} صفحة "
+            f"مرشّحة — فُحصت "
+            f"{pages['fetched']}، وأجابت "
+            f"{pages['ok_pages']} منها "
+            f"بـ200.")
+    if pages["quotes"]:
+        lines.append("  نص كما نشرته المنظمة:")
+        for quote in pages["quotes"]:
+            lines.append(f"  «{quote}»")
+    else:
+        lines.append(
+            "  لا سياسة معلنة قابلة "
+            "للاستخراج — لم تحمل الصفحات "
+            "المفحوصة جملة سياسة تطابق قاعدة "
+            "الاستخراج المنشورة.")
+    return lines
+
+
+def pwpolicy_card_lookup(text, fetch=None,
+                         wayback_fetch=None,
+                         cc_fetch=None):
+    """Declared password-policy card: the
+    standard change-password path plus verbatim
+    policy quotes from the organization's own
+    registration pages. Nothing is stored."""
+    try:
+        res = pwpolicy_collect(
+            text, fetch=fetch,
+            wayback_fetch=wayback_fetch,
+            cc_fetch=cc_fetch)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    lines = [f"📜 سياسة كلمات المرور المعلنة — "
+             f"{res['domain']}", ""]
+    lines.extend(_pw_change_lines(res["change"]))
+    lines.append("")
+    lines.extend(_pw_pages_lines(
+        res["candidates"], res["pages"]))
+    lines.append(
+        "\nالسياسة تُقتبس كما نشرتها المنظمة "
+        "حرفياً — هذه البطاقة لا تعيد صياغة "
+        "سياسة لم تستطع اقتباسها، وقاعدة "
+        "الاستخراج منشورة كما هي في كتالوج "
+        "الأداة. لا يُخزَّن شيء.")
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- v12.92
 # «🔑 تدقيق بيانات OIDC/OAuth وSAML العلنية» (bot
 # v12.92): mega-list stage G2 — a public
@@ -50855,6 +51622,38 @@ def handle_message(msg):
                 "step": "cloudbuckets_await_target"}
             send(chat_id, CLOUDBUCKETS_PROMPT)
         return
+    if text.startswith("/authsurface"):
+        arg = text[len("/authsurface"):].strip()
+        if arg:
+            send(chat_id, "🔎 جارٍ تعداد سطح "
+                          "المصادقة العلني…")
+            try:
+                card = authsurface_card_lookup(arg)
+            except Exception as exc:
+                card = (f"❌ تعذّر إكمال "
+                        f"التعداد: {exc}")
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "authsurface_await_target"}
+            send(chat_id, AUTHSURFACE_PROMPT)
+        return
+    if text.startswith("/pwpolicy"):
+        arg = text[len("/pwpolicy"):].strip()
+        if arg:
+            send(chat_id, "🔎 جارٍ قراءة سياسة "
+                          "كلمات المرور المعلنة…")
+            try:
+                card = pwpolicy_card_lookup(arg)
+            except Exception as exc:
+                card = (f"❌ تعذّر إكمال "
+                        f"القراءة: {exc}")
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "pwpolicy_await_target"}
+            send(chat_id, PWPOLICY_PROMPT)
+        return
     if text.startswith("/authmeta"):
         arg = text[len("/authmeta"):].strip()
         if arg:
@@ -53162,6 +53961,28 @@ def handle_message(msg):
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == \
+            "authsurface_await_target":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ تعداد سطح "
+                      "المصادقة العلني…")
+        try:
+            card = authsurface_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التعداد: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "pwpolicy_await_target":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ قراءة سياسة "
+                      "كلمات المرور المعلنة…")
+        try:
+            card = pwpolicy_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال القراءة: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
             "authmeta_await_target":
         STATE.pop(chat_id, None)
         send(chat_id, "🔎 جارٍ جلب مستندات "
@@ -53663,6 +54484,14 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "authmeta_await_target"}
         send(chat_id, AUTHMETA_PROMPT)
+    elif data == "authsurface_card":
+        STATE[chat_id] = {
+            "step": "authsurface_await_target"}
+        send(chat_id, AUTHSURFACE_PROMPT)
+    elif data == "pwpolicy_card":
+        STATE[chat_id] = {
+            "step": "pwpolicy_await_target"}
+        send(chat_id, PWPOLICY_PROMPT)
     elif data == "apkdiff_card":
         STATE[chat_id] = {"step": "apkdiff_await_old"}
         send(chat_id, APKDIFF_PROMPT_OLD)
