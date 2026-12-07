@@ -423,7 +423,7 @@ class TestHandlers(unittest.TestCase):
             "subs_await_domain")
 
     def test_version_catalog_keyboard(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.99")
+        self.assertEqual(bot.BOT_VERSION, "v12.100")
         self.assertIn("(63) معدّاد النطاقات "
                       "الفرعية السلبي",
                       bot.CATALOG_NOTE)
