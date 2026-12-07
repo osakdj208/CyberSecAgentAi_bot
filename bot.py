@@ -26,6 +26,7 @@ import html.parser
 import http.client
 import ipaddress
 import json
+import math
 import os
 import random
 import re
@@ -57,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.76"
+BOT_VERSION = "v12.77"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1108,6 +1109,50 @@ CATALOG_NOTE = (
     "بتوقّع كامل مرتب — الأقرب انتهاءً "
     "أولاً. والقوائم من التخزين وحده، "
     "وبيانات كل طالب له وحده. "
+    "(71) مدقق الجلسات والكوكيز — الشقيق "
+    "الأقوى لعرض الجلسة في محلّل JWT: بدل "
+    "رمز واحد، ترويسات Set-Cookie الفعلية "
+    "التي يلصقها المستخدم تُدقَّق محلياً "
+    "سطراً سطراً بقواعد معلنة: اسم يُشبه "
+    "جلسة (أنماط أسماء منشورة: sess وauth "
+    "وtoken وsid وphpsessid وأخواتها) بلا "
+    "HttpOnly أو بلا Secure = ملاحظة "
+    "عالية، وSameSite=None بلا Secure = "
+    "عالية، وغياب SameSite = متوسطة، وعمر "
+    "جلسة فوق 30 يوماً (من Max-Age أو "
+    "Expires) = متوسطة، وPath=/ على جلسة "
+    "= خفيفة — واتساع Domain لا يُحكَم "
+    "عليه محلياً فلا يُعلَّق عليه أبداً. "
+    "قيم الكوكيز تُرمى لحظة قراءة الاسم "
+    "ولا تظهر في أي ردّ، ولا اتصال شبكي "
+    "ولا تخزين إطلاقاً — تحليل في "
+    "الذاكرة فقط. "
+    "(72) مقيّم قوة كلمات المرور — الشقيق "
+    "الأقوى لكشف اختراق كلمات المرور: "
+    "بدل سؤال «هل سُرّبت؟» وحده، سؤال "
+    "«ما قوة هذا النمط؟» أولاً: تقدير "
+    "إنتروبيا محلي حتمي بمعادلة معلنة "
+    "(الطول × log2 حجم فئات الأحرف "
+    "الحاضرة: صغيرة 26 وكبيرة 26 وأرقام "
+    "10 وأخرى 50)، ثم خصومات أنماط "
+    "منشورة تُطبع أسبابها في البطاقة: "
+    "قائمة كلمات شائعة مضمّنة من نحو 200 "
+    "كلمة −40 بت، ومسارات لوحة مفاتيح "
+    "وتسلسلات −12 بت للمقطع بحدّ "
+    "مقطعين، وتكرار حرفي ثلاثي −8 بت، "
+    "وتكرار وحدة كاملة −16 بت، وسنة أو "
+    "تاريخ −8 بت، ودرجة 0–4 بعتبات "
+    "معلنة (أقل من 28، ثم 36، ثم 60، ثم "
+    "80 بت). ثم فحص التسريب نفسه بآلية "
+    "/pwned: أول 5 أحرف من بصمة SHA-1 "
+    "فقط تغادر العملية (k-anonymity). "
+    "والقاعدة المعلنة في التوجيه وفي "
+    "رأس البطاقة: لا ترسل كلمة مرور "
+    "حقيقية تستخدمها — أرسل نمطاً "
+    "مشابهاً لها بنفس البنية. وما "
+    "يُرسَل لا يُخزَّن ولا يُسجَّل ولا "
+    "يظهر في أي ردّ إلا مقنّعاً (أول "
+    "حرف + الطول). "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2771,6 +2816,8 @@ MAIN_KB = kb([
     [("🔗 كاشف الروابط", "link_check")],
     [("💬 محلّل الرسائل", "scam_check")],
     [("🔑 كشف اختراق كلمات المرور", "pwned_check")],
+    [("🍪 مدقق الجلسات والكوكيز", "cookies_card"),
+     ("🔐 مقيّم قوة كلمات المرور", "pwcheck_card")],
     [("🔗 فحص حساب تواصل", "social_card")],
     [("🪣 الدلاء السحابية", "buckets_card")],
     [("🐳 أسرار Docker", "docker_card")],
@@ -31930,6 +31977,626 @@ def certwatch_lazy_tick(now=None):
 
     threading.Thread(target=_run, daemon=True).start()
     return True
+
+# ---------------------------------------------------------------- v12.77
+# «مدقق الجلسات والكوكيز + مقيّم قوة كلمات
+# المرور» (bot v12.77): stronger-sibling
+# stage S3 — two LOCAL analyzers standing
+# beside /jwt and /pwned, each a pure
+# function of what the user pastes, each
+# writing NOTHING anywhere:
+#
+# /cookies — the stronger sibling of /jwt's
+# session view: instead of one token's
+# claims, the actual Set-Cookie headers a
+# browser received, graded attribute by
+# attribute against the PUBLISHED rules
+# below. Cookie VALUES are credentials:
+# the parser drops each value the moment
+# the name is read, and no card line ever
+# carries one. Domain breadth cannot be
+# judged locally, so it is never commented
+# on.
+#
+# /pwcheck — the stronger sibling of
+# /pwned: /pwned answers «was it seen in a
+# breach?»; this one first answers «how
+# strong is this PATTERN?» with a
+# deterministic local estimator whose
+# formula and penalties are published in
+# code, card and README, and THEN runs the
+# same /pwned k-anonymity breach check
+# (only the first 5 hex chars of the SHA-1
+# ever leave the process). The standing
+# advisory, printed in the prompt AND the
+# card: never send a real password you
+# use — send a same-shaped pattern
+# instead; the verdict is about the shape.
+# The submitted string is never stored,
+# never logged, and never echoed beyond a
+# masked form (first character + length).
+#
+# HARD RULES (test-enforced): zero storage
+# writes AND zero storage reads on both
+# card paths (adapter spy); /cookies does
+# zero network (poisoned urlopen); the
+# submitted password appears in NO stored
+# row of any table and in no reply beyond
+# the mask.
+
+COOKIES_PROMPT = (
+    "🍪 مدقق الجلسات والكوكيز: الصق سطراً "
+    "أو أكثر من ترويسات Set-Cookie كما "
+    "تظهر في ردّ الخادم (من أدوات المطوّر "
+    "في متصفحك مثلاً) وسأدقّق كل كوكي "
+    "محلياً بقواعد معلنة: أعلام Secure "
+    "وHttpOnly وSameSite والمسار والعمر — "
+    "ملاحظات عالية ومتوسطة وخفيفة لكل "
+    "كوكي، وخلاصة بعدّها.\nقيمة أي كوكي "
+    "لا تظهر في البطاقة ولا تُحفَظ ولا "
+    "تُسجَّل — تستطيع استبدال القيمة بأحرف "
+    "عشوائية قبل اللصق وسيبقى الحكم على "
+    "الأعلام كما هو.")
+PWCHECK_PROMPT = (
+    "🔐 مقيّم قوة كلمات المرور: أرسل نمط "
+    "كلمة مرور وسأقدّر قوته محلياً "
+    "بمعادلة معلنة (الطول × فئات الأحرف − "
+    "خصومات أنماط: قائمة شائعة، مسارات "
+    "لوحة مفاتيح، تكرار، سنوات) وبدرجة "
+    "0–4، ثم أفحص تسريبه بنفس تقنية "
+    "/pwned الآمنة (k-anonymity — أول 5 "
+    "أحرف من البصمة فقط تغادر الجهاز).\n"
+    "⚠️ القاعدة الذهبية: لا ترسل كلمة "
+    "مرور حقيقية تستخدمها — أرسل نمطاً "
+    "مشابهاً لها بنفس البنية (نفس الطول "
+    "والفئات والعادات)، فالحكم على البنية "
+    "يصلك كاملاً دون تعريض كلمتك الفعلية "
+    "لأي سجلّ محادثة.\nما ترسله لا "
+    "يُخزَّن ولا يُسجَّل، ولا يظهر في "
+    "الردّ إلا مقنّعاً (أول حرف + "
+    "الطول).")
+
+_COOKIES_MAX_TEXT = 8000
+_COOKIES_MAX_ITEMS = 20
+_COOKIE_LONG_LIFE_S = 30 * 86400
+
+# Session-like cookie names: the published
+# substring patterns, matched against the
+# lower-cased cookie name.
+_COOKIE_SESSION_PATTERNS = (
+    "phpsessid", "asp.net_sessionid",
+    "jsessionid", "connect.sid", "session",
+    "sess", "auth", "token", "sid", "jwt",
+    "remember",
+)
+
+_COOKIE_MONTHS = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4,
+    "may": 5, "jun": 6, "jul": 7, "aug": 8,
+    "sep": 9, "oct": 10, "nov": 11,
+    "dec": 12}
+
+
+def _cookie_expires_ts(raw):
+    """Best-effort HTTP-date parse -> epoch
+    seconds or None. Extracts the numeric
+    fields from the RFC 1123 / RFC 850 /
+    asctime shapes; an unparseable date
+    returns None and is simply not
+    judged."""
+    if not raw:
+        return None
+    m = re.search(
+        r"(\d{1,2})[ \-]([A-Za-z]{3})[ \-]"
+        r"(\d{2,4})[ T]+(\d{1,2}):(\d{2})"
+        r":(\d{2})", raw)
+    if not m:
+        return None
+    day, mon, year, hh, mm, ss = m.groups()
+    month = _COOKIE_MONTHS.get(mon.lower())
+    if month is None:
+        return None
+    y = int(year)
+    if y < 100:
+        y += 1900 if y >= 70 else 2000
+    try:
+        dt = datetime.datetime(
+            y, month, int(day), int(hh),
+            int(mm), int(ss),
+            tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+    return dt.timestamp()
+
+
+def _cookie_parse(line):
+    """One pasted line -> a cookie record
+    or None. Accepts an optional
+    «Set-Cookie:» prefix, or the bare
+    header value (name=value; attributes).
+    The cookie VALUE is dropped here and
+    never carried further — only the name
+    and the attributes survive."""
+    s = (line or "").strip()
+    if not s:
+        return None
+    if s.lower().startswith("set-cookie:"):
+        s = s[len("set-cookie:"):].strip()
+    parts = [p.strip() for p in s.split(";")]
+    first = parts[0] if parts else ""
+    name = first.split("=", 1)[0].strip()
+    if not name or " " in name or "\t" in name:
+        return None
+    rec = {"name": name, "secure": False,
+           "httponly": False, "samesite": None,
+           "path": None, "domain": None,
+           "max_age": None, "expires_ts": None}
+    for part in parts[1:]:
+        if not part:
+            continue
+        key, eq, val = part.partition("=")
+        k = key.strip().lower()
+        v = val.strip() if eq else ""
+        if k == "secure":
+            rec["secure"] = True
+        elif k == "httponly":
+            rec["httponly"] = True
+        elif k == "samesite":
+            rec["samesite"] = v
+        elif k == "path":
+            rec["path"] = v
+        elif k == "domain":
+            rec["domain"] = v
+        elif k == "max-age":
+            try:
+                rec["max_age"] = int(v)
+            except ValueError:
+                pass
+        elif k == "expires":
+            rec["expires_ts"] = \
+                _cookie_expires_ts(v)
+    return rec
+
+
+def _cookie_session_like(name):
+    low = (name or "").lower()
+    return any(p in low
+               for p in _COOKIE_SESSION_PATTERNS)
+
+
+def _cookie_audit(rec, now):
+    """Grade one parsed cookie against the
+    published rules -> (session_like,
+    [(level, text)]). An empty note list
+    means the cookie is «سليم»."""
+    notes = []
+    sess = _cookie_session_like(rec["name"])
+    ss = (rec["samesite"] or "").strip()
+    ss_low = ss.lower()
+    if sess and not rec["httponly"]:
+        notes.append((
+            "high",
+            "كوكي جلسة بلا HttpOnly — أي "
+            "ثغرة XSS في الموقع تستطيع "
+            "قراءته وسرقة الجلسة"))
+    if sess and not rec["secure"]:
+        notes.append((
+            "high",
+            "كوكي جلسة بلا Secure — قد "
+            "يُرسَل عبر اتصال HTTP مكشوف "
+            "فيُعترَض"))
+    if ss_low == "none" and not rec["secure"]:
+        notes.append((
+            "high",
+            "SameSite=None بلا Secure — "
+            "المتصفحات الحديثة ترفض هذا "
+            "التركيب أصلاً، وإن قُبل في "
+            "سياق آخر فالكوكي مكشوف عبر "
+            "المواقع"))
+    if not ss:
+        notes.append((
+            "med",
+            "لا سمة SameSite معلنة — "
+            "المتصفحات الحديثة تطبّق Lax "
+            "افتراضياً، لكن الإعلان الصريح "
+            "أصحّ ضد CSRF"))
+    elif ss_low not in ("lax", "strict",
+                        "none"):
+        notes.append((
+            "med",
+            f"قيمة SameSite غير معروفة "
+            f"(«{ss[:20]}») — القيم "
+            "المعيارية Lax وStrict وNone"))
+    if sess:
+        life = rec["max_age"]
+        if life is None and \
+                rec["expires_ts"] is not None:
+            life = int(rec["expires_ts"] - now)
+        if rec["path"] == "/":
+            notes.append((
+                "low",
+                "Path=/ — الكوكي يُرسَل لكل "
+                "مسارات النطاق؛ حصر الجلسة "
+                "في مسار أضيق أنظف"))
+        if life is not None and \
+                life > _COOKIE_LONG_LIFE_S:
+            days = life // 86400
+            notes.append((
+                "med",
+                f"عمر طويل لكوكي جلسة "
+                f"(نحو {days} يوماً — فوق "
+                "حدّ الـ30 يوماً المعلن): "
+                "كل يوم إضافي نافذة أطول "
+                "لسرقته؛ الجلسات تُجدَّد "
+                "ولا تُعمَّر"))
+    return sess, notes
+
+
+_COOKIE_LEVEL_EMOJI = {"high": "🔴",
+                       "med": "🟡",
+                       "low": "🔵"}
+
+
+def cookies_card(text, now=None):
+    """The /cookies verdict text: pure
+    local parsing of pasted Set-Cookie
+    lines. No network, no storage, and
+    cookie values never appear."""
+    raw = text or ""
+    if len(raw) > _COOKIES_MAX_TEXT:
+        return (f"❌ اللصق أطول من الحدّ "
+                f"({_COOKIES_MAX_TEXT} حرف) — "
+                "الصق ترويسات Set-Cookie "
+                "وحدها.")
+    if now is None:
+        now = time.time()
+    recs = []
+    bad = 0
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        rec = _cookie_parse(line)
+        if rec is None:
+            bad += 1
+        else:
+            recs.append(rec)
+    if not recs:
+        return (
+            "❌ لم أجد سطر Set-Cookie "
+            "مفهوماً. الصق سطراً كاملاً كما "
+            "يظهر في ترويسات الردّ، مثال:\n"
+            "Set-Cookie: sessionid=...; "
+            "HttpOnly; Secure; SameSite=Lax; "
+            "Path=/\n(القيمة نفسها لا تظهر "
+            "في البطاقة أبداً — تستطيع "
+            "استبدالها بأي حروف قبل اللصق، "
+            "وسيبقى الحكم على الأعلام كما "
+            "هو.)")
+    shown = recs[:_COOKIES_MAX_ITEMS]
+    extra = len(recs) - len(shown)
+    lines = ["🍪 مدقق الجلسات والكوكيز",
+             "تحليل محلي لما لصقتَه — تظهر "
+             "الأسماء والسمات فقط؛ قيم "
+             "الكوكيز لا تُعرَض ولا تُحفَظ "
+             "ولا تُسجَّل أبداً، ولا اتصال "
+             "بأي خادم."]
+    counts = {"high": 0, "med": 0, "low": 0}
+    clean = 0
+    for i, rec in enumerate(shown, 1):
+        sess, notes = _cookie_audit(rec, now)
+        kind = ("يُشبه كوكي جلسة (الاسم "
+                "يطابق أنماط الجلسات "
+                "المعلنة)" if sess
+                else "كوكي عادي")
+        lines.append(
+            f"\n{i}) «{rec['name']}» — {kind}")
+        if not notes:
+            lines.append("   ✅ سليم — كل "
+                         "الأعلام المقيسة "
+                         "صحيحة")
+            clean += 1
+        for level, note in notes:
+            counts[level] += 1
+            lines.append(
+                f"   {_COOKIE_LEVEL_EMOJI[level]} "
+                f"{note}")
+    if extra:
+        lines.append(
+            f"\n…و{extra} كوكي إضافي لم "
+            f"يُحلَّل (الحدّ "
+            f"{_COOKIES_MAX_ITEMS} في اللصقة "
+            "الواحدة).")
+    if bad:
+        lines.append(f"\n({bad} سطر لم "
+                     "يُفهَم كـSet-Cookie "
+                     "وتُجوهل.)")
+    total = len(shown)
+    lines.append(
+        f"\nالخلاصة: من أصل {total} كوكي: "
+        f"{clean} سليم، {total - clean} فيه "
+        f"ملاحظات (🔴 {counts['high']} "
+        f"عالية، 🟡 {counts['med']} "
+        f"متوسطة، 🔵 {counts['low']} "
+        "خفيفة).")
+    lines.append(
+        "قواعد الحكم معلنة: جلسة بلا "
+        "HttpOnly أو بلا Secure = عالية؛ "
+        "SameSite=None بلا Secure = عالية؛ "
+        "غياب SameSite = متوسطة؛ عمر جلسة "
+        "فوق 30 يوماً = متوسطة؛ Path=/ على "
+        "جلسة = خفيفة. واتساع Domain لا "
+        "يُحكَم عليه محلياً فلا يُعلَّق "
+        "عليه.")
+    lines.append(
+        "تنبيه صدق: الحكم على الترويسة "
+        "كما لصقتَها — كوكي «سليم» هنا "
+        "أعلامه صحيحة، ولا يعني أن الجلسة "
+        "نفسها مصمّمة بأمان (عشوائية "
+        "القيمة وطولها لا يُقاسان من "
+        "الترويسة).")
+    return "\n".join(lines)
+
+# The embedded common-password list: the
+# published «most common passwords» family
+# (the rockyou/NordPass top-~200 class) —
+# an exact (case-insensitive) hit is the
+# heaviest published penalty, because these
+# are the first strings every guessing
+# attack tries.
+_PW_COMMON = frozenset("""
+123456 password 12345678 qwerty 123456789 12345 1234 111111
+1234567 dragon 123123 baseball abc123 football monkey letmein
+696969 shadow master 666666 qwertyuiop 123321 mustang
+1234567890 michael 654321 superman 1qaz2wsx 7777777 121212
+000000 qazwsx 123qwe killer trustno1 jordan jennifer zxcvbnm
+asdfgh hunter buster soccer harley batman andrew tigger
+sunshine iloveyou 2000 charlie robert thomas hockey ranger
+daniel starwars 112233 george computer michelle jessica
+pepper 1111 zxcvbn 555555 11111111 131313 freedom 777777
+pass maggie 159753 aaaaaa ginger princess joshua cheese
+amanda summer love ashley 6969 nicole chelsea matthew access
+yankees 987654321 dallas austin thunder taylor matrix hello
+welcome admin login admin123 password1 passw0rd p@ssw0rd
+qwerty123 1q2w3e4r 1q2w3e zaq12wsx qwe123 qweasd asdf
+asdfghjkl zxcvbn 123321123 147258 258369 135790 159357
+102030 123654 77777777 88888888 99999999 123789 456789
+789456 aa123456 abc1234 abcd1234 changeme default guest
+test test123 user root secret flower hannah samantha
+pokemon naruto lol123 liverpool arsenal chelsea computer1
+internet service canada scooter hammer silver golden
+jasmine brandy anthony justin andrea patrick brandon
+benjamin samuel gregory alexander frank raymond dennis
+jerry tyler aaron nathan henry douglas kyle jeremy harold
+keith christian roger gerald carl terry sean arthur
+lawrence jesse dylan bryan juan victor vincent walter
+stargate warrior falcon eagle tiger phoenix wizard ninja
+samurai viking spartan titan thor sunny happy
+""".split())
+
+_PW_KEYBOARD_ROWS = (
+    "qwertyuiop", "asdfghjkl", "zxcvbnm",
+    "1234567890", "!@#$%^&*()")
+
+
+def _pw_keyboard_runs(low):
+    """Count maximal runs of >=4 characters
+    that walk along one keyboard row, in
+    either direction (qwerty…, 1234…,
+    !@#$… and their reverses)."""
+    rows = list(_PW_KEYBOARD_ROWS) + \
+        [r[::-1] for r in _PW_KEYBOARD_ROWS]
+    runs = 0
+    i = 0
+    n = len(low)
+    while i < n:
+        best = 0
+        for size in range(min(n - i, 10), 3,
+                          -1):
+            seg = low[i:i + size]
+            if any(seg in r for r in rows):
+                best = size
+                break
+        if best:
+            runs += 1
+            i += best
+        else:
+            i += 1
+    return runs
+
+
+def _pw_is_periodic(pw):
+    """True when the whole string is an
+    exact repetition of a shorter unit
+    (abcabcabc) — its effective length is
+    the unit's, not the string's."""
+    n = len(pw)
+    for size in range(1, n // 2 + 1):
+        if n % size == 0 and \
+                pw[:size] * (n // size) == pw:
+            return True
+    return False
+
+
+def pw_strength(password):
+    """The deterministic local estimator ->
+    dict(bits, grade, label, raw, pool,
+    length, penalties=[(bits, reason)]).
+    Published formula: raw = floor(length
+    x log2(pool)), where pool sums the
+    sizes of the character classes present
+    (lowercase 26, uppercase 26, digits
+    10, everything else 50); then the
+    published penalties are subtracted
+    (common-list hit -40; each keyboard
+    walk -12, at most two counted;
+    a 3+ repeated character -8; a fully
+    periodic string -16; a year/date
+    pattern -8). Bits never go below 0.
+    Grades by published thresholds:
+    <28 -> 0, 28-35 -> 1, 36-59 -> 2,
+    60-79 -> 3, >=80 -> 4."""
+    pw = password or ""
+    n = len(pw)
+    has_lo = any("a" <= c <= "z" for c in pw)
+    has_up = any("A" <= c <= "Z" for c in pw)
+    has_di = any("0" <= c <= "9" for c in pw)
+    has_ot = any(
+        not ("a" <= c <= "z" or
+             "A" <= c <= "Z" or
+             "0" <= c <= "9") for c in pw)
+    pool = ((26 if has_lo else 0) +
+            (26 if has_up else 0) +
+            (10 if has_di else 0) +
+            (50 if has_ot else 0))
+    raw = int(n * math.log2(pool)) if pool \
+        else 0
+    penalties = []
+    low = pw.lower()
+    if low in _PW_COMMON:
+        penalties.append((
+            40,
+            "الكلمة نفسها موجودة في قائمة "
+            "كلمات المرور الشائعة المنشورة "
+            "المضمّنة — أول ما يُجرَّب في "
+            "أي هجوم تخمين (-40 بت)"))
+    runs = _pw_keyboard_runs(low)
+    if runs:
+        pen = 12 * min(runs, 2)
+        penalties.append((
+            pen,
+            f"مسار لوحة مفاتيح/تسلسل "
+            f"({runs} مقطع من 4 أحرف فأكثر "
+            "— مثل qwerty أو 1234): أنماط "
+            f"تُخمَّن آلياً (-{pen} بت)"))
+    if re.search(r"(.)\1\1", pw):
+        penalties.append((
+            8,
+            "حرف مكرّر 3 مرات متتالية أو "
+            "أكثر — التكرار يُسقط "
+            "العشوائية (-8 بت)"))
+    if _pw_is_periodic(pw):
+        penalties.append((
+            16,
+            "الكلمة تكرار كامل لوحدة أقصر "
+            "منها — طولها الفعّال هو طول "
+            "الوحدة لا طول السلسلة "
+            "(-16 بت)"))
+    if re.search(r"(?:19|20)\d\d", pw):
+        penalties.append((
+            8,
+            "تحمل سنة/تاريخاً (1900–2099) "
+            "— السنوات أول ما يُجرَّب مع "
+            "الكلمات والأسماء (-8 بت)"))
+    bits = max(0, raw - sum(
+        p for p, _t in penalties))
+    if bits < 28:
+        grade, label = 0, "🔴 ضعيفة جداً"
+    elif bits < 36:
+        grade, label = 1, "🟠 ضعيفة"
+    elif bits < 60:
+        grade, label = 2, "🟡 متوسطة"
+    elif bits < 80:
+        grade, label = 3, "🟢 قوية"
+    else:
+        grade, label = 4, "🏆 ممتازة"
+    return {"bits": bits, "grade": grade,
+            "label": label, "raw": raw,
+            "pool": pool, "length": n,
+            "penalties": penalties}
+
+
+def _pw_mask(pw):
+    """The only form in which a submitted
+    password may ever be echoed: first
+    character + fixed bullets. A 1-char
+    input shows no character at all."""
+    if len(pw) <= 1:
+        return "•"
+    return pw[0] + "••••"
+
+
+def pwcheck_card(password, fetch=None):
+    """The /pwcheck verdict text: the
+    local strength estimate, then the
+    /pwned k-anonymity breach check (only
+    the SHA-1 prefix ever leaves the
+    process). The password is never
+    stored, logged, or echoed beyond the
+    masked form."""
+    pw = password or ""
+    if not pw.strip():
+        return "❌ أرسل نمط كلمة مرور " \
+               "واحداً للفحص."
+    if len(pw) > _PWNED_MAX_PASSWORD:
+        return (f"❌ أطول من حدّ الفحص "
+                f"({_PWNED_MAX_PASSWORD} "
+                "حرف) — أرسل نمطاً واحداً.")
+    st = pw_strength(pw)
+    lines = [
+        "🔐 مقيّم قوة كلمات المرور",
+        "⚠️ تذكير القاعدة: لا ترسل كلمة "
+        "مرور حقيقية تستخدمها — أرسل نمطاً "
+        "مشابهاً لها بنفس البنية؛ الحكم "
+        "هنا على البنية لا على الكلمة "
+        "نفسها.",
+        f"المعاينة المقنّعة: "
+        f"{_pw_mask(pw)} ({len(pw)} "
+        "حرفاً)",
+        f"\nالقوة التقديرية: نحو "
+        f"{st['bits']} بت إنتروبيا — "
+        f"الدرجة {st['grade']}/4 "
+        f"({st['label']})",
+        "كيف حُسبت (معادلة معلنة): "
+        f"الطول {len(pw)} × log2(حجم "
+        f"فئات الأحرف {st['pool']}) = "
+        f"{st['raw']} بت قبل الخصومات."]
+    if st["penalties"]:
+        lines.append("لماذا خُصم:")
+        for _pen, why in st["penalties"]:
+            lines.append(f"  • {why}")
+    else:
+        lines.append(
+            "لماذا بلا خصم: لا أنماط "
+            "مخفِّضة مرصودة (لا قائمة "
+            "شائعة، لا مسارات لوحة مفاتيح، "
+            "لا تكرار، لا سنة).")
+    try:
+        res = pwned_check(pw, fetch=fetch)
+    except Exception:
+        res = None
+    lines.append("\n🔑 فحص التسريب (آلية "
+                 "/pwned نفسها — "
+                 "k-anonymity):")
+    if res is None:
+        lines.append(
+            "تعذّر الوصول إلى قاعدة Have "
+            "I Been Pwned الآن — لا حكم "
+            "تسريب هذه المرة، ودرجة القوة "
+            "أعلاه قائمة بذاتها.")
+    elif res["found"]:
+        lines.append(
+            f"⚠️ ما أرسلتَه ظهر ببصمته "
+            f"{res['count']:,} مرة في "
+            "تسريبات موثّقة تجمعها القاعدة "
+            "— إن كانت كلمتك الحقيقية "
+            "تشبه هذا النمط فغيّرها فوراً "
+            "في كل حساب.")
+    else:
+        lines.append(
+            "✅ لم يظهر في قاعدة التسريبات "
+            "المعروفة حتى الآن — غياب "
+            "البصمة من القاعدة ليس شهادة "
+            "قوة؛ درجة البنية أعلاه هي "
+            "الحكم الأول.")
+    lines.append(
+        "\nالخصوصية: ما أرسلتَه حُلّل في "
+        "الذاكرة فقط — لم يُخزَّن ولم "
+        "يُسجَّل، ولم يغادر الجهاز منه "
+        "إلا أول 5 أحرف من بصمة SHA-1 "
+        "لفحص التسريب.")
+    lines.append("🗑️ احذف رسالتك من "
+                 "المحادثة الآن.")
+    return "\n".join(lines)
 # ---------------------------------------------------------------- v12.70
 # «أرشيف الروابط وأشباحه» (bot v12.70):
 # stage T2 of the students' 100-tool table
@@ -37555,6 +38222,14 @@ def handle_message(msg):
         STATE[chat_id] = {"step": "scam_await_text"}
         send(chat_id, SCAM_PROMPT)
         return
+    if text.startswith("/cookies"):
+        STATE[chat_id] = {"step": "cookies_await_headers"}
+        send(chat_id, COOKIES_PROMPT)
+        return
+    if text.startswith("/pwcheck"):
+        STATE[chat_id] = {"step": "pwcheck_await_password"}
+        send(chat_id, PWCHECK_PROMPT)
+        return
     if text.startswith("/pwned"):
         STATE[chat_id] = {"step": "pwned_await_password"}
         send(chat_id, PWNED_PROMPT)
@@ -38536,6 +39211,28 @@ def handle_message(msg):
             card = scam_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال التحليل: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "cookies_await_headers":
+        STATE.pop(chat_id, None)
+        try:
+            card = cookies_card(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التحليل: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "pwcheck_await_password":
+        STATE.pop(chat_id, None)
+        # The text goes ONLY to pwcheck_card;
+        # no ack, log line or error path in
+        # this flow ever includes it (the
+        # /pwned discipline).
+        try:
+            card = pwcheck_card(text)
+        except Exception:
+            card = ("❌ تعذّر إكمال الفحص.\n"
+                    "🗑️ احذف رسالتك من "
+                    "المحادثة الآن.")
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "pwned_await_password":
@@ -39946,6 +40643,12 @@ def handle_callback(cb):
     elif data == "pwned_check":
         STATE[chat_id] = {"step": "pwned_await_password"}
         send(chat_id, PWNED_PROMPT)
+    elif data == "cookies_card":
+        STATE[chat_id] = {"step": "cookies_await_headers"}
+        send(chat_id, COOKIES_PROMPT)
+    elif data == "pwcheck_card":
+        STATE[chat_id] = {"step": "pwcheck_await_password"}
+        send(chat_id, PWCHECK_PROMPT)
     elif data == "social_card":
         STATE[chat_id] = {"step": "social_await_url"}
         send(chat_id, SOCIAL_PROMPT)
