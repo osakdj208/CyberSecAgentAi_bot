@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.98"
+BOT_VERSION = "v12.99"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -648,18 +648,39 @@ CATALOG_NOTE = (
     "إضافيان: بلاغات الدرع المعلّقة وكل نطاقات "
     "الرادار. "
     "(53) فحص حساب تواصل: بطاقة بصمة تسرّب علنية "
-    "لحساب تواصل من رابطه العام وحده — هوية مؤكدة "
-    "من المنصة حيث تجيب واجهاتها العلنية (TikTok "
-    "وX وInstagram وFacebook عبر oEmbed بلا أي "
-    "رمز، وTelegram من صفحة معاينته)، وجهات اتصال "
-    "معلنة في الوصف العام مقنّعة، وبريد الحساب في "
-    "قاعدة XposedOrNot على مضيفها الحي، واسم "
-    "المستخدم في مصادر التسرّب القائمة، وكل رجل "
-    "تعذّرت تُسمّى في البطاقة (YouTube وSnapchat "
-    "أُعلنا مغلقَي التحقق المباشر بالقياس). لا "
-    "دخول ولا تفاعل ولا تخزين، والبطاقة تفتح "
-    "بالحقيقة: الرابط وحده لا يكشف كلمة المرور "
-    "قط، ولكلمة المرور ذاتها إحالة إلى /pwned. "
+    "لحساب تواصل من رابطه العام وحده — ثلاث "
+    "عشرة منصة مقاسة بواجهات علنية (TikTok وX "
+    "وInstagram وFacebook عبر oEmbed بلا أي "
+    "رمز، وTelegram من صفحة معاينته، وYouTube "
+    "من حالة صفحة القناة، وGitHub وBluesky "
+    "وMastodon وRoblox من واجهاتها العلنية "
+    "الرسمية، وTwitch وSteam من عناوين "
+    "صفحاتهما العامة، ودعوات Discord من واجهة "
+    "الدعوات)، وإحدى عشرة منصة تُقبَل روابطها "
+    "وتُعلَن في البطاقة بلا قياس علني "
+    "بأسبابها المقاسة (LinkedIn وThreads "
+    "وMedium وPinterest وVK وTumblr وPatreon "
+    "وQuora وVimeo وReddit وSnapchat). وسبع "
+    "ميزات مدمجة في البطاقة نفسها: جهات اتصال "
+    "معلنة في الوصف مقنّعة، وروابط وصف "
+    "مفحوصة بأعلام /link الثابتة، وبصمة الاسم "
+    "عبر المنصات، وأسماء مشابهة على نفس "
+    "المنصة من متغيّرات منشورة، وعمر الحساب "
+    "حيث تنشر المنصة تاريخ إنشائه، و«هكذا "
+    "يراك الغرباء» من الحقول العلنية نفسها "
+    "بقناع البريد والهاتف، ودرجة تعرّض /100 "
+    "بقواعد مطبوعة من الأرجل المكتملة فقط "
+    "موسومة جزئية متى تعذّرت رجل مسجّلة، "
+    "وساق هاتف/واتساب عبر بطاقة الهاتف "
+    "بصدقها المقاس (صفحة wa.me متطابقة "
+    "للمسجّل وغير المسجّل فلا تؤكد حساباً). "
+    "وبريد الحساب في قاعدة XposedOrNot على "
+    "مضيفها الحي، واسم المستخدم في مصادر "
+    "التسرّب القائمة، وكل رجل تعذّرت تُسمّى "
+    "في البطاقة. لا دخول ولا تفاعل ولا "
+    "تخزين، والبطاقة تفتح بالحقيقة: الرابط "
+    "وحده لا يكشف كلمة المرور قط، ولكلمة "
+    "المرور ذاتها إحالة إلى /pwned. "
     "(54) رادار أصول البرامج — للطالب الصياد: "
     "تسجيل حتى 5 برامج مكافآت لكل طالب (حتى 10 "
     "جذور نطاق لكل برنامج) ومراقبة سجلّات "
@@ -26664,6 +26685,10 @@ def status_card(user_id):
 # shown MASKED (first 2 chars + … + @domain), phone
 # numbers are reported as presence only.
 
+# v12.99 expansion: the measured platform legs
+# live below the original identity function, and
+# the seven merged features in the «توسيع فحص
+# حساب تواصل» block after social_email_card.
 _SOCIAL_TIMEOUT = 15
 _SOCIAL_MAX_TEXT = 300000
 _SOCIAL_MAX_BREACH_NAMES = 15
@@ -26680,7 +26705,15 @@ _SOCIAL_LABELS = {
     "instagram": "Instagram", "facebook": "Facebook",
     "x": "X (Twitter)", "tiktok": "TikTok",
     "telegram": "Telegram", "youtube": "YouTube",
-    "snapchat": "Snapchat",
+    "snapchat": "Snapchat", "github": "GitHub",
+    "bluesky": "Bluesky", "roblox": "Roblox",
+    "mastodon": "Mastodon", "twitch": "Twitch",
+    "steam": "Steam", "discord": "Discord (دعوة)",
+    "linkedin": "LinkedIn", "threads": "Threads",
+    "medium": "Medium", "pinterest": "Pinterest",
+    "vk": "VK", "tumblr": "Tumblr",
+    "patreon": "Patreon", "quora": "Quora",
+    "vimeo": "Vimeo", "reddit": "Reddit",
 }
 _SOCIAL_HOSTS = {
     "instagram.com": "instagram",
@@ -26690,6 +26723,24 @@ _SOCIAL_HOSTS = {
     "t.me": "telegram",
     "youtube.com": "youtube",
     "snapchat.com": "snapchat",
+    "github.com": "github",
+    "bsky.app": "bluesky",
+    "roblox.com": "roblox",
+    "twitch.tv": "twitch",
+    "steamcommunity.com": "steam",
+    "discord.com": "discord",
+    "discord.gg": "discord",
+    "linkedin.com": "linkedin",
+    "threads.net": "threads",
+    "threads.com": "threads",
+    "medium.com": "medium",
+    "pinterest.com": "pinterest",
+    "vk.com": "vk",
+    "tumblr.com": "tumblr",
+    "patreon.com": "patreon",
+    "quora.com": "quora",
+    "vimeo.com": "vimeo",
+    "reddit.com": "reddit",
 }
 _SOCIAL_RESERVED = {
     "instagram": {"p", "reel", "reels", "stories",
@@ -26712,6 +26763,41 @@ _SOCIAL_RESERVED = {
                  "memories", "support", "legal"},
     "tiktok": {"discover", "upload", "live", "music",
                "tag", "effect", "safety", "legal"},
+    "github": {"settings", "login", "signup",
+               "explore", "features", "pricing",
+               "marketplace", "notifications",
+               "search", "topics", "collections",
+               "events", "sponsors", "about", "orgs",
+               "users", "site", "security",
+               "enterprise", "team", "pulls", "issues",
+               "new", "join", "blog", "contact",
+               "developer", "status", "gist"},
+    "twitch": {"directory", "settings", "login",
+               "signup", "jobs", "turbo", "prime",
+               "store", "subscriptions", "inventory",
+               "wallet", "friends", "messages",
+               "dashboard", "moderator", "popout",
+               "embed", "p", "search", "team",
+               "legal", "privacy", "terms", "drops"},
+    "pinterest": {"ideas", "search", "today",
+                  "settings", "login", "signup",
+                  "about", "business", "create",
+                  "topics"},
+    "vimeo": {"watch", "about", "features", "login",
+              "join", "upload", "search",
+              "categories", "channels", "groups",
+              "ondemand", "blog", "help", "settings"},
+    "vk": {"feed", "im", "friends", "groups",
+           "photos", "videos", "music", "market",
+           "settings", "login", "join", "about",
+           "search", "apps", "dev", "support"},
+    "tumblr": {"explore", "search", "settings",
+               "login", "register", "about",
+               "dashboard", "inbox", "likes",
+               "following", "blog", "press", "jobs"},
+    "patreon": {"login", "signup", "join", "about",
+                "explore", "search", "press",
+                "careers", "create", "c"},
 }
 _SOCIAL_HANDLE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _SOCIAL_EMAIL_RE = re.compile(
@@ -26747,17 +26833,33 @@ def social_parse(text):
     except Exception:
         return None
     host = (parts.hostname or "").lower()
-    for prefix in ("www.", "m.", "mobile."):
+    for prefix in ("www.", "m.", "mobile.", "old."):
         if host.startswith(prefix):
             host = host[len(prefix):]
             break
     platform = _SOCIAL_HOSTS.get(host)
+    instance = None
+    if not platform and host.endswith(".tumblr.com"):
+        platform = "tumblr"
     if not platform:
-        return None
+        segs0 = [s for s in parts.path.split("/") if s]
+        if len(segs0) == 1 and segs0[0].startswith("@") \
+                and "." in host:
+            # any fediverse host serving /@<name> is
+            # measured through the Mastodon API on
+            # that very instance
+            platform = "mastodon"
+            instance = host
+        else:
+            return None
     segs = [s for s in parts.path.split("/") if s]
     query = urllib.parse.parse_qs(parts.query)
     handle = None
-    if platform == "facebook" and segs == ["profile.php"]:
+    searchable = None  # None = the default rule below
+    if platform == "tumblr" and host.endswith(
+            ".tumblr.com"):
+        handle = host[: -len(".tumblr.com")]
+    elif platform == "facebook" and segs == ["profile.php"]:
         ids = query.get("id") or []
         if ids and ids[0].isdigit():
             handle = ids[0]
@@ -26777,7 +26879,50 @@ def social_parse(text):
             handle = segs[1]
         elif segs:
             handle = segs[0]
-    else:  # instagram, facebook name, x
+    elif platform == "bluesky":
+        if len(segs) >= 2 and segs[0] == "profile":
+            handle = segs[1]
+    elif platform == "roblox":
+        if len(segs) >= 2 and segs[0] == "users" \
+                and segs[1].isdigit():
+            handle = segs[1]
+            searchable = False
+    elif platform == "steam":
+        if len(segs) >= 2 and segs[0] == "id":
+            handle = segs[1]
+        elif len(segs) >= 2 and segs[0] == "profiles" \
+                and segs[1].isdigit():
+            handle = segs[1]
+            searchable = False
+    elif platform == "discord":
+        if host == "discord.gg" and segs:
+            handle = segs[0]
+            searchable = False
+        elif len(segs) >= 2 and segs[0] == "invite":
+            handle = segs[1]
+            searchable = False
+    elif platform == "linkedin":
+        if len(segs) >= 2 and segs[0] == "in":
+            handle = segs[1]
+    elif platform in ("threads", "medium"):
+        if segs and segs[0].startswith("@"):
+            handle = segs[0][1:]
+    elif platform == "patreon":
+        if len(segs) >= 2 and segs[0] == "c":
+            handle = segs[1]
+        elif segs:
+            handle = segs[0]
+    elif platform == "quora":
+        if len(segs) >= 2 and segs[0] == "profile":
+            handle = segs[1]
+    elif platform == "reddit":
+        if len(segs) >= 2 and segs[0] in ("user", "u"):
+            handle = segs[1]
+    elif platform == "mastodon":
+        if segs and segs[0].startswith("@"):
+            handle = segs[0][1:]
+    else:  # instagram, facebook name, x, github,
+        # twitch, pinterest, vk, vimeo, tumblr path
         if segs:
             handle = segs[0]
     if not handle:
@@ -26787,12 +26932,19 @@ def social_parse(text):
         return None
     if not _SOCIAL_HANDLE_RE.match(handle):
         return None
-    url = social_profile_url(platform, handle)
-    searchable = not (
-        platform == "facebook" and handle.isdigit())
-    return {"platform": platform, "handle": handle,
-            "url": url, "label": _SOCIAL_LABELS[platform],
-            "searchable": searchable}
+    if platform == "mastodon":
+        url = f"https://{instance or host}/@{handle}"
+    else:
+        url = social_profile_url(platform, handle)
+    if searchable is None:
+        searchable = not (
+            platform == "facebook" and handle.isdigit())
+    out = {"platform": platform, "handle": handle,
+           "url": url, "label": _SOCIAL_LABELS[platform],
+           "searchable": searchable}
+    if instance:
+        out["instance"] = instance
+    return out
 
 
 def social_profile_url(platform, handle):
@@ -26819,6 +26971,46 @@ def social_profile_url(platform, handle):
         return f"https://www.youtube.com/@{handle}"
     if platform == "snapchat":
         return f"https://www.snapchat.com/add/{handle}"
+    if platform == "github":
+        return f"https://github.com/{handle}"
+    if platform == "bluesky":
+        return f"https://bsky.app/profile/{handle}"
+    if platform == "twitch":
+        return f"https://www.twitch.tv/{handle}"
+    if platform == "steam":
+        if handle.isdigit():
+            return ("https://steamcommunity.com/"
+                    f"profiles/{handle}")
+        return ("https://steamcommunity.com/id/"
+                f"{handle}")
+    if platform == "roblox":
+        return ("https://www.roblox.com/users/"
+                f"{handle}/profile")
+    if platform == "discord":
+        return f"https://discord.gg/{handle}"
+    if platform == "linkedin":
+        return ("https://www.linkedin.com/in/"
+                f"{handle}")
+    if platform == "threads":
+        return f"https://www.threads.net/@{handle}"
+    if platform == "medium":
+        return f"https://medium.com/@{handle}"
+    if platform == "pinterest":
+        return f"https://www.pinterest.com/{handle}"
+    if platform == "vk":
+        return f"https://vk.com/{handle}"
+    if platform == "tumblr":
+        return f"https://www.tumblr.com/{handle}"
+    if platform == "patreon":
+        return f"https://www.patreon.com/{handle}"
+    if platform == "quora":
+        return ("https://www.quora.com/profile/"
+                f"{handle}")
+    if platform == "vimeo":
+        return f"https://vimeo.com/{handle}"
+    if platform == "reddit":
+        return ("https://www.reddit.com/user/"
+                f"{handle}")
     return handle
 
 
@@ -26848,7 +27040,7 @@ def _social_json(body):
     return data if isinstance(data, dict) else None
 
 
-def social_identity(parsed, fetch=None):
+def _social_identity_legacy(parsed, fetch=None):
     """Existence/display-name leg -> {state, name,
     texts}: state is found / not_found / unknown
     (unknown = the leg could not measure, incl. the
@@ -26857,7 +27049,7 @@ def social_identity(parsed, fetch=None):
     fetch = fetch or _social_fetch
     platform = parsed["platform"]
     handle = parsed["handle"]
-    if platform in ("youtube", "snapchat"):
+    if platform == "snapchat":
         return {"state": "unknown", "name": None,
                 "texts": []}
     if platform == "telegram":
@@ -26919,6 +27111,401 @@ def social_identity(parsed, fetch=None):
                 "texts": []}
     return {"state": "unknown", "name": None,
             "texts": []}
+
+
+# ------------------------------------------------ v12.99 legs
+# Platform table as MEASURED from the build egress
+# on 2026-12-07 (the 2026-12-02 batch, re-probed):
+#  * GitHub — WIRED: api.github.com/users/<name>
+#    answers 200 with the full public profile
+#    (name, bio, blog, counts, created_at); 404
+#    {"message":"Not Found"} for a missing user.
+#  * Bluesky — WIRED: public.api.bsky.app
+#    getProfile answers 200 (displayName,
+#    description, counts, createdAt); HTTP 400
+#    InvalidRequest "Profile not found" when
+#    missing.
+#  * Roblox — WIRED by numeric ID (its profile
+#    URLs carry the ID): users.roblox.com/v1/
+#    users/<id> answers 200 (displayName,
+#    description, created, isBanned); 404 code 3
+#    when the ID is invalid.
+#  * Mastodon — WIRED per instance:
+#    https://<instance>/api/v1/accounts/lookup
+#    answers 200 (display_name, note HTML, fields
+#    with hrefs, counts, created_at); 404 when
+#    the account is not on that instance.
+#  * Twitch — WIRED: the channel page carries
+#    og:title "<name> - Twitch" for a real
+#    channel and NO og:title at all for a
+#    missing one (both HTTP 200).
+#  * Steam — WIRED with a throttle caveat:
+#    og:title "Steam Community :: <name>" for a
+#    real profile, ":: Error" for a missing one;
+#    the build egress itself was rate-limited
+#    (429) on re-probe, so a 429 measures as
+#    unknown and is declared, never guessed.
+#  * YouTube — WIRED at last, by page status:
+#    the channel page answers 200 for a real
+#    @handle / channel ID and 404 for a missing
+#    one (oEmbed still answers 404 for BOTH —
+#    it serves videos only, so it stays unused).
+#    The fetched page is a JS shell with no
+#    usable title, so the leg proves existence
+#    only and says so.
+#  * Discord — WIRED for invite links (the only
+#    public Discord object a link can name):
+#    discord.com/api/v10/invites/<code> answers
+#    200 with guild/channel/counts/expires_at;
+#    404 code 10006 for an unknown/expired one.
+#  * DECLARED, never silently absent (parsed,
+#    named in the card with the measured reason):
+#    LinkedIn, Threads, Medium, Pinterest, VK,
+#    Tumblr, Patreon, Quora, Vimeo, Reddit and
+#    Snapchat — see _SOCIAL_CLOSED_REASONS.
+
+_SOCIAL_CLOSED_REASONS = {
+    "linkedin": "جدار تسجيل دخول (999 عند القياس)",
+    "threads": "لا بيانات علنية قابلة للقياس",
+    "medium": "لا بيانات علنية قابلة للقياس",
+    "pinterest": "لا بيانات علنية قابلة للقياس",
+    "vk": "لا بيانات علنية قابلة للقياس",
+    "tumblr": "لا بيانات علنية قابلة للقياس",
+    "patreon": "لا بيانات علنية قابلة للقياس",
+    "quora": "حظر آلي عند القياس (403)",
+    "vimeo": "عنوان عام لا يميّز الموجود من الغائب",
+    "reddit": "حظر آلي من بيئات القياس (403)",
+    "snapchat": "مسار /add يردّ 404 للموجود "
+                "والغائب معاً",
+}
+_SOCIAL_HREF_RE = re.compile(r'href="([^"]+)"')
+
+
+def _social_empty_profile():
+    return {"bio": None, "links": [], "created": None,
+            "counts": [], "banned": False, "extra": []}
+
+
+def _social_profile_result(state, name=None, texts=(),
+                           profile=None):
+    return {"state": state, "name": name,
+            "texts": [t for t in texts if t],
+            "profile": profile
+            or _social_empty_profile()}
+
+
+def _social_strip_html(text):
+    """HTML -> plain text (tags dropped, entities
+    unescaped, whitespace collapsed)."""
+    text = re.sub(r"<[^>]+>", " ", text or "")
+    return re.sub(r"\s+", " ",
+                  html.unescape(text)).strip()
+
+
+def _social_counts(data, pairs):
+    out = []
+    for key, label in pairs:
+        val = data.get(key)
+        if isinstance(val, int):
+            out.append((label, val))
+    return out
+
+
+def _social_identity_github(parsed, fetch):
+    handle = parsed["handle"]
+    try:
+        status, body = fetch(
+            f"https://api.github.com/users/{handle}")
+    except Exception:
+        return _social_profile_result("unknown")
+    data = _social_json(body)
+    if status == 200 and data is not None:
+        profile = _social_empty_profile()
+        profile["bio"] = data.get("bio") or None
+        blog = str(data.get("blog") or "").strip()
+        if blog:
+            profile["links"] = [blog]
+        profile["created"] = data.get("created_at")
+        profile["counts"] = _social_counts(data, (
+            ("followers", "متابِعون"),
+            ("following", "يتابع"),
+            ("public_repos", "مستودع عام")))
+        tw = data.get("twitter_username")
+        if tw:
+            profile["extra"].append(
+                f"حساب X مرتبط معلن في الملف: @{tw}")
+        return _social_profile_result(
+            "found",
+            name=(data.get("name")
+                  or data.get("login") or None),
+            texts=[profile["bio"], blog],
+            profile=profile)
+    if status == 404:
+        return _social_profile_result("not_found")
+    return _social_profile_result("unknown")
+
+
+def _social_identity_bluesky(parsed, fetch):
+    handle = parsed["handle"]
+    url = ("https://public.api.bsky.app/xrpc/"
+           "app.bsky.actor.getProfile?actor="
+           + urllib.parse.quote(handle, safe=""))
+    try:
+        status, body = fetch(url)
+    except Exception:
+        return _social_profile_result("unknown")
+    data = _social_json(body)
+    if status == 200 and data is not None:
+        profile = _social_empty_profile()
+        profile["bio"] = data.get("description") or None
+        profile["created"] = data.get("createdAt")
+        profile["counts"] = _social_counts(data, (
+            ("followersCount", "متابِعون"),
+            ("followsCount", "يتابع"),
+            ("postsCount", "منشور")))
+        return _social_profile_result(
+            "found",
+            name=data.get("displayName") or None,
+            texts=[profile["bio"]], profile=profile)
+    if status == 400 and data is not None \
+            and data.get("error") == "InvalidRequest":
+        return _social_profile_result("not_found")
+    return _social_profile_result("unknown")
+
+
+def _social_identity_roblox(parsed, fetch):
+    handle = parsed["handle"]
+    try:
+        status, body = fetch(
+            "https://users.roblox.com/v1/users/"
+            f"{handle}")
+    except Exception:
+        return _social_profile_result("unknown")
+    data = _social_json(body)
+    if status == 200 and data is not None:
+        profile = _social_empty_profile()
+        profile["bio"] = data.get("description") or None
+        profile["created"] = data.get("created")
+        profile["banned"] = bool(data.get("isBanned"))
+        return _social_profile_result(
+            "found",
+            name=(data.get("displayName")
+                  or data.get("name") or None),
+            texts=[profile["bio"]], profile=profile)
+    if status == 404:
+        return _social_profile_result("not_found")
+    return _social_profile_result("unknown")
+
+
+def _social_identity_mastodon(parsed, fetch):
+    handle = parsed["handle"]
+    instance = parsed.get("instance") or "mastodon.social"
+    url = (f"https://{instance}/api/v1/accounts/lookup"
+           "?acct=" + urllib.parse.quote(handle,
+                                         safe=""))
+    try:
+        status, body = fetch(url)
+    except Exception:
+        return _social_profile_result("unknown")
+    data = _social_json(body)
+    if status == 200 and data is not None:
+        profile = _social_empty_profile()
+        note_html = data.get("note") or ""
+        note = _social_strip_html(note_html)
+        profile["bio"] = note or None
+        links = []
+
+        def harvest(raw):
+            # href targets AND bare URLs in the text
+            for u in _SOCIAL_HREF_RE.findall(raw) \
+                    + re.findall(
+                        r"https?://[^\s<>\"'\)\]]+",
+                        raw):
+                if u not in links:
+                    links.append(u)
+
+        harvest(note_html)
+        texts = [note] if note else []
+        for field in data.get("fields") or []:
+            if not isinstance(field, dict):
+                continue
+            value = str(field.get("value") or "")
+            harvest(value)
+            plain = _social_strip_html(value)
+            if plain:
+                texts.append(plain)
+        profile["links"] = links
+        profile["created"] = data.get("created_at")
+        profile["counts"] = _social_counts(data, (
+            ("followers_count", "متابِعون"),
+            ("following_count", "يتابع"),
+            ("statuses_count", "منشور")))
+        return _social_profile_result(
+            "found",
+            name=data.get("display_name") or None,
+            texts=texts, profile=profile)
+    if status == 404:
+        return _social_profile_result("not_found")
+    return _social_profile_result("unknown")
+
+
+def _social_identity_twitch(parsed, fetch):
+    handle = parsed["handle"]
+    try:
+        status, body = fetch(
+            f"https://www.twitch.tv/{handle}")
+    except Exception:
+        return _social_profile_result("unknown")
+    if status != 200:
+        return _social_profile_result("unknown")
+    m = _SOCIAL_OG_TITLE_RE.search(body)
+    if not m or not m.group(1).strip():
+        return _social_profile_result("not_found")
+    name = m.group(1).strip()
+    if name.endswith(" - Twitch"):
+        name = name[: -len(" - Twitch")]
+    texts = []
+    d = _SOCIAL_OG_DESC_RE.search(body)
+    if d and d.group(1).strip():
+        texts.append(d.group(1))
+    profile = _social_empty_profile()
+    if texts:
+        profile["bio"] = texts[0]
+    return _social_profile_result(
+        "found", name=name or None, texts=texts,
+        profile=profile)
+
+
+def _social_identity_steam(parsed, fetch):
+    try:
+        status, body = fetch(parsed["url"])
+    except Exception:
+        return _social_profile_result("unknown")
+    if status != 200:
+        return _social_profile_result("unknown")
+    m = _SOCIAL_OG_TITLE_RE.search(body)
+    if not m:
+        return _social_profile_result("unknown")
+    title = m.group(1).strip()
+    if title.endswith(":: Error"):
+        return _social_profile_result("not_found")
+    prefix = "Steam Community :: "
+    if not title.startswith(prefix):
+        return _social_profile_result("unknown")
+    name = title[len(prefix):].strip()
+    texts = []
+    d = _SOCIAL_OG_DESC_RE.search(body)
+    if d and d.group(1).strip():
+        texts.append(d.group(1))
+    profile = _social_empty_profile()
+    if texts:
+        profile["bio"] = texts[0]
+    return _social_profile_result(
+        "found", name=name or None, texts=texts,
+        profile=profile)
+
+
+def _social_identity_youtube(parsed, fetch):
+    """Existence only, by page status (measured):
+    200 = the channel exists, 404 = it does not.
+    The page shell carries no usable public text,
+    so name/texts stay empty — honestly."""
+    try:
+        status, body = fetch(parsed["url"])
+    except Exception:
+        return _social_profile_result("unknown")
+    if status == 200:
+        return _social_profile_result("found")
+    if status == 404:
+        return _social_profile_result("not_found")
+    return _social_profile_result("unknown")
+
+
+def _social_identity_discord(parsed, fetch):
+    code = parsed["handle"]
+    url = ("https://discord.com/api/v10/invites/"
+           + urllib.parse.quote(code, safe="")
+           + "?with_counts=true")
+    try:
+        status, body = fetch(url)
+    except Exception:
+        return _social_profile_result("unknown")
+    data = _social_json(body)
+    if status == 200 and data is not None:
+        guild = data.get("guild") or {}
+        channel = data.get("channel") or {}
+        profile = _social_empty_profile()
+        extra = profile["extra"]
+        if guild.get("name"):
+            extra.append(f"السيرفر: {guild['name']}")
+        if channel.get("name"):
+            extra.append(
+                f"قناة الدعوة: #{channel['name']}")
+        members = data.get("approximate_member_count")
+        if isinstance(members, int):
+            extra.append(f"الأعضاء تقريباً: {members}")
+        online = data.get("approximate_presence_count")
+        if isinstance(online, int):
+            extra.append(f"المتصلون الآن تقريباً: {online}")
+        inviter = data.get("inviter") or {}
+        who = inviter.get("global_name") \
+            or inviter.get("username")
+        if who:
+            extra.append(f"الداعي: {who}")
+        expires = data.get("expires_at")
+        if expires:
+            extra.append("تنتهي الدعوة في: "
+                         + str(expires)[:10])
+        else:
+            extra.append(
+                "الدعوة دائمة (بلا تاريخ انتهاء)")
+        return _social_profile_result(
+            "found", name=guild.get("name") or None,
+            texts=[guild.get("name")], profile=profile)
+    if status == 404:
+        return _social_profile_result("not_found")
+    return _social_profile_result("unknown")
+
+
+_SOCIAL_NEW_LEGS = {
+    "github": _social_identity_github,
+    "bluesky": _social_identity_bluesky,
+    "roblox": _social_identity_roblox,
+    "mastodon": _social_identity_mastodon,
+    "twitch": _social_identity_twitch,
+    "steam": _social_identity_steam,
+    "youtube": _social_identity_youtube,
+    "discord": _social_identity_discord,
+}
+
+
+def social_identity(parsed, fetch=None):
+    """Existence/display-name leg -> {state, name,
+    texts, profile}: state is found / not_found /
+    unknown (unknown = the leg could not measure,
+    incl. the by-design declared platforms).
+    profile (v12.99) carries the rich public
+    fields — bio, published links, creation date,
+    public counts — where the platform's public
+    interface returns them."""
+    fetch = fetch or _social_fetch
+    platform = parsed["platform"]
+    if platform in _SOCIAL_CLOSED_REASONS:
+        return _social_profile_result("unknown")
+    leg = _SOCIAL_NEW_LEGS.get(platform)
+    if leg is not None:
+        return leg(parsed, fetch)
+    result = _social_identity_legacy(parsed,
+                                     fetch=fetch)
+    profile = _social_empty_profile()
+    if platform == "telegram" \
+            and result["state"] == "found" \
+            and result["texts"]:
+        cand = result["texts"][-1]
+        if cand and cand != result.get("name"):
+            profile["bio"] = cand
+    result["profile"] = profile
+    return result
 
 
 def social_mask_email(email):
@@ -27030,9 +27617,34 @@ def social_collect(parsed, fetch=None, xon_fetch=None,
         leaks = social_leaks(parsed["handle"],
                              pastes_fn=pastes_fn,
                              gh_fn=gh_fn)
+    bio_links = []
+    try:
+        bio_links = social_bio_links(identity)
+    except Exception:
+        bio_links = []
+    fingerprint = None
+    if len(parsed["handle"]) >= 3 \
+            and not parsed["handle"].isdigit() \
+            and parsed["platform"] not in (
+                "discord", "roblox"):
+        try:
+            fingerprint = social_fingerprint(
+                parsed, fetch=fetch)
+        except Exception:
+            fingerprint = None
+    similar = None
+    if len(parsed["handle"]) >= 3:
+        try:
+            similar = social_similar(parsed,
+                                     fetch=fetch)
+        except Exception:
+            similar = None
     return {"parsed": parsed, "identity": identity,
             "contacts": contacts, "email": email,
-            "xon": xon, "leaks": leaks}
+            "xon": xon, "leaks": leaks,
+            "bio_links": bio_links,
+            "fingerprint": fingerprint,
+            "similar": similar}
 
 
 def _social_leak_counts(leaks):
@@ -27079,10 +27691,13 @@ def _social_failed_legs(d):
     out = []
     p = d["parsed"]
     if d["identity"]["state"] == "unknown":
-        if p["platform"] in ("youtube", "snapchat"):
+        if p["platform"] in _SOCIAL_CLOSED_REASONS:
             out.append(
-                f"الهوية على {p['label']}: لا واجهة "
-                "تحقق عامة للملفات الشخصية — لم تُقَس")
+                f"الهوية على {p['label']}: لا قياس "
+                "علني متاح — "
+                + _SOCIAL_CLOSED_REASONS[
+                    p["platform"]]
+                + " — لم تُقَس")
         else:
             out.append(
                 f"الهوية على {p['label']}: تعذّر "
@@ -27092,8 +27707,14 @@ def _social_failed_legs(d):
         out.append("فحص تسرّب البريد (XposedOrNot): "
                    "تعذّر الوصول إلى الخدمة")
     if not p["searchable"]:
-        out.append("المعرّف في التسرّبات: معرّف رقمي "
-                   "لا يُبحث عنه نصياً — لم تُقَس")
+        if p["platform"] == "discord":
+            out.append("المعرّف في التسرّبات: رابط "
+                       "دعوة لا معرّف مستخدم — "
+                       "لم تُقَس")
+        else:
+            out.append("المعرّف في التسرّبات: معرّف "
+                       "رقمي لا يُبحث عنه نصياً — "
+                       "لم تُقَس")
     elif len(p["handle"]) < 3:
         out.append("المعرّف في التسرّبات: المعرّف "
                    "أقصر من أن يُبحث عنه بموثوقية — "
@@ -27144,6 +27765,21 @@ def social_hygiene_lines(d):
                    "عامة: غيّر كلمة المرور وفعّل "
                    "التحقق بخطوتين، وراجع الجلسات "
                    "النشطة.")
+    risky = [b for b in d.get("bio_links") or []
+             if b["worst"] in ("high", "warn")]
+    if risky:
+        out.append("• راجع روابط وصفك العلني: رابط "
+                   "موسوم بخطر من فحص /link قد يرتدّ "
+                   "على سمعة حسابك — احذفه أو "
+                   "استبدله بالرابط الرسمي المباشر.")
+    sims = [s for s in d.get("similar") or []
+            if s["state"] == "found"]
+    if sims:
+        out.append("• توجد أسماء مشابهة لمعرّفك "
+                   "على المنصة نفسها: وثّق حسابك "
+                   "إن أمكن، وثبّت قناتك الرسمية في "
+                   "وصفك، وبلّغ عن أي مشابه ينتحل "
+                   "صفتك فعلياً.")
     if not out:
         out = ["• كلمة مرور فريدة لكل حساب — لا "
                "تُعاد أبداً بين خدمتين.",
@@ -27190,6 +27826,31 @@ def social_card(d):
         lines.append(
             "👤 الهوية: تعذّر التحقق من المنصة "
             "مباشرة — اكتفينا بسلامة صيغة الرابط")
+    profile = ident.get("profile") or {}
+    if ident["state"] == "found" \
+            and profile.get("created"):
+        age = social_age_parts(profile["created"])
+        if age:
+            lines.append(
+                f"📅 أُنشئ الحساب في {age[0]} "
+                f"({age[1]}) — كما تنشره المنصة")
+    if ident["state"] == "found" \
+            and profile.get("banned"):
+        lines.append("⛔ تنبيه: المنصة تسمّي هذا "
+                     "الحساب محظوراً لديها")
+    for extra in profile.get("extra") or []:
+        lines.append(f"  • {extra}")
+    # ---- stranger view (v12.99)
+    stranger = _social_stranger_lines(d)
+    if stranger:
+        lines.append("\n👁️ هكذا يراك الغرباء — ما "
+                     "يظهر لأي زائر بلا تسجيل دخول:")
+        lines.extend(stranger)
+    elif ident["state"] == "found":
+        lines.append("\n👁️ هكذا يراك الغرباء: "
+                     "الاسم والرابط فقط — المنصة "
+                     "لا تنشر وصفاً ولا أرقاماً "
+                     "علنية لهذا الحساب")
     # ---- exposed contacts leg
     if contacts["masked"] or contacts["phone"]:
         lines.append("\n📇 بيانات تواصل معلنة في "
@@ -27204,6 +27865,24 @@ def social_card(d):
         lines.append("\n📇 لا بريد ولا رقم هاتف في "
                      "النصوص العلنية التي تعيدها "
                      "المنصة")
+    # ---- bio links leg (v12.99)
+    if d.get("bio_links"):
+        lines.append("\n🔗 روابط منشورة في الوصف "
+                     "العلني (بفحص /link الثابت — "
+                     "بلا تتبّع تحويلات):")
+        for item in d["bio_links"]:
+            icon = {"high": "🔴", "warn": "🟡",
+                    "info": "🔵", "ok": "✅"}[
+                        item["worst"]]
+            line = f"  {icon} {item['url']}"
+            if item["flags"]:
+                line += (" — "
+                         + item["flags"][0]["text"])
+            else:
+                line += " — لا أعلام خداع ظاهرة"
+            lines.append(line)
+        lines.append("  لفحص سلسلة التحويلات "
+                     "الكاملة لأي رابط: /link")
     # ---- email breach leg
     if d["email"]:
         lines.append(f"\n📧 تسرّب البريد المعلن "
@@ -27239,6 +27918,94 @@ def social_card(d):
         else:
             lines.append("  ✅ لا ذِكر للمعرّف في "
                          "المصادر المفحوصة")
+    # ---- phone / WhatsApp leg (v12.99)
+    if contacts["phone"]:
+        lines.append(
+            "\n📱 الرقم المعلن وواتساب: افحص "
+            "الرقم بنفسك في «📱 بطاقة رقم هاتف» "
+            "لتحصل على بيانات ترقيمه وحضوره على "
+            "تيليجرام. أما واتساب فلا واجهة عامة "
+            "تثبت التسجيل فيه: صفحة wa.me العامة "
+            "متطابقة للأرقام المسجّلة وغير "
+            "المسجّلة (تحقّقنا من ذلك فعلياً)، "
+            "فأي أداة تدّعي تأكيد حساب واتساب من "
+            "الرقم وحده تخمّن.")
+    # ---- cross-platform fingerprint (v12.99)
+    fp = d.get("fingerprint")
+    if fp is not None:
+        found = [k for k, s in fp.items()
+                 if s == "found"]
+        missing = [k for k, s in fp.items()
+                   if s == "not_found"]
+        unknown = [k for k, s in fp.items()
+                   if s == "unknown"]
+        lines.append("\n🧬 بصمة الاسم عبر المنصات "
+                     "(نفس المعرّف):")
+        if found:
+            lines.append(
+                "  موجود أيضاً على: " + "، ".join(
+                    _SOCIAL_LABELS[k] for k in found))
+        if missing:
+            lines.append(
+                f"  غير موجود على {len(missing)} "
+                "منصة مقاسة: " + "، ".join(
+                    _SOCIAL_LABELS[k] for k in missing))
+        if unknown:
+            lines.append(
+                "  تعذّر القياس على: " + "، ".join(
+                    _SOCIAL_LABELS[k] for k in unknown))
+        lines.append(
+            "  لا تشمل البصمة Mastodon (يحتاج اسم "
+            "خادم) ولا Roblox (معرّفات رقمية) ولا "
+            "Discord (روابط دعوة) — بطبيعتها لا "
+            "بقصور القياس.")
+    # ---- similar names (v12.99)
+    sim = d.get("similar")
+    if sim is not None:
+        found = [s["handle"] for s in sim
+                 if s["state"] == "found"]
+        unknown = [s["handle"] for s in sim
+                   if s["state"] == "unknown"]
+        lines.append("\n🎭 أسماء مشابهة على نفس "
+                     "المنصة (من قائمة متغيّرات "
+                     "منشورة):")
+        if found:
+            lines.append(
+                "  موجودة فعلاً: " + "، ".join(
+                    "@" + h for h in found)
+                + " — قد تكون حسابات انتحال أو "
+                "حسابات مشروعة أخرى؛ الوجود وحده "
+                "لا يثبت الانتحال")
+        else:
+            lines.append("  لا اسم مشابه موجوداً "
+                         "من المتغيّرات المفحوصة")
+        if unknown:
+            lines.append(
+                f"  تعذّر قياس {len(unknown)} "
+                "متغيّراً")
+    # ---- exposure score (v12.99)
+    if ident["state"] != "not_found":
+        score = social_exposure_score(d)
+        sicon, band = social_score_band(
+            score["score"])
+        lines.append(
+            f"\n📊 درجة التعرّض: {score['score']}/100 "
+            f"— {sicon} {band} (من الأرجل "
+            "المكتملة فقط)")
+        for label, pts in score["parts"]:
+            lines.append(f"  • {label}: +{pts}")
+        if not score["parts"]:
+            lines.append("  • لا مكوّنات مسجّلة — "
+                         "كل إشارة مقاسة كانت "
+                         "نظيفة")
+        lines.append(
+            "  السلّم: 0 منعدمة · 1–24 منخفضة · "
+            "25–49 متوسطة · 50–74 مرتفعة · "
+            "75–100 حرجة")
+        if score["partial"]:
+            lines.append("  ⚠️ الدرجة جزئية: رجل "
+                         "واحدة على الأقل لم تُقَس "
+                         "(مفصّلة أدناه)")
     # ---- failed legs, named
     failed = _social_failed_legs(d)
     if failed:
@@ -27256,14 +28023,22 @@ def social_card(d):
 
 SOCIAL_PROMPT = (
     "🔗 فحص حساب تواصل: أرسل رابط حسابك العام "
-    "على إحدى المنصات المدعومة: Instagram، "
+    "على إحدى المنصات المقاسة: Instagram، "
     "Facebook، X (Twitter)، TikTok، Telegram، "
-    "YouTube، Snapchat.\n"
+    "YouTube، GitHub، Bluesky، Mastodon، "
+    "Twitch، Steam، Roblox، أو رابط دعوة "
+    "Discord.\n"
     "أقيس البصمات العلنية فقط: تأكيد الوجود من "
-    "المنصة حيث توجد واجهة عامة، بيانات التواصل "
-    "المعلنة في الوصف، ظهور بريدك في قواعد "
-    "التسرّب، وذِكر معرّفك في مواد اللصق والكود "
-    "العامة.\n"
+    "المنصة، بيانات التواصل المعلنة في الوصف، "
+    "روابط الوصف بفحص /link، بصمة الاسم عبر "
+    "المنصات، الأسماء المشابهة، عمر الحساب "
+    "حيث يُنشر، ظهور بريدك في قواعد التسرّب، "
+    "وذِكر معرّفك في مواد اللصق والكود العامة، "
+    "ودرجة تعرّض /100 بقواعد مطبوعة.\n"
+    "ومنصات تُقبَل روابطها وتُعلَن بلا قياس "
+    "علني متاح: LinkedIn، Threads، Medium، "
+    "Pinterest، VK، Tumblr، Patreon، Quora، "
+    "Vimeo، Reddit، Snapchat.\n"
     "تنبيه صادق: رابط الحساب وحده لا يكشف كلمة "
     "المرور — لا أسألك عنها هنا أبداً.")
 
@@ -27271,9 +28046,14 @@ SOCIAL_PROMPT = (
 _SOCIAL_SUPPORTED_LINE = (
     "المنصات المدعومة: Instagram، Facebook، "
     "X (Twitter)، TikTok، Telegram، YouTube، "
-    "Snapchat — بأشكال روابط الملف الشخصي "
-    "المعروفة (مثال: tiktok.com/@name أو "
-    "t.me/name).")
+    "GitHub، Bluesky، Mastodon، Twitch، "
+    "Steam، Roblox، Discord (دعوات) — مقاسة "
+    "علناً؛ وLinkedIn، Threads، Medium، "
+    "Pinterest، VK، Tumblr، Patreon، Quora، "
+    "Vimeo، Reddit، Snapchat تُقبَل روابطها "
+    "وتُعلَن بلا قياس علني (مثال: "
+    "tiktok.com/@name أو t.me/name أو "
+    "github.com/name).")
 
 
 def social_card_lookup(text, fetch=None,
@@ -27342,6 +28122,359 @@ def social_email_card(email, fetch=None):
         "\n🔑 ولكلمة المرور نفسها: /pwned — فحص "
         "لا يغادر جهازك أثراً (k-anonymity).")
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- v12.99
+# «توسيع فحص حساب تواصل» (bot v12.99): the expansion
+# Mohammed approved on 2026-12-02 — thirteen
+# platforms measured end-to-end and seven features
+# merged into the same /social card. The platform
+# legs live with the v12.59 block above (measured
+# 2026-12-07, each wired only where a live probe
+# discriminated real from missing; the rest are
+# parsed and DECLARED by name). The seven features:
+#  1. bio-link harvest, graded by the /link static
+#     flags (no redirect chasing here — the full
+#     chain stays /link's job, and the card says so);
+#  2. the handle's cross-platform fingerprint (the
+#     same handle measured on the other handle
+#     platforms; Mastodon/Roblox/Discord excluded
+#     by nature and named as such);
+#  3. similar names on the same platform, from a
+#     published deterministic variant set;
+#  4. account age, only where the platform itself
+#     publishes a creation date (GitHub, Bluesky,
+#     Mastodon, Roblox);
+#  5. «هكذا يراك الغرباء» — the stranger's view,
+#     assembled from the same public fields, with
+#     emails masked and phone-shaped runs hidden
+#     by the standing rules before anything prints;
+#  6. an exposure score /100 computed ONLY from
+#     completed legs by the printed rubric in
+#     social_exposure_score, flagged partial when
+#     a scored leg could not measure;
+#  7. the phone/WhatsApp leg: a public phone hands
+#     off to the phone card for numbering/Telegram
+#     data, with the measured wa.me honesty (the
+#     public page is identical for registered and
+#     unregistered numbers — no public interface
+#     can confirm a WhatsApp account).
+# The standing line is absolute and unchanged: the
+# bot NEVER asks for a password, a session token
+# or a verification code — not here, not anywhere.
+
+_SOCIAL_MAX_BIO_LINKS = 5
+_SOCIAL_MAX_VARIANTS = 6
+_SOCIAL_FP_PLATFORMS = (
+    "instagram", "facebook", "x", "tiktok",
+    "telegram", "youtube", "github", "bluesky",
+    "twitch", "steam")
+_SOCIAL_NO_SIMILAR = frozenset(
+    list(_SOCIAL_CLOSED_REASONS)
+    + ["roblox", "discord"])
+_SOCIAL_LINK_IN_TEXT_RE = re.compile(
+    r"https?://[^\s<>\"'\)\]]+")
+_SOCIAL_TRAILING_PUNCT = ".,;:!?…،؛"
+_SOCIAL_PHONE_MASK_RE = re.compile(
+    r"\+?\d[\d\s\-()]{7,}\d")
+
+
+def social_extract_links(texts, extra=()):
+    """Published links in the public texts (URLs in
+    prose + href targets inside raw HTML fields)
+    plus the platform's dedicated link fields ->
+    deduped, order-preserving list. A dedicated
+    field without a scheme gets https:// — it is a
+    link field by design."""
+    out, seen = [], set()
+
+    def add(raw):
+        url = (raw or "").strip().strip(
+            _SOCIAL_TRAILING_PUNCT)
+        if not url:
+            return
+        if "://" not in url:
+            url = "https://" + url
+        key = url.lower()
+        if key in seen or len(url) > 300:
+            return
+        seen.add(key)
+        out.append(url)
+
+    for text in texts or []:
+        for m in _SOCIAL_HREF_RE.findall(text or ""):
+            add(m)
+        for m in _SOCIAL_LINK_IN_TEXT_RE.findall(
+                text or ""):
+            add(m)
+    for raw in extra or []:
+        add(raw)
+    return out
+
+
+def social_bio_links(identity):
+    """Harvest + /link-grade the account's published
+    bio links -> [{url, flags, worst}] with worst in
+    high|warn|info|ok (the /link static levels)."""
+    links = social_extract_links(
+        identity.get("texts"),
+        (identity.get("profile") or {}).get("links"))
+    out = []
+    for url in links[:_SOCIAL_MAX_BIO_LINKS]:
+        flags = link_url_flags(url)
+        levels = {f["level"] for f in flags}
+        worst = ("high" if "high" in levels else
+                 "warn" if "warn" in levels else
+                 "info" if "info" in levels else "ok")
+        out.append({"url": url, "flags": flags,
+                    "worst": worst})
+    return out
+
+
+def social_name_variants(handle):
+    """The published lookalike-variant set for the
+    similar-names leg (deterministic, capped at
+    _SOCIAL_MAX_VARIANTS)."""
+    out = []
+
+    def add(v):
+        if v and v != handle and v not in out \
+                and len(v) <= 64 \
+                and _SOCIAL_HANDLE_RE.match(v):
+            out.append(v)
+
+    add(handle + "_")
+    add("_" + handle)
+    add(handle + ".")
+    add(handle + "1")
+    add(handle + "123")
+    add("the" + handle)
+    add("real" + handle)
+    if "_" in handle:
+        add(handle.replace("_", "."))
+    if "." in handle:
+        add(handle.replace(".", "_"))
+    return out[:_SOCIAL_MAX_VARIANTS]
+
+
+def _social_sub_parsed(platform, handle):
+    return {"platform": platform, "handle": handle,
+            "url": social_profile_url(platform,
+                                      handle),
+            "label": _SOCIAL_LABELS[platform],
+            "searchable": True}
+
+
+def social_fingerprint(parsed, fetch=None):
+    """The same handle measured on the other
+    handle-platforms -> {platform: state}.
+    Mastodon (needs an instance), Roblox (numeric
+    IDs) and Discord (invite codes) are excluded
+    by nature — the card names the exclusion."""
+    handle = parsed["handle"]
+    out = {}
+    for plat in _SOCIAL_FP_PLATFORMS:
+        if plat == parsed["platform"]:
+            continue
+        if plat == "facebook" and handle.isdigit():
+            continue
+        h = handle
+        if plat == "bluesky" and "." not in h:
+            h = h + ".bsky.social"
+        if h.lower() in _SOCIAL_RESERVED.get(
+                plat, set()):
+            out[plat] = "unknown"
+            continue
+        try:
+            out[plat] = social_identity(
+                _social_sub_parsed(plat, h),
+                fetch=fetch)["state"]
+        except Exception:
+            out[plat] = "unknown"
+    return out
+
+
+def social_similar(parsed, fetch=None):
+    """Lookalike variants of the handle measured on
+    the SAME platform -> [{handle, state}], or
+    None when the platform cannot discriminate
+    (declared platforms, numeric IDs, invites) —
+    the card then stays silent instead of
+    guessing."""
+    if parsed["platform"] in _SOCIAL_NO_SIMILAR \
+            or parsed["handle"].isdigit():
+        return None
+    out = []
+    for variant in social_name_variants(
+            parsed["handle"]):
+        sub = dict(parsed)
+        sub["handle"] = variant
+        if parsed["platform"] == "mastodon":
+            inst = parsed.get("instance") \
+                or "mastodon.social"
+            sub["url"] = f"https://{inst}/@{variant}"
+        else:
+            sub["url"] = social_profile_url(
+                parsed["platform"], variant)
+        try:
+            state = social_identity(
+                sub, fetch=fetch)["state"]
+        except Exception:
+            state = "unknown"
+        out.append({"handle": variant,
+                    "state": state})
+    return out
+
+
+def social_age_parts(created, today=None):
+    """(date_str, arabic age phrase) from a
+    platform-published ISO creation timestamp;
+    None when the value is unparseable or in the
+    future."""
+    if not created:
+        return None
+    try:
+        day = datetime.date.fromisoformat(
+            str(created).strip()[:10])
+    except Exception:
+        return None
+    if today is None:
+        today = datetime.datetime.now(
+            datetime.timezone.utc).date()
+    days = (today - day).days
+    if days < 0:
+        return None
+    if days < 30:
+        age = f"منذ {days} يوماً"
+    elif days < 365:
+        months = days // 30
+        age = ("منذ نحو شهرين" if months == 2
+               else f"منذ نحو {months} شهراً")
+    else:
+        years = days // 365
+        if years == 1:
+            age = "منذ نحو سنة"
+        elif years == 2:
+            age = "منذ نحو سنتين"
+        elif years <= 10:
+            age = f"منذ نحو {years} سنوات"
+        else:
+            age = f"منذ نحو {years} سنة"
+    return day.isoformat(), age
+
+
+def _social_public_text(text):
+    """A public bio as the card may print it:
+    emails masked by the standing rule and
+    phone-shaped runs hidden — raw contact values
+    never print, even inside a quoted bio."""
+    out = _SOCIAL_EMAIL_RE.sub(
+        lambda m: social_mask_email(m.group(0)),
+        text or "")
+
+    def hide(m):
+        digits = re.sub(r"\D", "", m.group(0))
+        if 9 <= len(digits) <= 15:
+            return "«رقم مخفي»"
+        return m.group(0)
+
+    return _SOCIAL_PHONE_MASK_RE.sub(hide, out)
+
+
+def _social_stranger_lines(d):
+    """The stranger's view lines from the identity
+    leg's public fields (found accounts only)."""
+    ident = d["identity"]
+    if ident["state"] != "found":
+        return []
+    profile = ident.get("profile") or {}
+    lines = []
+    if ident["name"]:
+        lines.append(f"  الاسم الظاهر: {ident['name']}")
+    if profile.get("bio"):
+        bio = _social_public_text(profile["bio"])
+        if len(bio) > 200:
+            bio = bio[:200] + "…"
+        lines.append(f"  الوصف العلني: {bio}")
+    if profile.get("counts"):
+        bits = " · ".join(
+            f"{label}: {val}"
+            for label, val in profile["counts"])
+        lines.append(f"  أرقام علنية: {bits}")
+    n_links = len(d.get("bio_links") or [])
+    if n_links:
+        lines.append(
+            f"  روابط منشورة في الوصف: {n_links}")
+    return lines
+
+
+def social_score_band(score):
+    if score <= 0:
+        return "⚪", "منعدمة الظاهر"
+    if score <= 24:
+        return "🟢", "منخفضة"
+    if score <= 49:
+        return "🟡", "متوسطة"
+    if score <= 74:
+        return "🟠", "مرتفعة"
+    return "🔴", "حرجة"
+
+
+def social_exposure_score(d):
+    """The /100 exposure score, from COMPLETED legs
+    only, by this published rubric -> {score,
+    parts, partial}:
+      public email in the bio ......... 25
+      public phone in the bio ......... 25
+      the published email is in known
+        breaches (XposedOrNot) ........ 30
+      the handle appears in leak
+        material with secret patterns . 20
+      the handle is merely mentioned
+        in leak material .............. 10
+      bio links carrying /link risk
+        flags, 5 each ................. max 10
+      similar names that exist on the
+        same platform, 5 each ......... max 10
+    partial=True when a scored leg could not
+    measure (leaks unrun, or the breach leg down
+    while an email was in hand)."""
+    parts = []
+    contacts = d["contacts"]
+    if contacts["emails"]:
+        parts.append(("بريد معلن في الوصف العلني", 25))
+    if contacts["phone"]:
+        parts.append(("رقم هاتف معلن في الوصف العلني",
+                      25))
+    xon = d["xon"]
+    if xon and xon["state"] == "breached":
+        parts.append(("البريد المعلن ظهر في تسرّبات "
+                      "معروفة (XposedOrNot)", 30))
+    typed, plain = _social_leak_counts(d["leaks"])
+    if typed:
+        parts.append(("المعرّف في مواد تسرّب بأنماط "
+                      "أسرار معروفة", 20))
+    elif plain:
+        parts.append(("المعرّف مذكور في مواد تسرّب "
+                      "عامة", 10))
+    risky = sum(1 for b in d.get("bio_links") or []
+                if b["worst"] in ("high", "warn"))
+    if risky:
+        parts.append((f"روابط وصف تحمل أعلام خطر من "
+                      f"فحص /link ‏({risky})",
+                      min(10, 5 * risky)))
+    sims = sum(1 for s in d.get("similar") or []
+               if s["state"] == "found")
+    if sims:
+        parts.append((f"أسماء مشابهة موجودة على نفس "
+                      f"المنصة ‏({sims})",
+                      min(10, 5 * sims)))
+    partial = d["leaks"] is None or (
+        bool(d["email"]) and xon is not None
+        and xon["state"] == "down")
+    return {"score": min(100,
+                         sum(p for _t, p in parts)),
+            "parts": parts, "partial": partial}
 
 
 # ---------------------------------------------------------------- v12.60
