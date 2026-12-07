@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.99"
+BOT_VERSION = "v12.100"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -2295,6 +2295,66 @@ CATALOG_NOTE = (
     "ويتوقف التدقيق عندها. كل ساق "
     "تُعلن فشلها وحدها. "
     "لا يُخزَّن شيء. "
+    "(101) عائلة ظلّ وشبح الحسابات: عشر أدوات "
+    "تقرأ البصمة العلنية للطالب وحده فوق "
+    "ماكينة /social نفسها (أرجل الهوية "
+    "والمتغيّرات المنشورة وقناع الغرباء)، "
+    "وقياس علني فقط وما تعذّر يُعلن باسمه: "
+    "صيّاد الأشباح /ghosthunt (حسابات الاسم "
+    "الخاملة أو الموقوفة بقاعدة منشورة: "
+    "عدّاد منشورات صفر، أو عمر خمس سنوات "
+    "مع خمسة منشورات أو أقل، أو علم إيقاف "
+    "تنشره المنصة)، ومقبرة الأسماء "
+    "/namegrave (سجلّ حيّ/ميت/حرّ/موقوف "
+    "على إحدى عشرة منصة مقاسة، وروبوكس "
+    "وديسكورد خارجها بطبيعتهما ويُعلنان)، "
+    "وحسابات الظل /shadowaccts (متغيّرات "
+    "الاسم المنشورة مقاسة عبر المنصات "
+    "بحدّ 24 قياساً معلناً، وكل موجود "
+    "موسوم «ليس حسابي»)، وأرشيف الزومبي "
+    "/archzombie (بيانات فهرس Wayback "
+    "لرابط ملف واحد — عدد اللقطات "
+    "وأولها وآخرها — مقابل حالة الحساب "
+    "اليوم؛ لا لقطة تُفتح أبداً)، والتوأم "
+    "الرقمي /digitaltwin (كل حساب موجود "
+    "في ملفّ هوية واحد وأوصافه بقناع "
+    "الغرباء)، ورادار الاسم /nameradar "
+    "(حتى 5 أسماء، أساس مخزون وجولات "
+    "كسولة كل 24 ساعة: الاسم الذي يصير "
+    "مأخوذاً على منصة كان حراً عليها هو "
+    "التنبيه وحده، والاختفاء يُحصى ولا "
+    "يُنبَّه، والجولة بلا قياس حاسم لا "
+    "تبني أساساً ولا تمسّ محفوظاً)، وظلّ "
+    "البريد /emailshadow (تسرّبات "
+    "XposedOrNot ووجه Gravatar العلني "
+    "— قِيس مساره عند البناء: المعروف "
+    "يردّ ملفّ JSON والمجهول جسماً "
+    "فارغاً بـ200 — وظلّ الجزء المحلي في "
+    "مواد التسرّب؛ والبريد يُطبع مقنّعاً "
+    "دائماً ولا يُخزَّن)، وخطة الدفن "
+    "/burialplan (قائمة إغلاق لكل منصة: "
+    "حفظ قبل الدفن وطريق الحذف كما "
+    "تنشره المنصة وبوابتها الرسمية حيث "
+    "قِيس رابطها عند البناء فقط، وما "
+    "يبقى بعد الدفن؛ نصيحة فقط — البوت "
+    "لا يحذف شيئاً في أي مكان أبداً)، "
+    "وعين الغريب /strangereye (حساب "
+    "واحد كما يراه غريب وما يستنتجه من "
+    "نفس الحقول العلنية فقط، وبقناع "
+    "البريد والهاتف)، والثقوب السوداء "
+    "/blackholes (سماسرة بيانات ومواقع "
+    "بحث عن الأشخاص بمسارات إزالتهم "
+    "الرسمية المقاسة عند البناء "
+    "2026-12-07 مع حالة كل رابط عند "
+    "القياس؛ بطاقة ثابتة بلا أي جلب "
+    "وقت التشغيل، وقائمتها مقاسة لا "
+    "شاملة). الأسمان /archzombie "
+    "و/namegrave مختلفان عن اسمي "
+    "البندين اختصاراً لأن /zombie "
+    "و/graveyard مملوكان لأداتي نطاقات "
+    "أقدم. والخط الثابت: البوت لا يطلب "
+    "كلمة مرور ولا رمز جلسة ولا كود "
+    "تحقق لأي حساب — أبداً. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2462,6 +2522,18 @@ _PG_DDL = (
            first_seen_ts DOUBLE PRECISION,
            PRIMARY KEY (user_id, domain,
            candidate))""",
+    """CREATE TABLE IF NOT EXISTS ghost_radar_names(
+           user_id BIGINT, handle TEXT,
+           created_ts DOUBLE PRECISION,
+           last_check_ts DOUBLE PRECISION,
+           has_baseline INTEGER DEFAULT 0,
+           PRIMARY KEY (user_id, handle))""",
+    """CREATE TABLE IF NOT EXISTS ghost_radar_states(
+           user_id BIGINT, handle TEXT,
+           platform TEXT, state TEXT,
+           first_seen_ts DOUBLE PRECISION,
+           PRIMARY KEY (user_id, handle,
+           platform))""",
     """CREATE TABLE IF NOT EXISTS deepprobe_hosts(
            request_id TEXT PRIMARY KEY,
            hosts_json TEXT)""",
@@ -2831,6 +2903,22 @@ def _db_sqlite():
                first_seen_ts REAL,
                PRIMARY KEY (user_id, domain,
                candidate))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS ghost_radar_names(
+               user_id INTEGER, handle TEXT,
+               created_ts REAL,
+               last_check_ts REAL,
+               has_baseline INTEGER DEFAULT 0,
+               PRIMARY KEY (user_id, handle))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS ghost_radar_states(
+               user_id INTEGER, handle TEXT,
+               platform TEXT, state TEXT,
+               first_seen_ts REAL,
+               PRIMARY KEY (user_id, handle,
+               platform))"""
     )
     conn.execute(
         """CREATE TABLE IF NOT EXISTS deepprobe_hosts(
@@ -4042,6 +4130,7 @@ MAIN_KB = kb([
     [("🍪 مدقق الجلسات والكوكيز", "cookies_card"),
      ("🔐 مقيّم قوة كلمات المرور", "pwcheck_card")],
     [("🔗 فحص حساب تواصل", "social_card")],
+    [("👻 عائلة الظل والشبح", "ghost_family")],
     [("🪣 الدلاء السحابية", "buckets_card")],
     [("🐳 أسرار Docker", "docker_card")],
     [("📋 صيد مواقع اللصق", "pastes_card")],
@@ -28475,6 +28564,1884 @@ def social_exposure_score(d):
     return {"score": min(100,
                          sum(p for _t, p in parts)),
             "parts": parts, "partial": partial}
+
+
+
+# ---------------------------------------------------------------- v12.100
+# «👻 عائلة ظلّ وشبح الحسابات» (bot v12.100): the
+# ten-item shadow/ghost family Mohammed approved
+# on 2026-12-02, built entirely on the /social
+# machinery (v12.59 + v12.99): the same identity
+# legs, the same published variant set, the same
+# stranger masker. The family reads the
+# REQUESTER's own public footprint (or a handle
+# he supplies for public reading) — public data
+# only, every verdict computed from observed
+# public signals by the rubric printed in its
+# function, and anything a leg cannot measure is
+# DECLARED by name, never silently zeroed.
+# The ten items:
+#   /ghosthunt    صيّاد الأشباح — the handle's
+#                 dormant/suspended accounts
+#   /namegrave    مقبرة الأسماء — the handle's
+#                 state register on every measured
+#                 platform: حيّ / ميت / حرّ / موقوف
+#   /shadowaccts  حسابات الظل — lookalike variants
+#                 that EXIST, each stamped with
+#                 the family's «ليس حسابي» tag
+#   /archzombie   أرشيف الزومبي — Wayback snapshot
+#                 metadata for one profile URL,
+#                 read against the account's
+#                 state today (no capture is
+#                 ever fetched — index rows only)
+#   /digitaltwin  التوأم الرقمي — every found
+#                 account assembled into one
+#                 public identity dossier
+#   /nameradar    رادار الاسم — a stored watch on
+#                 a handle (ghost_radar_names /
+#                 ghost_radar_states on the same
+#                 adapter); a name that becomes
+#                 TAKEN on a measured platform is
+#                 the alert — brandwatch honesty
+#                 rules throughout
+#   /emailshadow  ظلّ البريد — one email's public
+#                 shadow: XposedOrNot breaches,
+#                 its Gravatar profile (measured
+#                 2026-12-07: the hash endpoint
+#                 redirects to en.gravatar.com; a
+#                 known hash returns a JSON entry,
+#                 an unknown one an EMPTY 200
+#                 body), and the local part's
+#                 presence in leak material. The
+#                 address itself prints MASKED —
+#                 the raw email never renders.
+#   /burialplan   خطة الدفن — a per-platform
+#                 closure checklist the OWNER
+#                 runs by hand inside his own
+#                 account; official entry links
+#                 were measured at build time
+#                 (2026-12-07) and only measured
+#                 ones print. The bot deletes
+#                 nothing anywhere, ever.
+#   /strangereye  عين الغريب — one account exactly
+#                 as a stranger sees it, plus what
+#                 a stranger can infer from those
+#                 same public fields (and only
+#                 those)
+#   /blackholes   الثقوب السوداء — the data
+#                 brokers / people-search sites
+#                 with their official removal
+#                 paths, measured at build time
+#                 (2026-12-07); a static card —
+#                 no runtime fetch at all.
+# Two command names differ from the items' short
+# Arabic names on purpose: /zombie and /graveyard
+# already belong to older domain tools (v12.4x),
+# so the family's zombie archive is /archzombie
+# and its name graveyard is /namegrave.
+# The standing line is absolute and unchanged:
+# the bot NEVER asks for a password, a session
+# token or a verification code — not here, not
+# anywhere. What needs a login is done by the
+# owner, by hand, inside his own account.
+
+_GHOST_PLATFORMS = (
+    "instagram", "facebook", "x", "tiktok",
+    "telegram", "youtube", "github", "bluesky",
+    "twitch", "steam", "mastodon")
+_GHOST_SHADOW_CAP = 24
+_GHOST_RADAR_CAP = 5
+_GHOST_RADAR_INTERVAL = 24 * 3600
+_GHOST_HONEST_LINE = (
+    "👻 قاعدة العائلة: قياس علني فقط — ما لم "
+    "تستطع ساق قياسه يُعلَن باسمه، ولا يُخمَّن "
+    "شيء. والبوت لا يطلب كلمة مرور ولا رمز "
+    "جلسة ولا كود تحقق لأي حساب — أبداً.")
+
+
+def ghost_parse_input(text):
+    """A family input -> {handle, platform, url}
+    or None. Accepts a public profile link (the
+    full /social parser) or a bare handle (a
+    leading @ is stripped). platform/url are
+    None for a bare handle."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    if "://" in raw or "/" in raw or \
+            "." in raw.split("@")[-1]:
+        parsed = social_parse(raw)
+        if parsed:
+            return {"handle": parsed["handle"],
+                    "platform": parsed["platform"],
+                    "url": parsed["url"]}
+        if "/" in raw:
+            return None
+    handle = raw.lstrip("@").strip()
+    if handle and _SOCIAL_HANDLE_RE.match(handle):
+        return {"handle": handle, "platform": None,
+                "url": None}
+    return None
+
+
+def _ghost_sub_parsed(platform, handle):
+    sub = _social_sub_parsed(platform, handle)
+    if platform == "mastodon":
+        sub["instance"] = "mastodon.social"
+        sub["url"] = ("https://mastodon.social/@"
+                      + handle)
+    return sub
+
+
+def ghost_measure(handle, fetch=None):
+    """The handle measured on every handle
+    platform -> {platform: identity result} in
+    the published platform order. Mastodon is
+    measured on mastodon.social and the card
+    declares it. Roblox (numeric IDs) and
+    Discord (invite codes) are excluded by
+    nature — the cards name the exclusion."""
+    out = {}
+    for plat in _GHOST_PLATFORMS:
+        h = handle
+        if plat == "bluesky" and "." not in h:
+            h = h + ".bsky.social"
+        if h.lower() in _SOCIAL_RESERVED.get(
+                plat, set()):
+            out[plat] = _social_profile_result(
+                "unknown")
+            continue
+        try:
+            out[plat] = social_identity(
+                _ghost_sub_parsed(plat, h),
+                fetch=fetch)
+        except Exception:
+            out[plat] = _social_profile_result(
+                "unknown")
+    return out
+
+
+def ghost_posts_count(profile):
+    """The platform-published post count (the
+    «منشور» count) or None when the platform
+    publishes none."""
+    for label, val in (profile or {}).get(
+            "counts") or []:
+        if label == "منشور" and isinstance(
+                val, int):
+            return val
+    return None
+
+
+def ghost_age_days(created, today=None):
+    """Whole days since a platform-published
+    creation date, or None."""
+    if not created:
+        return None
+    try:
+        day = datetime.date.fromisoformat(
+            str(created).strip()[:10])
+    except Exception:
+        return None
+    if today is None:
+        today = datetime.datetime.now(
+            datetime.timezone.utc).date()
+    days = (today - day).days
+    return days if days >= 0 else None
+
+
+def ghost_activity(ident, today=None):
+    """Activity class of one identity result, by
+    this published rubric -> (key, label):
+      suspended — the platform itself publishes
+        a ban flag (today: Roblox isBanned)
+      dormant — the published post count is 0,
+        or the account is 5+ years old with a
+        published post count of 5 or fewer
+      alive — found, and neither of the above
+      not_found / unknown pass through."""
+    state = ident["state"]
+    if state != "found":
+        return state, state
+    profile = ident.get("profile") or {}
+    if profile.get("banned"):
+        return "suspended", "موقوف"
+    posts = ghost_posts_count(profile)
+    if posts == 0:
+        return "dormant", "خامل"
+    days = ghost_age_days(profile.get("created"),
+                          today=today)
+    if posts is not None and posts <= 5 \
+            and days is not None and days >= 1825:
+        return "dormant", "خامل"
+    return "alive", "حيّ"
+
+
+def _ghost_state_counts(measured, today=None):
+    """(found, ghosts, free, unknown) counts over
+    a ghost_measure result; ghosts = dormant +
+    suspended found accounts."""
+    found = ghosts = free = unknown = 0
+    for ident in measured.values():
+        key, _label = ghost_activity(
+            ident, today=today)
+        if key in ("alive", "dormant",
+                   "suspended"):
+            found += 1
+            if key in ("dormant", "suspended"):
+                ghosts += 1
+        elif key == "not_found":
+            free += 1
+        else:
+            unknown += 1
+    return found, ghosts, free, unknown
+
+
+def _ghost_age_line(ident):
+    profile = ident.get("profile") or {}
+    parts = social_age_parts(profile.get(
+        "created"))
+    if not parts:
+        return None
+    return f"أُنشئ في {parts[0]} ({parts[1]})"
+
+
+def _ghost_evidence_line(ident, today=None):
+    """One short evidence line for a found
+    account: display name, post count and age —
+    only what the platform published."""
+    bits = []
+    if ident.get("name"):
+        bits.append(f"الاسم الظاهر: {ident['name']}")
+    posts = ghost_posts_count(
+        ident.get("profile") or {})
+    if posts is not None:
+        bits.append(f"المنشورات العلنية: {posts}")
+    age = _ghost_age_line(ident)
+    if age:
+        bits.append(age)
+    return " · ".join(bits)
+
+
+_GHOST_REFUSAL = (
+    "❌ لم أفهم المدخل. أرسل رابط ملف عام "
+    "(مثال: https://github.com/you) أو معرّف "
+    "الحساب وحده.")
+
+
+def ghosthunt_card(measured, handle, today=None):
+    """👻 صيّاد الأشباح: the handle's ghost
+    accounts — found but dormant or suspended
+    by the published rubric — with the living,
+    the free and the unmeasured counted."""
+    found, ghosts, free, unknown = \
+        _ghost_state_counts(measured, today=today)
+    lines = [f"👻 صيّاد الأشباح — @{handle}",
+             "الحسابات الخاملة أو الموقوفة التي "
+             "تحمل اسمك وما زالت علنية — هذه هي "
+             "الأشباح: أبواب منسية مفتوحة باسمك.",
+             ""]
+    ghost_lines = []
+    for plat in _GHOST_PLATFORMS:
+        ident = measured[plat]
+        key, label = ghost_activity(
+            ident, today=today)
+        if key not in ("dormant", "suspended"):
+            continue
+        icon = "⛔" if key == "suspended" \
+            else "👻"
+        ev = _ghost_evidence_line(ident)
+        ghost_lines.append(
+            f"{icon} {_SOCIAL_LABELS[plat]} — "
+            f"{label}"
+            + (f" · {ev}" if ev else ""))
+    if ghost_lines:
+        lines.extend(ghost_lines)
+    else:
+        lines.append(
+            "لا حسابات شبحية ظاهرة في المقاس — "
+            "كل حساب موجود باسمك يبدو حياً.")
+    lines.append(
+        f"\n📊 الحصيلة: {found} حساباً موجوداً "
+        f"({ghosts} شبحياً)، والاسم حرّ على "
+        f"{free} منصة، وتعذّر قياس {unknown}.")
+    lines.append(
+        "روبوكس (معرّفات رقمية) وديسكورد (روابط "
+        "دعوة) خارج هذا القياس بطبيعتهما، "
+        "وماستودون قِيس على mastodon.social.")
+    if ghost_lines:
+        lines.append(
+            "\n🧹 ماذا تفعل بشبح؟ خياران مشروعان: "
+            "أعد إحياءه واحمه (كلمة مرور فريدة + "
+            "تحقق بخطوتين)، أو ادفنه نهائياً "
+            "بخطة /burialplan. الشبح المهمل هو "
+            "أسهل باب لانتحالك لاحقاً.")
+    lines.append("\n" + _GHOST_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def ghosthunt_card_lookup(text, fetch=None):
+    parsed = ghost_parse_input(text)
+    if not parsed:
+        return _GHOST_REFUSAL
+    measured = ghost_measure(parsed["handle"],
+                             fetch=fetch)
+    return ghosthunt_card(measured,
+                          parsed["handle"])
+
+
+_GRAVE_STATE_LINES = {
+    "alive": "🟢 حيّ",
+    "dormant": "💀 ميت (موجود لكنه خامل)",
+    "suspended": "⛔ موقوف (المنصة نفسها تنشر "
+                 "علم الإيقاف)",
+    "not_found": "⚪ حرّ (لا حساب بهذا الاسم)",
+    "unknown": "⚠️ تعذّر قياسه",
+}
+
+
+def namegrave_card(measured, handle, today=None):
+    """⚰️ مقبرة الأسماء: the handle's state
+    register — every measured platform with its
+    published state word and its evidence."""
+    lines = [f"⚰️ مقبرة الأسماء — @{handle}",
+             "سجلّ حالة الاسم على كل منصة "
+             "مقاسة: حيّ أو ميت أو حرّ أو موقوف "
+             "— بالدليل الذي تنشره المنصة نفسها.",
+             ""]
+    tally = {"alive": 0, "dormant": 0,
+             "suspended": 0, "not_found": 0,
+             "unknown": 0}
+    for plat in _GHOST_PLATFORMS:
+        ident = measured[plat]
+        key, _label = ghost_activity(
+            ident, today=today)
+        tally[key] = tally.get(key, 0) + 1
+        line = (f"• {_SOCIAL_LABELS[plat]}: "
+                f"{_GRAVE_STATE_LINES[key]}")
+        if key in ("alive", "dormant",
+                   "suspended"):
+            ev = _ghost_evidence_line(ident)
+            if ev:
+                line += f" — {ev}"
+        lines.append(line)
+    lines.append(
+        f"\n📊 القبور: {tally['alive']} حيّ، "
+        f"{tally['dormant']} ميت، "
+        f"{tally['suspended']} موقوف، "
+        f"{tally['not_found']} حرّ، "
+        f"{tally['unknown']} تعذّر قياسه.")
+    lines.append(
+        "«ميت» حكم من عدّاد المنشورات العلني "
+        "وعمر الحساب بقاعدة منشورة في الشيفرة "
+        "— حساب بلا عدّاد منشور لا يُدفَن "
+        "تخميناً. و«حرّ» يعني أن الاسم متاح "
+        "للتسجيل اليوم: من يأخذه غداً قد يكون "
+        "أنت أو منتحلاً — راقبه بـ /nameradar.")
+    lines.append(
+        "روبوكس وديسكورد خارج القياس "
+        "بطبيعتهما (معرّفات رقمية وروابط "
+        "دعوة)، وماستودون قِيس على "
+        "mastodon.social.")
+    lines.append("\n" + _GHOST_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def namegrave_card_lookup(text, fetch=None):
+    parsed = ghost_parse_input(text)
+    if not parsed:
+        return _GHOST_REFUSAL
+    measured = ghost_measure(parsed["handle"],
+                             fetch=fetch)
+    return namegrave_card(measured,
+                          parsed["handle"])
+
+
+def ghost_shadow_collect(handle, fetch=None):
+    """Lookalike variants of the handle measured
+    across the handle platforms -> {found,
+    measured, possible, capped}. The variant
+    set is the published /social one; the sweep
+    order is variant-major then platform order,
+    and the round stops at _GHOST_SHADOW_CAP
+    identity measurements — the cap is data on
+    the card, never a silent cut."""
+    variants = social_name_variants(handle)
+    found = []
+    measured = 0
+    possible = len(variants) * len(
+        _GHOST_PLATFORMS)
+    capped = False
+    for variant in variants:
+        if capped:
+            break
+        for plat in _GHOST_PLATFORMS:
+            if measured >= _GHOST_SHADOW_CAP:
+                capped = True
+                break
+            measured += 1
+            h = variant
+            if plat == "bluesky" and \
+                    "." not in h:
+                h = h + ".bsky.social"
+            if h.lower() in _SOCIAL_RESERVED.get(
+                    plat, set()):
+                continue
+            try:
+                ident = social_identity(
+                    _ghost_sub_parsed(plat, h),
+                    fetch=fetch)
+            except Exception:
+                continue
+            if ident["state"] == "found":
+                found.append({
+                    "variant": variant,
+                    "platform": plat,
+                    "name": ident.get("name")})
+    return {"found": found, "measured": measured,
+            "possible": possible,
+            "capped": capped}
+
+
+def shadowaccts_card(res, handle):
+    """🌑 حسابات الظل: existing lookalikes of
+    the handle, every one stamped «ليس حسابي»
+    — the family's standing tag for accounts
+    that wear your name's shadow."""
+    lines = [f"🌑 حسابات الظل — @{handle}",
+             "أسماء مشابهة لاسمك موجودة فعلاً "
+             "على المنصات المقاسة. كل واحد منها "
+             "موسوم بوسم العائلة الثابت: ليس "
+             "حسابي — حتى يثبت العكس عندك.",
+             ""]
+    if res["found"]:
+        for item in res["found"]:
+            line = (
+                f"• @{item['variant']} على "
+                f"{_SOCIAL_LABELS[item['platform']]}"
+                " — 🏷️ ليس حسابي")
+            if item.get("name"):
+                line += (f" · الاسم الظاهر: "
+                         f"{item['name']}")
+            lines.append(line)
+    else:
+        lines.append(
+            "لا حسابات ظل موجودة في التركيبات "
+            "المقاسة هذه الجولة.")
+    lines.append(
+        f"\n📊 قِيس {res['measured']} تركيبة "
+        f"(متغيّر × منصة) من {res['possible']} "
+        "ممكنة بالقاعدة المنشورة.")
+    if res["capped"]:
+        lines.append(
+            f"⚠️ توقّفت الجولة عند حدّ "
+            f"{_GHOST_SHADOW_CAP} قياساً — بقية "
+            "التركيبات لم تُقَس وتُحتسب هنا "
+            "صراحة، وترتيب القياس هو ترتيب "
+            "المتغيّرات المنشور ثم ترتيب "
+            "المنصات.")
+    lines.append(
+        "\n🧭 ماذا تفعل بظلّ؟ وثّقه عندك "
+        "بالتاريخ والمنصة، واحجز المتغيّرات "
+        "الأهم على منصاتك الحساسة إن استطعت، "
+        "وبلّغ المنصة فقط عمّن ينتحل صفتك "
+        "فعلياً (يدّعي أنه أنت) — مجرد تشابه "
+        "الاسم ليس انتحالاً.")
+    lines.append("\n" + _GHOST_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def shadowaccts_card_lookup(text, fetch=None):
+    parsed = ghost_parse_input(text)
+    if not parsed:
+        return _GHOST_REFUSAL
+    res = ghost_shadow_collect(parsed["handle"],
+                               fetch=fetch)
+    return shadowaccts_card(res, parsed["handle"])
+
+
+def ghost_cdx_snapshots(url, get_text=None):
+    """Wayback CDX snapshot metadata for ONE
+    exact URL -> {count, first, last} of
+    capture timestamps, or None when the index
+    failed. Index rows only; no capture is
+    ever fetched (the /archurls discipline)."""
+    getter = get_text or _arch_get_text
+    query = _ARCHIVE_CDX_URL + "?" + \
+        urllib.parse.urlencode({
+            "url": url, "output": "json",
+            "fl": "timestamp,statuscode",
+            "collapse": "timestamp:8",
+            "limit": "4000"})
+    try:
+        text = getter(query, timeout=30,
+                      cap=_ARCH_BODY_CAP)
+    except Exception:
+        return None
+    try:
+        data = json.loads(text)
+    except Exception:
+        return None
+    if not isinstance(data, list):
+        return None
+    stamps = []
+    for item in data:
+        if not isinstance(item, list) or \
+                not item:
+            continue
+        ts = str(item[0] or "")
+        if len(ts) >= 8 and ts[:8].isdigit():
+            stamps.append(ts)
+    if not stamps:
+        return {"count": 0, "first": None,
+                "last": None}
+    stamps.sort()
+    return {"count": len(stamps),
+            "first": stamps[0],
+            "last": stamps[-1]}
+
+
+def _ghost_ts_date(ts):
+    if not ts or len(ts) < 8:
+        return None
+    return f"{ts[:4]}-{ts[4:6]}-{ts[6:8]}"
+
+
+def archzombie_card(parsed, ident, snaps,
+                    today=None):
+    """🧟 أرشيف الزومبي: one profile URL's
+    archive snapshots read against the
+    account's state today — the zombie is the
+    copy that outlives (or out-sleeps) the
+    account."""
+    label = parsed["label"] if "label" in parsed \
+        else _SOCIAL_LABELS[parsed["platform"]]
+    lines = [f"🧟 أرشيف الزومبي — {label}",
+             f"الرابط: {parsed['url']}", ""]
+    if snaps is None:
+        lines.append(
+            "⚠️ تعذّر الوصول إلى فهرس أرشيف "
+            "الإنترنت (Wayback CDX) — ساق "
+            "الأرشيف لم تُقَس هذه المرة.")
+    elif snaps["count"] == 0:
+        lines.append(
+            "لا لقطات أرشيفية محفوظة لهذا "
+            "الرابط في فهرس Wayback — لا أرشيف "
+            "يعني لا زومبي من هذا الباب.")
+    else:
+        lines.append(
+            f"📸 لقطات محفوظة: {snaps['count']} "
+            f"يوم لقطة مميزاً — الأولى "
+            f"{_ghost_ts_date(snaps['first'])} "
+            f"والأخيرة "
+            f"{_ghost_ts_date(snaps['last'])}.")
+    state = ident["state"]
+    if state == "found":
+        key, act = ghost_activity(ident,
+                                  today=today)
+        lines.append(
+            f"الحساب اليوم: موجود ({act}).")
+    elif state == "not_found":
+        key = "not_found"
+        lines.append("الحساب اليوم: غير موجود "
+                     "على المنصة بهذا المعرّف.")
+    else:
+        key = "unknown"
+        lines.append("الحساب اليوم: تعذّر قياس "
+                     "حالته على المنصة.")
+    verdict = None
+    if snaps and snaps["count"]:
+        last_days = ghost_age_days(
+            _ghost_ts_date(snaps["last"]),
+            today=today)
+        if state == "not_found":
+            verdict = (
+                "🧟 زومبي حقيقي: الحساب مات "
+                "وأرشيفه حيّ — نسخ قديمة من "
+                "صفحته (وصف وصور وروابط) ما "
+                "زالت علنية في الأرشيف رغم "
+                "غيابه.")
+        elif state == "found" and \
+                last_days is not None and \
+                last_days >= 1095 and \
+                key == "dormant":
+            verdict = (
+                "🧟 زومبي مرجّح: الحساب موجود "
+                "لكنه خامل، وأرشيفه متجمّد منذ "
+                "أكثر من ثلاث سنوات — صفحة "
+                "نائمة ونسخها القديمة يقظة.")
+        elif state == "found" and \
+                last_days is not None and \
+                last_days >= 1095 and \
+                key == "suspended":
+            verdict = (
+                "الحساب موقوف على المنصة "
+                "وأرشيفه قديم — نسخ ما قبل "
+                "الإيقاف ما زالت علنية في "
+                "الأرشيف.")
+        elif state == "found" and \
+                last_days is not None and \
+                last_days >= 1095:
+            verdict = (
+                "الحساب حيّ وأرشيفه قديم — "
+                "الزومبي غير مرجّح: الأرشيف "
+                "توقّف عن الالتقاط، لا الحساب "
+                "عن الحياة.")
+        elif state == "found":
+            verdict = (
+                "الأرشيف حديث نسبياً والحساب "
+                "موجود — لا زومبي هنا.")
+    if verdict:
+        lines.append("\n" + verdict)
+    lines.append(
+        "\n📌 ملاحظة الأرشيف: اللقطات نسخ "
+        "علنية يحفظها أرشيف الإنترنت؛ طلبات "
+        "الإزالة والاستثناء تُقدَّم إلى "
+        "archive.org نفسه من مالك الموقع/"
+        "الحساب، والبوت لا يقدّم طلبات باسمك.")
+    lines.append("\n" + _GHOST_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def archzombie_card_lookup(text, fetch=None,
+                           get_text=None):
+    parsed = social_parse(text)
+    if not parsed:
+        return ("❌ أرشيف الزومبي يحتاج رابط "
+                "الملف نفسه (مثال: "
+                "https://github.com/you) — "
+                "المعرّف وحده لا يحدّد أي صفحة "
+                "نقرأ أرشيفها.")
+    ident = social_identity(parsed, fetch=fetch)
+    snaps = ghost_cdx_snapshots(parsed["url"],
+                                get_text=get_text)
+    return archzombie_card(parsed, ident, snaps)
+
+
+def digitaltwin_card(measured, handle,
+                     today=None):
+    """👯 التوأم الرقمي: every found account of
+    the handle assembled into one public
+    identity dossier — the twin a stranger
+    could build from public fields alone. Bios
+    print through the stranger masker; raw
+    contact values never render."""
+    found, _g, free, unknown = \
+        _ghost_state_counts(measured, today=today)
+    lines = [f"👯 التوأم الرقمي — @{handle}"]
+    if not found:
+        lines.append(
+            "لا حسابات موجودة بهذا الاسم في "
+            "المنصات المقاسة — لا توأم يُبنى من "
+            "فراغ.")
+        lines.append(
+            f"الاسم حرّ على {free} منصة، "
+            f"وتعذّر قياس {unknown}.")
+        lines.append("\n" + _GHOST_HONEST_LINE)
+        return "\n".join(lines)
+    names, oldest = [], None
+    for plat in _GHOST_PLATFORMS:
+        ident = measured[plat]
+        if ident["state"] != "found":
+            continue
+        if ident.get("name") and \
+                ident["name"] not in names:
+            names.append(ident["name"])
+        created = (ident.get("profile") or {}
+                   ).get("created")
+        if created and (oldest is None or
+                        str(created)[:10] <
+                        oldest[0]):
+            oldest = (str(created)[:10],
+                      _SOCIAL_LABELS[plat])
+    lines.append(
+        f"وُجد التوأم على {found} منصة من "
+        f"{len(_GHOST_PLATFORMS)} مقاسة.")
+    if names:
+        lines.append(
+            "الأسماء الظاهرة المستخدمة: "
+            + " · ".join(names[:5]))
+    if oldest:
+        lines.append(
+            f"أقدم حساب مقاس: {oldest[1]} "
+            f"({oldest[0]}).")
+    for plat in _GHOST_PLATFORMS:
+        ident = measured[plat]
+        if ident["state"] != "found":
+            continue
+        profile = ident.get("profile") or {}
+        lines.append(
+            f"\n• {_SOCIAL_LABELS[plat]} — "
+            f"{social_profile_url(plat, handle)}")
+        ev = _ghost_evidence_line(ident)
+        if ev:
+            lines.append(f"  {ev}")
+        if profile.get("bio"):
+            bio = _social_public_text(
+                profile["bio"])
+            if len(bio) > 200:
+                bio = bio[:200] + "…"
+            lines.append(f"  الوصف: {bio}")
+        links = social_extract_links(
+            ident.get("texts"),
+            profile.get("links"))
+        for url in links[:3]:
+            lines.append(f"  🔗 {url}")
+    lines.append(
+        f"\n⚪ الاسم حرّ على {free} منصة، "
+        f"وتعذّر قياس {unknown} — والحرّ "
+        "اليوم قد يأخذه غيرك غداً "
+        "(/nameradar يراقب ذلك).")
+    lines.append(
+        "هذه صورتك كما يجمعها أي غريب من "
+        "الحقول العلنية وحدها — راجعها بعين "
+        "الغريب حساباً حساباً بـ "
+        "/strangereye.")
+    lines.append("\n" + _GHOST_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def digitaltwin_card_lookup(text, fetch=None):
+    parsed = ghost_parse_input(text)
+    if not parsed:
+        return _GHOST_REFUSAL
+    measured = ghost_measure(parsed["handle"],
+                             fetch=fetch)
+    return digitaltwin_card(measured,
+                            parsed["handle"])
+
+
+def strangereye_card(parsed, ident, bio_links,
+                     fingerprint):
+    """👁️ عين الغريب: one account exactly as a
+    stranger sees it — the public fields, then
+    the inferences a stranger can draw from
+    THOSE fields and no others. Everything
+    renders through the masker: a raw email or
+    phone number never prints."""
+    label = parsed["label"]
+    lines = [f"👁️ عين الغريب — {label}",
+             f"الرابط: {parsed['url']}", ""]
+    if ident["state"] == "not_found":
+        lines.append(
+            "⚪ الغريب لا يجد شيئاً: لا حساب "
+            "بهذا المعرّف على المنصة.")
+        lines.append("\n" + _GHOST_HONEST_LINE)
+        return "\n".join(lines)
+    if ident["state"] != "found":
+        lines.append(
+            "⚠️ تعذّر قياس ما يراه الغريب — "
+            "واجهة المنصة لم تُقَس هذه المرة، "
+            "فلا حكم في أي اتجاه.")
+        lines.append("\n" + _GHOST_HONEST_LINE)
+        return "\n".join(lines)
+    d = {"identity": ident,
+         "bio_links": bio_links}
+    view = _social_stranger_lines(d)
+    lines.append("🔎 ما يراه الغريب فوراً:")
+    if view:
+        lines.extend(view)
+    else:
+        lines.append(
+            "  لا حقول علنية غنية تنشرها "
+            "المنصة لهذا الحساب.")
+    profile = ident.get("profile") or {}
+    contacts = social_contacts(ident["texts"])
+    infer = []
+    if contacts["emails"]:
+        infer.append(
+            "بريدك مكشوف للغرباء مقنّعاً هنا "
+            "لكنهم يرونه كاملاً في الوصف: "
+            + "، ".join(contacts["masked"])
+            + " — يصل إليه السبام ومحاولات "
+              "الاسترداد والتصيّد.")
+    if contacts["phone"]:
+        infer.append(
+            "رقم هاتف ظاهر في وصفك العلني — "
+            "الغريب يربطه بحساباتك الأخرى "
+            "وباسمك.")
+    for item in bio_links or []:
+        host = (urllib.parse.urlparse(
+            item["url"]).hostname or "").lower()
+        for prefix in ("www.", "m."):
+            if host.startswith(prefix):
+                host = host[len(prefix):]
+                break
+        plat = _SOCIAL_HOSTS.get(host)
+        if plat and plat != parsed["platform"]:
+            infer.append(
+                f"رابط في وصفك يقود الغريب إلى "
+                f"حسابك على "
+                f"{_SOCIAL_LABELS[plat]} — "
+                "حساباتك تربط بعضها بعضاً "
+                "بنفسك.")
+            break
+    if profile.get("created"):
+        age = _ghost_age_line(ident)
+        if age:
+            infer.append(
+                f"عمر حسابك معلن: {age} — "
+                "الغريب يقرأ قدم وجودك على "
+                "المنصة.")
+    if profile.get("counts"):
+        infer.append(
+            "أرقام نشاطك (متابِعون ومنشورات) "
+            "معلنة — الغريب يقدّر حجم حضورك "
+            "منها.")
+    if ident.get("name") and \
+            ident["name"].lower() != \
+            parsed["handle"].lower():
+        infer.append(
+            f"اسمك الظاهر «{ident['name']}» "
+            "مختلف عن معرّفك — الغريب يعرف "
+            "اسماً أقرب إلى اسمك الحقيقي.")
+    if fingerprint:
+        others = [p for p, s in
+                  fingerprint.items()
+                  if s == "found"]
+        if others:
+            infer.append(
+                f"نفس المعرّف موجود على "
+                f"{len(others)} منصة أخرى "
+                "مقاسة — الغريب يربط هذه "
+                "الحسابات كلها بشخص واحد.")
+    lines.append("\n🧠 ما يستطيع الغريب "
+                 "استنتاجه من نفس الحقول:")
+    if infer:
+        lines.extend(f"• {x}" for x in infer)
+    else:
+        lines.append(
+            "• لا استنتاجات إضافية من الحقول "
+            "العلنية المقاسة — وصفك مغلق "
+            "نسبياً.")
+    lines.append(
+        "\nكل ما فوق من حقول علنية وحدها، "
+        "وبالقناع نفسه الذي تراه هنا: بريد "
+        "مقنّع ورقم مخفي — القيم الخام لا "
+        "تُطبع أبداً.")
+    lines.append("\n" + _GHOST_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def strangereye_card_lookup(text, fetch=None):
+    parsed = social_parse(text)
+    if not parsed:
+        return ("❌ عين الغريب تحتاج رابط ملف "
+                "عام (مثال: "
+                "https://github.com/you) — عين "
+                "واحدة على حساب واحد.")
+    ident = social_identity(parsed, fetch=fetch)
+    bio_links = []
+    fingerprint = None
+    if ident["state"] == "found":
+        try:
+            bio_links = social_bio_links(ident)
+        except Exception:
+            bio_links = []
+        if len(parsed["handle"]) >= 3 and \
+                not parsed["handle"].isdigit() \
+                and parsed["platform"] not in (
+                    "discord", "roblox"):
+            try:
+                fingerprint = social_fingerprint(
+                    parsed, fetch=fetch)
+            except Exception:
+                fingerprint = None
+    return strangereye_card(parsed, ident,
+                            bio_links, fingerprint)
+
+
+def ghost_gravatar(email, fetch=None):
+    """The email's Gravatar shadow -> {state,
+    name, username, url, location, accounts}.
+    Measured 2026-12-07: the profile endpoint
+    for a KNOWN hash returns a JSON entry
+    (display name, username, location, verified
+    accounts); for an UNKNOWN hash it returns
+    an empty 200 body after the redirect to
+    en.gravatar.com. Anything else is unknown —
+    never a guess either way."""
+    fetch = fetch or _social_fetch
+    digest = hashlib.md5(
+        email.strip().lower().encode(
+            "utf-8")).hexdigest()
+    url = f"https://www.gravatar.com/{digest}.json"
+    try:
+        status, body = fetch(url)
+    except Exception:
+        return {"state": "unknown"}
+    data = _social_json(body)
+    if data is not None:
+        entry = data.get("entry")
+        if isinstance(entry, list) and entry \
+                and isinstance(entry[0], dict):
+            e = entry[0]
+            accounts = []
+            for acc in e.get("accounts") or []:
+                if isinstance(acc, dict) and \
+                        acc.get("domain"):
+                    accounts.append(
+                        str(acc["domain"]))
+            return {
+                "state": "found",
+                "name": e.get("displayName")
+                or None,
+                "username": e.get(
+                    "preferredUsername") or None,
+                "url": e.get("profileUrl")
+                or None,
+                "location": e.get(
+                    "currentLocation") or None,
+                "accounts": accounts[:5]}
+        if isinstance(entry, list):
+            return {"state": "not_found"}
+        return {"state": "unknown"}
+    if status == 200 and not (body or "").strip():
+        return {"state": "not_found"}
+    if status == 404:
+        return {"state": "not_found"}
+    return {"state": "unknown"}
+
+
+def emailshadow_card(email, xon, grav, leaks):
+    """🌫️ ظلّ البريد: one email's public
+    shadow, three legs — breaches, Gravatar,
+    the local part in leak material. The
+    address prints MASKED everywhere; the raw
+    address never renders."""
+    masked = social_mask_email(email)
+    lines = [f"🌫️ ظلّ البريد — {masked}",
+             "ظلّ هذا البريد في العلن: أين ظهر "
+             "وماذا يربط الغرباء به. البريد "
+             "نفسه مطبوع مقنّعاً دائماً.", ""]
+    if xon is None:
+        lines.append("• تسرّبات البريد: تعذّر "
+                     "القياس.")
+    elif xon["state"] == "breached":
+        names = xon["names"][
+            :_SOCIAL_MAX_BREACH_NAMES]
+        lines.append(
+            f"🔴 البريد ظهر في {xon['count']} "
+            "تسرّباً معروفاً (XposedOrNot): "
+            + "، ".join(names)
+            + ("…" if xon["count"] > len(names)
+               else ""))
+    elif xon["state"] == "clean":
+        lines.append(
+            "🟢 البريد غير موجود في قاعدة "
+            "XposedOrNot — غيابه هناك ليس "
+            "شهادة أنه لم يتسرّب قط.")
+    else:
+        lines.append(
+            "⚠️ تسرّبات البريد: تعذّرت خدمة "
+            "XposedOrNot — لم تُقَس.")
+    if grav["state"] == "found":
+        lines.append(
+            "\n🪞 للبريد وجه علني على Gravatar "
+            "(خدمة الصور/الملفات المرتبطة "
+            "بالبريد):")
+        if grav.get("name"):
+            lines.append(f"  الاسم: {grav['name']}")
+        if grav.get("username"):
+            lines.append(
+                f"  اسم المستخدم: "
+                f"@{grav['username']}")
+        if grav.get("location"):
+            lines.append(
+                f"  الموقع المعلن: "
+                f"{grav['location']}")
+        if grav.get("accounts"):
+            lines.append(
+                "  حسابات موثّقة مرتبطة: "
+                + "، ".join(grav["accounts"]))
+        if grav.get("url"):
+            lines.append(f"  {grav['url']}")
+    elif grav["state"] == "not_found":
+        lines.append(
+            "\n🪞 Gravatar: لا ملف علني مرتبطاً "
+            "بهذا البريد.")
+    else:
+        lines.append(
+            "\n🪞 Gravatar: تعذّر القياس هذه "
+            "المرة.")
+    local = email.split("@")[0]
+    if leaks is None:
+        lines.append(
+            "\n• اسم البريد المحلي في مواد "
+            "التسرّب: لم يُقَس (الجزء المحلي "
+            "أقصر من أن يُبحث عنه بموثوقية "
+            "أو تعذّر المجمّع).")
+    else:
+        typed, plain = _social_leak_counts(leaks)
+        if typed:
+            lines.append(
+                f"\n🔴 الجزء المحلي «{local}» "
+                "يظهر في مواد تسرّب بأنماط "
+                "أسرار معروفة — إن كان اسمك "
+                "المستخدم نفسه في خدمات أخرى "
+                "فاربط النقطتين.")
+        elif plain:
+            lines.append(
+                f"\n🟡 الجزء المحلي «{local}» "
+                "مذكور في مواد تسرّب عامة بلا "
+                "أنماط أسرار.")
+        else:
+            lines.append(
+                f"\n🟢 الجزء المحلي «{local}» "
+                "غير ظاهر في مصادر التسرّب "
+                "المقاسة.")
+    lines.append(
+        "\n🧹 تقليص الظلّ: بريد مخصّص للتسجيلات "
+        "العامة يفصل ظلّك عن بريد حساباتك "
+        "المهمة، وحذف ملف Gravatar غير "
+        "المستخدم يطفئ وجهه العلني.")
+    lines.append("\n" + _GHOST_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def emailshadow_card_lookup(text, fetch=None,
+                            xon_fetch=None,
+                            pastes_fn=None,
+                            gh_fn=None):
+    email = (text or "").strip()
+    if not _SOCIAL_EMAIL_FULL_RE.match(email):
+        return ("❌ أرسل بريداً إلكترونياً "
+                "كاملاً (مثال: name@mail.com) — "
+                "يُفحص ظلّه العلني ويُطبع "
+                "مقنّعاً دائماً.")
+    try:
+        xon = social_xon_check(
+            email, fetch=xon_fetch or fetch)
+    except Exception:
+        xon = {"state": "down", "names": [],
+               "count": 0}
+    grav = ghost_gravatar(email, fetch=fetch)
+    local = email.split("@")[0]
+    leaks = None
+    if len(local) >= 3:
+        leaks = social_leaks(local,
+                             pastes_fn=pastes_fn,
+                             gh_fn=gh_fn)
+    return emailshadow_card(email, xon, grav,
+                            leaks)
+
+
+# Burial routes: the in-app path each platform
+# itself publishes, plus the official entry
+# link ONLY where one was measured live at
+# build time (2026-12-07, build egress). A
+# platform without a measured link gets its
+# in-app path alone — no link is ever invented.
+_GHOST_BURIAL_ROUTES = {
+    "instagram": {
+        "path": "مركز الحسابات ← التفاصيل "
+                "الشخصية ← ملكية الحساب "
+                "والتحكم في الحساب ← إلغاء "
+                "التفعيل أو الحذف ← حذف الحساب",
+        "link": "https://www.instagram.com/"
+                "accounts/remove/request/"
+                "permanent/",
+        "note": "توجد مهلة استرجاع معلنة من "
+                "المنصة قبل الحذف النهائي — "
+                "الدخول خلالها يلغي الطلب."},
+    "facebook": {
+        "path": "مركز الحسابات ← التفاصيل "
+                "الشخصية ← ملكية الحساب "
+                "والتحكم في الحساب ← إلغاء "
+                "التفعيل أو الحذف ← حذف الحساب",
+        "link": "https://www.facebook.com/"
+                "help/delete_account",
+        "note": "التعطيل يخفيك مؤقتاً؛ الحذف "
+                "وحده هو الدفن، وبعده مهلة "
+                "استرجاع معلنة قبل التنفيذ."},
+    "telegram": {
+        "path": "صفحة إلغاء التفعيل الرسمية "
+                "— تحذف الحساب وبياناته فوراً",
+        "link": "https://telegram.org/"
+                "deactivate",
+        "note": "حذف التطبيق وحده لا يحذف "
+                "الحساب. وداخل الإعدادات خيار "
+                "حذف تلقائي عند الخمول الطويل "
+                "— بديل بطيء لا دفن فوري."},
+    "youtube": {
+        "path": "حساب Google ← البيانات "
+                "والخصوصية ← حذف خدمة أو حذف "
+                "حسابك (YouTube خدمة داخل "
+                "حساب Google)",
+        "link": "https://myaccount.google."
+                "com/delete-services-or-"
+                "account",
+        "note": "يمكن حذف خدمة YouTube "
+                "وحدها دون بقية حساب Google."},
+    "snapchat": {
+        "path": "بوابة الحسابات ← حذف "
+                "حسابي (تعطيل أولاً ثم حذف "
+                "بعد المهلة المعلنة)",
+        "link": "https://help.snapchat.com/"
+                "hc/en-us/articles/"
+                "7012399221652",
+        "note": "صفحة المساعدة الرسمية "
+                "الموصوفة هنا هي بوابة الدخول "
+                "المقاسة لبوابة الحسابات."},
+    "tiktok": {
+        "path": "الإعدادات والخصوصية ← "
+                "إدارة الحساب ← حذف الحساب",
+        "link": "https://www.tiktok.com/"
+                "legal/page/global/account-"
+                "deletion",
+        "note": "صفحة المنصة القانونية "
+                "المعلنة تصف الحذف وآثاره."},
+    "x": {
+        "path": "الإعدادات والخصوصية ← "
+                "حسابك ← إلغاء تفعيل حسابك",
+        "link": None,
+        "note": "إلغاء التفعيل أولاً؛ إن لم "
+                "تدخل خلال ٣٠ يوماً يُحذف "
+                "الحساب نهائياً — الدخول "
+                "خلالها يعيده."},
+    "github": {
+        "path": "الإعدادات ← الحساب ← حذف "
+                "حسابك",
+        "link": None,
+        "note": "قبلها: انقل أو احذف "
+                "المستودعات والمنظمات التي "
+                "تملكها وحدك، وإلا تعطّل "
+                "الحذف."},
+}
+
+_GHOST_BURIAL_BEFORE = (
+    "نزّل أرشيفك من أداة التصدير داخل "
+    "المنصة نفسها (صورك ورسائلك وبياناتك) "
+    "— بعد الحذف لا استرجاع.",
+    "احفظ رموز استرداد التحقق بخطوتين في "
+    "مكان آمن خارج الحساب.",
+    "افحص أين تستخدم هذا الحساب للدخول "
+    "إلى خدمات أخرى (دخول موحّد) وبدّل "
+    "طريقة الدخول هناك أولاً — دفنه قبلها "
+    "يقفل عليك أبواباً أخرى.",
+    "ألغِ صلاحيات التطبيقات المرتبطة من "
+    "إعدادات الحساب نفسه.",
+    "أخبر جهات اتصالك المهمة بقناتك "
+    "الجديدة قبل الإغلاق.",
+)
+
+_GHOST_BURIAL_AFTER = (
+    "نسخ المنصة الاحتياطية الداخلية: "
+    "تحتفظ المنصات عادة ببيانات محذوفة "
+    "فترة احتفاظ معلنة في سياساتها قبل "
+    "المحو الكامل.",
+    "نسخ الآخرين: لقطات الشاشة وإعادة "
+    "النشر والاقتباسات خارج يدك ويد "
+    "المنصة.",
+    "أرشيف الإنترنت: لقطات صفحتك العلنية "
+    "قد تبقى بعد موت الحساب — افحصها بـ "
+    "/archzombie.",
+    "سماسرة البيانات وذواكر محركات "
+    "البحث: نسخ مجمّعة سابقة لا يمحوها "
+    "حذف الحساب — عالِجها من /blackholes.",
+    "الالتزامات القانونية: بعض البيانات "
+    "تُحفَظ قانوناً (فواتير ومعاملات) "
+    "حتى بعد إغلاق الحساب.",
+)
+
+
+def burialplan_card(platform):
+    """⚰️ خطة الدفن: a closure plan for one
+    platform — advice and checklist ONLY. The
+    bot deletes nothing anywhere; every step
+    is the owner's hand inside his own
+    account."""
+    label = _SOCIAL_LABELS.get(
+        platform, platform)
+    lines = [f"⚰️ خطة الدفن — {label}",
+             "خطة إغلاق كاملة تنفّذها أنت "
+             "بيدك داخل حسابك. البوت لا يحذف "
+             "شيئاً ولا يدخل أي حساب — هذه "
+             "خريطة الطريق فقط.", "",
+             "🧳 قبل الدفن:"]
+    lines.extend(f"• {x}" for x in
+                 _GHOST_BURIAL_BEFORE)
+    route = _GHOST_BURIAL_ROUTES.get(platform)
+    lines.append(f"\n🗺️ طريق الحذف على "
+                 f"{label}:")
+    if route:
+        lines.append(f"• المسار: {route['path']}")
+        if route.get("link"):
+            lines.append(
+                f"• البوابة الرسمية (قِيس "
+                f"رابطها عند بناء هذه الأداة): "
+                f"{route['link']}")
+        if route.get("note"):
+            lines.append(f"• {route['note']}")
+    else:
+        lines.append(
+            "• لا طريق مخصّص محفوظ لهذه "
+            "المنصة في هذه الخطة — الطريق "
+            "العام: من داخل التطبيق/الموقع: "
+            "الإعدادات ← الحساب (أو الخصوصية) "
+            "← حذف الحساب أو إلغاء تفعيله، "
+            "وابدأ من صفحة مساعدة المنصة "
+            "الرسمية إن تعثّر المسار.")
+    lines.append("\n🕳️ ما يبقى بعد الدفن:")
+    lines.extend(f"• {x}" for x in
+                 _GHOST_BURIAL_AFTER)
+    lines.append(
+        "\n📌 نفّذ بنفسك ثم تحقّق: بعد "
+        "اكتمال مهلة المنصة، افحص الاسم "
+        "بـ /namegrave — يجب أن يقرأ «حرّ» "
+        "أو يبقى الأرشيف وحده شاهداً "
+        "(/archzombie).")
+    lines.append("\n" + _GHOST_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def burialplan_card_lookup(text):
+    raw = (text or "").strip()
+    parsed = social_parse(raw)
+    if parsed:
+        return burialplan_card(
+            parsed["platform"])
+    key = raw.lower().lstrip("@")
+    if key in _SOCIAL_LABELS:
+        return burialplan_card(key)
+    for plat, label in _SOCIAL_LABELS.items():
+        if raw and raw in label:
+            return burialplan_card(plat)
+    return ("❌ أرسل رابط حسابك على المنصة "
+            "المراد دفن حسابها (مثال: "
+            "https://github.com/you) أو اسم "
+            "المنصة — تصلك خطة إغلاقها "
+            "الكاملة.")
+
+
+# Data brokers / people-search sites, measured
+# at build time (2026-12-07, build egress):
+# «200» answered the probe; «جدار» answered an
+# anti-bot 403 — the page is the broker's
+# published official removal path and opens
+# from a normal browser. A broker whose path
+# could not be verified is not listed at all.
+_GHOST_BROKERS = (
+    ("Spokeo", "https://www.spokeo.com/optout",
+     "200"),
+    ("Acxiom", "https://www.acxiom.com/optout/",
+     "200"),
+    ("Whitepages",
+     "https://www.whitepages.com/"
+     "suppression-requests", "جدار"),
+    ("BeenVerified",
+     "https://www.beenverified.com/app/"
+     "optout/search", "جدار"),
+    ("FastPeopleSearch",
+     "https://www.fastpeoplesearch.com/"
+     "removal", "جدار"),
+    ("TruePeopleSearch",
+     "https://www.truepeoplesearch.com/"
+     "removal", "جدار"),
+    ("PeopleFinders",
+     "https://www.peoplefinders.com/manage",
+     "جدار"),
+)
+
+
+def ghost_blackholes_card():
+    """🕳️ الثقوب السوداء: the data brokers
+    that keep copies of your public data after
+    every account is buried — with their
+    official removal paths. A static card:
+    the list was measured at build time and
+    no runtime fetch happens here."""
+    lines = ["🕳️ الثقوب السوداء — سماسرة "
+             "البيانات",
+             "هذه المواقع تجمع بيانات علنية "
+             "(سجلّات عامة وملفات تواصل "
+             "ومصادر تجارية) وتبيع/تعرض "
+             "ملفات جاهزة عن الأشخاص. حذف "
+             "حساباتك لا يمسّ نسخها — لهذا "
+             "هي ثقوب سوداء: ما سقط فيها "
+             "يحتاج إزالة منفصلة من كل واحد "
+             "منها.", "",
+             "🗑️ مسارات الإزالة الرسمية "
+             "(قِيس كل رابط عند بناء هذه "
+             "الأداة، 2026-12-07):"]
+    for name, url, state in _GHOST_BROKERS:
+        suffix = (" — أجاب عند القياس"
+                  if state == "200" else
+                  " — جدار آلي ضد الروبوتات "
+                  "عند القياس؛ يُفتح من "
+                  "متصفح عادي")
+        lines.append(f"• {name}: {url}{suffix}")
+    lines.append(
+        "\n🧭 طريقة العمل: الإزالة تُنفَّذ "
+        "بيدك داخل موقع السمسار نفسه "
+        "(بحث عن ملفك ثم طلب إزالة/إخفاء "
+        "من نفس الصفحة) — البوت لا يرسل "
+        "طلبات باسمك ولا يملك أن يزيل "
+        "شيئاً عنك.")
+    lines.append(
+        "السماسرة يعيدون الاستيراد من "
+        "مصادرهم دورياً: ملف أزلته اليوم قد "
+        "يعود بعد أشهر — أعد الفحص كل "
+        "بضعة أشهر، وابدأ بظلّ بريدك "
+        "(/emailshadow) ومقبرة اسمك "
+        "(/namegrave) لتعرف أين تقف.")
+    lines.append(
+        "القائمة مقاسة لا شاملة: سماسرة "
+        "آخرون موجودون ولم تُتحقق مساراتهم "
+        "عند البناء فلم تُدرج — غياب سمسار "
+        "من هنا لا يعني أنه لا يملك نسخة "
+        "عنك.")
+    lines.append("\n" + _GHOST_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def ghost_radar_names_for(user_id):
+    with db() as c:
+        rows = c.execute(
+            "SELECT handle, created_ts,"
+            " last_check_ts, has_baseline"
+            " FROM ghost_radar_names"
+            " WHERE user_id=? ORDER BY handle",
+            (user_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def ghost_radar_get(user_id, name):
+    """One of the caller's watched handles by
+    name (case-insensitive match over his own
+    rows only)."""
+    want = (name or "").strip().lstrip(
+        "@").lower()
+    if not want:
+        return None
+    for row in ghost_radar_names_for(user_id):
+        if row["handle"].lower() == want:
+            return row
+    return None
+
+
+def ghost_radar_states_for(user_id, handle):
+    with db() as c:
+        rows = c.execute(
+            "SELECT platform, state"
+            " FROM ghost_radar_states"
+            " WHERE user_id=? AND handle=?",
+            (user_id, handle)).fetchall()
+    return {r["platform"]: r["state"]
+            for r in rows}
+
+
+def ghost_radar_census(handle, fetch=None):
+    """One radar round's raw measurement ->
+    {decisive: {platform: found|not_found},
+    unknown: [platform]}. Only decisive
+    states ever touch storage."""
+    measured = ghost_measure(handle, fetch=fetch)
+    decisive, unknown = {}, []
+    for plat in _GHOST_PLATFORMS:
+        state = measured[plat]["state"]
+        if state in ("found", "not_found"):
+            decisive[plat] = state
+        else:
+            unknown.append(plat)
+    return {"decisive": decisive,
+            "unknown": unknown}
+
+
+def ghost_radar_round(user_id, row, fetch=None,
+                      now=None):
+    """Run one round for a registered handle
+    and diff it against the stored states.
+    Brandwatch honesty rules: a round with NO
+    decisive state changes nothing but the
+    check timestamp (no baseline is built, no
+    stored state is touched); a name that
+    becomes found where the baseline said
+    not_found is TAKEN news; a disappearance
+    is counted, never alerted."""
+    now = time.time() if now is None else now
+    handle = row["handle"]
+    census = ghost_radar_census(handle,
+                                fetch=fetch)
+    decisive = census["decisive"]
+    base = {"handle": handle,
+            "unknown": census["unknown"],
+            "decisive": len(decisive)}
+    if not decisive:
+        with db() as c:
+            c.execute(
+                "UPDATE ghost_radar_names SET"
+                " last_check_ts=? WHERE"
+                " user_id=? AND handle=?",
+                (now, user_id, handle))
+        return {**base, "ok": False,
+                "built_baseline": False,
+                "taken": [], "gone": 0}
+    stored = ghost_radar_states_for(user_id,
+                                    handle)
+    built = not row["has_baseline"]
+    taken, gone = [], 0
+    with db() as c:
+        for plat, state in decisive.items():
+            old = stored.get(plat)
+            if old is None:
+                c.execute(
+                    "INSERT OR IGNORE INTO"
+                    " ghost_radar_states"
+                    " (user_id, handle,"
+                    " platform, state,"
+                    " first_seen_ts) VALUES"
+                    " (?,?,?,?,?)",
+                    (user_id, handle, plat,
+                     state, float(now)))
+                continue
+            if not built:
+                if state == "found" and \
+                        old == "not_found":
+                    taken.append(plat)
+                elif state == "not_found" and \
+                        old == "found":
+                    gone += 1
+            if state != old:
+                c.execute(
+                    "UPDATE ghost_radar_states"
+                    " SET state=? WHERE"
+                    " user_id=? AND handle=?"
+                    " AND platform=?",
+                    (state, user_id, handle,
+                     plat))
+        c.execute(
+            "UPDATE ghost_radar_names SET"
+            " has_baseline=1, last_check_ts=?"
+            " WHERE user_id=? AND handle=?",
+            (now, user_id, handle))
+    taken.sort(key=lambda p: _GHOST_PLATFORMS
+               .index(p))
+    return {**base, "ok": True,
+            "built_baseline": built,
+            "taken": taken, "gone": gone}
+
+
+def _ghost_radar_summary_lines(user_id, row):
+    states = ghost_radar_states_for(
+        user_id, row["handle"])
+    found = sum(1 for s in states.values()
+                if s == "found")
+    free = sum(1 for s in states.values()
+               if s == "not_found")
+    return found, free, len(states)
+
+
+def nameradar_register_card(user_id, text,
+                            fetch=None, now=None):
+    """📡 رادار الاسم: register a handle and
+    build its baseline census."""
+    now = time.time() if now is None else now
+    parsed = ghost_parse_input(text)
+    if not parsed:
+        return _GHOST_REFUSAL
+    handle = parsed["handle"]
+    existing = ghost_radar_get(user_id, handle)
+    if existing:
+        res = ghost_radar_round(
+            user_id, existing, fetch=fetch,
+            now=now)
+        return nameradar_check_card_result(
+            res, note="الاسم مسجّل في رادارك "
+                      "أصلاً — هذه جولة فحص "
+                      "جديدة له:")
+    mine = ghost_radar_names_for(user_id)
+    if len(mine) >= _GHOST_RADAR_CAP:
+        return (
+            f"📡 رادار الاسم ممتلئ: تراقب "
+            f"{_GHOST_RADAR_CAP} أسماء (الحدّ "
+            "المنشور). أزل اسماً بـ "
+            "/nameradarremove قبل إضافة "
+            "جديد.")
+    with db() as c:
+        c.execute(
+            "INSERT OR IGNORE INTO"
+            " ghost_radar_names (user_id,"
+            " handle, created_ts,"
+            " last_check_ts, has_baseline)"
+            " VALUES (?,?,?,?,0)",
+            (user_id, handle, float(now),
+             float(now)))
+    row = ghost_radar_get(user_id, handle)
+    res = ghost_radar_round(user_id, row,
+                            fetch=fetch, now=now)
+    lines = [f"📡 رادار الاسم — @{handle}"]
+    if res["ok"]:
+        found, free, _n = \
+            _ghost_radar_summary_lines(
+                user_id, row)
+        lines.append(
+            "سُجّل الاسم وبُني خطّ أساسه من "
+            "قياس المنصات العلني:")
+        lines.append(
+            f"  • موجود على {found} منصة "
+            "اليوم.")
+        lines.append(
+            f"  • حرّ على {free} منصة — هذه "
+            "هي الجبهة التي يراقبها الرادار: "
+            "إن صار الاسم مأخوذاً على أي "
+            "منها وصلك تنبيه.")
+    else:
+        lines.append(
+            "سُجّل الاسم، لكن جولة الأساس لم "
+            "تُقَس أي منصة قياساً حاسماً — "
+            "لا خطّ أساس بعد، وسيُبنى عند أول "
+            "جولة ناجحة (أعد المحاولة فوراً "
+            "بـ /nameradarcheck).")
+    if res["unknown"]:
+        lines.append(
+            f"  • تعذّر قياس "
+            f"{len(res['unknown'])} منصة في "
+            "هذه الجولة — تُحتسب ولا تُخفى.")
+    lines.append(
+        "\nالفحص التلقائي يجري عند نشاط "
+        "الخدمة كل ٢٤ ساعة تقريباً؛ واليدوي "
+        "بـ /nameradarcheck فوري دائماً.")
+    lines.append("\n" + _GHOST_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def nameradar_check_card_result(res, note=None):
+    lines = [f"📡 رادار الاسم — "
+             f"@{res['handle']}"]
+    if note:
+        lines.append(note)
+    if not res["ok"]:
+        lines.append(
+            "تعذّرت الجولة: لم تُقَس أي منصة "
+            "قياساً حاسماً — لم يتغيّر شيء "
+            "محفوظ، وأعد المحاولة لاحقاً.")
+    elif res["built_baseline"]:
+        lines.append(
+            "بُني خطّ الأساس في هذه الجولة — "
+            "الأساس لا يُنبَّه به أبداً؛ "
+            "التنبيه يبدأ من التغيّر بعده.")
+    elif res["taken"]:
+        lines.append(
+            "🔴 الاسم صار مأخوذاً على:")
+        for plat in res["taken"]:
+            lines.append(
+                f"  • {_SOCIAL_LABELS[plat]} "
+                "— كان حراً في خطّ الأساس "
+                "وهو موجود الآن. إن سجّلته "
+                "أنت فهو لك؛ وإن لم تفعل "
+                "فوثّقه وراقب ما يُنشر منه — "
+                "قد يكون انتحالاً في أوله.")
+        if res["gone"]:
+            lines.append(
+                f"واختفت حسابات من "
+                f"{res['gone']} منصة (تُحصى "
+                "ولا تُنبَّه).")
+    elif res["gone"]:
+        lines.append(
+            f"لا أسماء جديدة مأخوذة. واختفت "
+            f"حسابات من {res['gone']} منصة "
+            "منذ الأساس (تُحصى ولا تُنبَّه "
+            "— الاختفاء قد يكون إغلاقاً من "
+            "صاحبها).")
+    else:
+        lines.append(
+            "لا تغيير: الاسم على حاله في كل "
+            "المنصات المقاسة.")
+    if res["unknown"]:
+        lines.append(
+            f"⚠️ تعذّر قياس "
+            f"{len(res['unknown'])} منصة في "
+            "هذه الجولة — حالاتها المحفوظة "
+            "لم تتغيّر.")
+    lines.append("\n" + _GHOST_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def nameradar_check_card(user_id, text,
+                         fetch=None, now=None):
+    row = ghost_radar_get(user_id, text)
+    if not row:
+        return (f"❌ «{(text or '').strip()}» "
+                "ليس في رادار أسمائك. سجّله بـ "
+                "/nameradar أولاً.")
+    res = ghost_radar_round(user_id, row,
+                            fetch=fetch, now=now)
+    return nameradar_check_card_result(res)
+
+
+def nameradar_list_card(user_id):
+    """The /nameradarlist card — the caller's
+    watched handles from storage only."""
+    mine = ghost_radar_names_for(user_id)
+    lines = ["📡 رادار الاسم — أسماؤك"]
+    if not mine:
+        lines.append("لا أسماء مسجّلة بعد. "
+                     "سجّل أول اسم بـ "
+                     "/nameradar.")
+        return "\n".join(lines)
+    for row in mine:
+        lines.append(
+            f"\n• @{row['handle']} — آخر فحص: "
+            f"{_watch_fmt_ts(row['last_check_ts'])}")
+        if row["has_baseline"]:
+            found, free, _n = \
+                _ghost_radar_summary_lines(
+                    user_id, row)
+            lines.append(
+                f"  خط الأساس: موجود على "
+                f"{found} منصة، وحرّ على "
+                f"{free}.")
+        else:
+            lines.append(
+                "  بلا خطّ أساس بعد — سيُبنى "
+                "عند أول جولة ناجحة (أعد "
+                "المحاولة فوراً بـ "
+                "/nameradarcheck).")
+    lines.append(
+        "\nالفحص التلقائي يجري عند نشاط "
+        "الخدمة؛ واليدوي بـ /nameradarcheck "
+        "فوري دائماً.")
+    lines.append("لإزالة اسم: /nameradarremove "
+                 "ثم أرسل اسمه.")
+    lines.append("\n" + _GHOST_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def nameradar_remove(user_id, name):
+    row = ghost_radar_get(user_id, name)
+    if not row:
+        return False
+    with db() as c:
+        c.execute(
+            "DELETE FROM ghost_radar_states"
+            " WHERE user_id=? AND handle=?",
+            (user_id, row["handle"]))
+        c.execute(
+            "DELETE FROM ghost_radar_names"
+            " WHERE user_id=? AND handle=?",
+            (user_id, row["handle"]))
+    return True
+
+
+def ghost_radar_due(now=None):
+    now = time.time() if now is None else now
+    due = []
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, handle,"
+            " created_ts, last_check_ts"
+            " FROM ghost_radar_names").fetchall()
+    for r in rows:
+        base = r["last_check_ts"]
+        if base is None:
+            base = r["created_ts"]
+        if now - float(base) >= \
+                _GHOST_RADAR_INTERVAL:
+            due.append((r["user_id"],
+                        r["handle"]))
+    return due
+
+
+def ghost_radar_alert_card(handle, taken):
+    lines = [f"📡 رادار الاسم — @{handle}",
+             "🔴 الاسم صار مأخوذاً على:"]
+    for plat in taken:
+        lines.append(
+            f"  • {_SOCIAL_LABELS[plat]} — "
+            "كان حراً في خطّ أساسك وهو "
+            "موجود الآن.")
+    lines.append(
+        "إن سجّلته أنت فهو لك؛ وإن لم تفعل "
+        "فوثّقه بالتاريخ وراقب ما يُنشر منه "
+        "— قد يكون انتحالاً في أوله، "
+        "والتوثيق المبكر أقوى أدلّتك عند "
+        "المنصة.")
+    lines.append("\n" + _GHOST_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def ghost_radar_run_due(due, fetch=None,
+                        now=None, notify=None):
+    """Run due name-radar rounds; alert each
+    owner ONLY when a name became TAKEN
+    (silence means no news — baselines built,
+    failed rounds and disappearances stay
+    silent here and surface in /nameradarlist
+    and /nameradarcheck)."""
+    notify = notify or send
+    results = {}
+    for user_id, handle in due:
+        row = ghost_radar_get(user_id, handle)
+        if not row:
+            continue
+        try:
+            res = ghost_radar_round(
+                user_id, row, fetch=fetch,
+                now=now)
+        except Exception as exc:
+            print(f"ghost radar check failed "
+                  f"for {handle}: {exc}")
+            continue
+        results[(user_id, handle)] = res
+        if res["ok"] and res["taken"]:
+            try:
+                notify(user_id,
+                       ghost_radar_alert_card(
+                           handle, res["taken"]))
+            except Exception:
+                pass
+    return results
+
+
+_GHOST_LAZY_LOCK = threading.Lock()
+_GHOST_LAZY_RUNNING = {"on": False}
+
+
+def ghost_radar_lazy_tick(now=None):
+    """The name radar's lazy scheduler — the
+    watch family's pattern: due rounds run in
+    a background daemon thread, never blocking
+    the update being handled. Called on boot
+    and on handled updates, alongside
+    brandwatch_lazy_tick."""
+    try:
+        due = ghost_radar_due(now)
+    except Exception:
+        return False
+    if not due:
+        return False
+    with _GHOST_LAZY_LOCK:
+        if _GHOST_LAZY_RUNNING["on"]:
+            return False
+        _GHOST_LAZY_RUNNING["on"] = True
+
+    def _run():
+        try:
+            ghost_radar_run_due(due, now=now)
+        finally:
+            with _GHOST_LAZY_LOCK:
+                _GHOST_LAZY_RUNNING["on"] = False
+
+    threading.Thread(target=_run,
+                     daemon=True).start()
+    return True
+
+
+GHOST_FAMILY_MENU = (
+    "👻 عائلة ظلّ وشبح الحسابات — عشر أدوات "
+    "تقرأ بصمتك العلنية وحدها:\n"
+    "• /ghosthunt — صيّاد الأشباح: حساباتك "
+    "الخاملة/الموقوفة باسمك على المنصات\n"
+    "• /namegrave — مقبرة الأسماء: سجلّ حالة "
+    "اسمك (حيّ/ميت/حرّ/موقوف) على كل منصة "
+    "مقاسة\n"
+    "• /shadowaccts — حسابات الظل: الأسماء "
+    "المشابهة الموجودة فعلاً، كلٌّ منها "
+    "موسوم «ليس حسابي»\n"
+    "• /archzombie — أرشيف الزومبي: لقطات "
+    "أرشيف الإنترنت لصفحة حسابك مقابل "
+    "حالته اليوم\n"
+    "• /digitaltwin — التوأم الرقمي: كل "
+    "حساباتك الموجودة في ملفّ هوية علني "
+    "واحد\n"
+    "• /nameradar — رادار الاسم: راقب اسماً "
+    "واصلك تنبيه إن صار مأخوذاً على منصة "
+    "كان حراً عليها (و/nameradarcheck "
+    "و/nameradarlist و/nameradarremove)\n"
+    "• /emailshadow — ظلّ البريد: تسرّبات "
+    "بريدك ووجهه على Gravatar وظلّ اسمه "
+    "المحلي — يطبع مقنّعاً دائماً\n"
+    "• /burialplan — خطة الدفن: خطة إغلاق "
+    "حساب كاملة لمنصة، تنفّذها بيدك\n"
+    "• /strangereye — عين الغريب: حساب "
+    "واحد كما يراه غريب وما يستنتجه منه\n"
+    "• /blackholes — الثقوب السوداء: "
+    "سماسرة البيانات ومسارات إزالتك "
+    "الرسمية عندهم\n\n"
+    + _GHOST_HONEST_LINE)
+
+GHOSTHUNT_PROMPT = (
+    "👻 صيّاد الأشباح: أرسل رابط حسابك "
+    "العام أو معرّفه وحده — أصيد حسابات "
+    "الاسم الخاملة والموقوفة على المنصات "
+    "المقاسة (عدّادات المنشورات وأعمار "
+    "الحسابات كما تنشرها المنصات).\n"
+    + _GHOST_HONEST_LINE)
+
+NAMEGRAVE_PROMPT = (
+    "⚰️ مقبرة الأسماء: أرسل رابط ملف عام "
+    "أو المعرّف وحده — أبني سجلّ حالة "
+    "الاسم على كل منصة مقاسة: حيّ أو ميت "
+    "أو حرّ أو موقوف، بدليل المنصة "
+    "نفسها.\n" + _GHOST_HONEST_LINE)
+
+SHADOWACCTS_PROMPT = (
+    "🌑 حسابات الظل: أرسل رابط حسابك أو "
+    "معرّفه — أقيس المتغيّرات المنشورة "
+    "لاسمه على المنصات وأريك الموجود "
+    "منها، وكل موجود موسوم «ليس "
+    "حسابي».\n" + _GHOST_HONEST_LINE)
+
+ARCHZOMBIE_PROMPT = (
+    "🧟 أرشيف الزومبي: أرسل رابط الملف "
+    "نفسه (مثال: https://github.com/you) "
+    "— أقرأ بيانات لقطات أرشيف الإنترنت "
+    "له (فهرس فقط، لا أفتح أي لقطة) "
+    "وأقابلها بحالة الحساب اليوم.\n"
+    + _GHOST_HONEST_LINE)
+
+DIGITALTWIN_PROMPT = (
+    "👯 التوأم الرقمي: أرسل رابط حسابك "
+    "أو معرّفه — أجمع كل حساب موجود "
+    "بالاسم على المنصات المقاسة في ملفّ "
+    "هوية علني واحد، والأوصاف تمرّ "
+    "بقناع الغرباء دائماً.\n"
+    + _GHOST_HONEST_LINE)
+
+NAMERADAR_PROMPT = (
+    "📡 رادار الاسم: أرسل المعرّف المراد "
+    "مراقبته (أو رابط ملف) — أبني خطّ "
+    "أساسه على المنصات المقاسة اليوم، "
+    "وإن صار مأخوذاً على منصة كان حراً "
+    "عليها وصلك تنبيه. حتى "
+    f"{_GHOST_RADAR_CAP} أسماء لكل "
+    "مستخدم.\n" + _GHOST_HONEST_LINE)
+
+NAMERADARCHECK_PROMPT = (
+    "📡 فحص رادار الاسم: أرسل اسماً من "
+    "أسمائك المراقبة — أعيد قياسه الآن "
+    "وأقارنه بخطّ أساسه.")
+
+NAMERADARREMOVE_PROMPT = (
+    "📡 إزالة من رادار الاسم: أرسل الاسم "
+    "المراد إزالته من مراقبتك — تُحذف "
+    "حالاته المحفوظة معه.")
+
+EMAILSHADOW_PROMPT = (
+    "🌫️ ظلّ البريد: أرسل بريدك "
+    "الإلكتروني كاملاً — أفحص ظهوره في "
+    "التسرّبات المعروفة ووجهه العلني على "
+    "Gravatar وظلّ جزئه المحلي في مواد "
+    "التسرّب. يُطبع مقنّعاً دائماً ولا "
+    "يُخزَّن.\n" + _GHOST_HONEST_LINE)
+
+BURIALPLAN_PROMPT = (
+    "⚰️ خطة الدفن: أرسل رابط حسابك على "
+    "المنصة المراد إغلاق حسابها (أو اسم "
+    "المنصة) — تصلك خطة إغلاق كاملة: ما "
+    "تحفظه قبلاً، وطريق الحذف الرسمي، "
+    "وما يبقى بعد الدفن. التنفيذ كله "
+    "بيدك داخل حسابك.\n"
+    + _GHOST_HONEST_LINE)
+
+STRANGEREYE_PROMPT = (
+    "👁️ عين الغريب: أرسل رابط ملف عام "
+    "واحد — أريك الحساب كما يراه غريب "
+    "تماماً، وما يستطيع استنتاجه من نفس "
+    "الحقول العلنية، وبقناع البريد "
+    "والهاتف دائماً.\n"
+    + _GHOST_HONEST_LINE)
 
 
 # ---------------------------------------------------------------- v12.60
@@ -57415,6 +59382,190 @@ def handle_message(msg):
                 "step": "cert_await_registration"}
             send(chat_id, CERTWATCH_PROMPT)
         return
+    if text.startswith("/blackholes"):
+        send_long(chat_id, ghost_blackholes_card(),
+                  MAIN_KB)
+        return
+    if text.startswith("/ghosthunt"):
+        arg = text[len("/ghosthunt"):].strip()
+        if arg:
+            send(chat_id, "👻 جارٍ صيد أشباح "
+                          "الاسم على المنصات "
+                          "المقاسة…")
+            try:
+                card = ghosthunt_card_lookup(arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال الصيد: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "ghosthunt_await_input"}
+            send(chat_id, GHOSTHUNT_PROMPT)
+        return
+    if text.startswith("/namegrave"):
+        arg = text[len("/namegrave"):].strip()
+        if arg:
+            send(chat_id, "⚰️ جارٍ بناء سجلّ "
+                          "حالة الاسم على "
+                          "المنصات المقاسة…")
+            try:
+                card = namegrave_card_lookup(arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال السجلّ: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "namegrave_await_input"}
+            send(chat_id, NAMEGRAVE_PROMPT)
+        return
+    if text.startswith("/shadowaccts"):
+        arg = text[len("/shadowaccts"):].strip()
+        if arg:
+            send(chat_id, "🌑 جارٍ قياس أسماء "
+                          "الظلّ عبر المنصات…")
+            try:
+                card = shadowaccts_card_lookup(arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال القياس: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "shadowaccts_await_input"}
+            send(chat_id, SHADOWACCTS_PROMPT)
+        return
+    if text.startswith("/digitaltwin"):
+        arg = text[len("/digitaltwin"):].strip()
+        if arg:
+            send(chat_id, "👯 جارٍ جمع التوأم "
+                          "الرقمي من المنصات "
+                          "المقاسة…")
+            try:
+                card = digitaltwin_card_lookup(arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال الجمع: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "digitaltwin_await_input"}
+            send(chat_id, DIGITALTWIN_PROMPT)
+        return
+    if text.startswith("/archzombie"):
+        arg = text[len("/archzombie"):].strip()
+        if arg:
+            send(chat_id, "🧟 جارٍ قراءة أرشيف "
+                          "الرابط وحالة الحساب "
+                          "اليوم…")
+            try:
+                card = archzombie_card_lookup(arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال القراءة: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "archzombie_await_link"}
+            send(chat_id, ARCHZOMBIE_PROMPT)
+        return
+    if text.startswith("/strangereye"):
+        arg = text[len("/strangereye"):].strip()
+        if arg:
+            send(chat_id, "👁️ جارٍ فتح عين "
+                          "الغريب على الحساب…")
+            try:
+                card = strangereye_card_lookup(arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال النظرة: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "strangereye_await_link"}
+            send(chat_id, STRANGEREYE_PROMPT)
+        return
+    if text.startswith("/emailshadow"):
+        arg = text[len("/emailshadow"):].strip()
+        if arg:
+            send(chat_id, "🌫️ جارٍ قياس ظلّ "
+                          "البريد في العلن…")
+            try:
+                card = emailshadow_card_lookup(arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال القياس: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "emailshadow_await_email"}
+            send(chat_id, EMAILSHADOW_PROMPT)
+        return
+    if text.startswith("/burialplan"):
+        arg = text[len("/burialplan"):].strip()
+        if arg:
+            try:
+                card = burialplan_card_lookup(arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال الخطة: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "burialplan_await_link"}
+            send(chat_id, BURIALPLAN_PROMPT)
+        return
+    if text.startswith("/nameradarlist"):
+        send(chat_id, nameradar_list_card(
+            user.get("id")), MAIN_KB)
+        return
+    if text.startswith("/nameradarcheck"):
+        arg = text[len("/nameradarcheck"):].strip()
+        if arg:
+            send(chat_id, "📡 جارٍ إعادة قياس "
+                          "الاسم ومقارنته بخطّ "
+                          "أساسه…")
+            try:
+                card = nameradar_check_card(
+                    user.get("id"), arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال الفحص: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "nameradarcheck_await_handle"}
+            send(chat_id, NAMERADARCHECK_PROMPT)
+        return
+    if text.startswith("/nameradarremove"):
+        arg = text[len("/nameradarremove"):].strip()
+        if arg:
+            row = ghost_radar_get(
+                user.get("id"), arg)
+            if row and nameradar_remove(
+                    user.get("id"), row["handle"]):
+                send(chat_id,
+                     f"📡 أُزيل «@{row['handle']}» "
+                     "من رادار اسمك، مع حالاته "
+                     "المحفوظة.", MAIN_KB)
+            else:
+                send(chat_id,
+                     f"❌ «{arg}» ليس في رادار "
+                     "أسمائك.", MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "nameradarremove_await_handle"}
+            send(chat_id, NAMERADARREMOVE_PROMPT)
+        return
+    if text.startswith("/nameradar"):
+        arg = text[len("/nameradar"):].strip()
+        if arg:
+            send(chat_id, "📡 جارٍ تسجيل الاسم "
+                          "وبناء خطّ أساسه على "
+                          "المنصات المقاسة…")
+            try:
+                card = nameradar_register_card(
+                    user.get("id"), arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال التسجيل: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "nameradar_await_handle"}
+            send(chat_id, NAMERADAR_PROMPT)
+        return
     if text.startswith("/brandlist"):
         send(chat_id, brandwatch_list_card(
             user.get("id")), MAIN_KB)
@@ -59776,6 +61927,123 @@ def handle_message(msg):
                  f"❌ «{text.strip()}» ليست "
                  "من علاماتك.", MAIN_KB)
         return
+    if state and state["step"] == "ghosthunt_await_input":
+        STATE.pop(chat_id, None)
+        send(chat_id, "👻 جارٍ صيد أشباح الاسم "
+                      "على المنصات المقاسة…")
+        try:
+            card = ghosthunt_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الصيد: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "namegrave_await_input":
+        STATE.pop(chat_id, None)
+        send(chat_id, "⚰️ جارٍ بناء سجلّ حالة "
+                      "الاسم على المنصات "
+                      "المقاسة…")
+        try:
+            card = namegrave_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال السجلّ: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "shadowaccts_await_input":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🌑 جارٍ قياس أسماء الظلّ "
+                      "عبر المنصات…")
+        try:
+            card = shadowaccts_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال القياس: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "digitaltwin_await_input":
+        STATE.pop(chat_id, None)
+        send(chat_id, "👯 جارٍ جمع التوأم الرقمي "
+                      "من المنصات المقاسة…")
+        try:
+            card = digitaltwin_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الجمع: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "archzombie_await_link":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🧟 جارٍ قراءة أرشيف "
+                      "الرابط وحالة الحساب "
+                      "اليوم…")
+        try:
+            card = archzombie_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال القراءة: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "strangereye_await_link":
+        STATE.pop(chat_id, None)
+        send(chat_id, "👁️ جارٍ فتح عين الغريب "
+                      "على الحساب…")
+        try:
+            card = strangereye_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال النظرة: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "emailshadow_await_email":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🌫️ جارٍ قياس ظلّ البريد "
+                      "في العلن…")
+        try:
+            card = emailshadow_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال القياس: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "burialplan_await_link":
+        STATE.pop(chat_id, None)
+        try:
+            card = burialplan_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الخطة: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "nameradar_await_handle":
+        STATE.pop(chat_id, None)
+        send(chat_id, "📡 جارٍ تسجيل الاسم وبناء "
+                      "خطّ أساسه على المنصات "
+                      "المقاسة…")
+        try:
+            card = nameradar_register_card(
+                user.get("id"), text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التسجيل: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "nameradarcheck_await_handle":
+        STATE.pop(chat_id, None)
+        send(chat_id, "📡 جارٍ إعادة قياس الاسم "
+                      "ومقارنته بخطّ أساسه…")
+        try:
+            card = nameradar_check_card(
+                user.get("id"), text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "nameradarremove_await_handle":
+        STATE.pop(chat_id, None)
+        row = ghost_radar_get(user.get("id"), text)
+        if row and nameradar_remove(
+                user.get("id"), row["handle"]):
+            send(chat_id,
+                 f"📡 أُزيل «@{row['handle']}» من "
+                 "رادار اسمك، مع حالاته "
+                 "المحفوظة.", MAIN_KB)
+        else:
+            send(chat_id,
+                 f"❌ «{text.strip()}» ليس في "
+                 "رادار أسمائك.", MAIN_KB)
+        return
     if state and state["step"] == \
             "ghradar_await_org":
         STATE.pop(chat_id, None)
@@ -61200,6 +63468,47 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "brandwatch_await_domain"}
         send(chat_id, BRANDWATCH_PROMPT)
+    elif data == "ghost_family":
+        send(chat_id, GHOST_FAMILY_MENU, MAIN_KB)
+    elif data == "ghosthunt_card":
+        STATE[chat_id] = {
+            "step": "ghosthunt_await_input"}
+        send(chat_id, GHOSTHUNT_PROMPT)
+    elif data == "namegrave_card":
+        STATE[chat_id] = {
+            "step": "namegrave_await_input"}
+        send(chat_id, NAMEGRAVE_PROMPT)
+    elif data == "shadowaccts_card":
+        STATE[chat_id] = {
+            "step": "shadowaccts_await_input"}
+        send(chat_id, SHADOWACCTS_PROMPT)
+    elif data == "archzombie_card":
+        STATE[chat_id] = {
+            "step": "archzombie_await_link"}
+        send(chat_id, ARCHZOMBIE_PROMPT)
+    elif data == "digitaltwin_card":
+        STATE[chat_id] = {
+            "step": "digitaltwin_await_input"}
+        send(chat_id, DIGITALTWIN_PROMPT)
+    elif data == "nameradar_card":
+        STATE[chat_id] = {
+            "step": "nameradar_await_handle"}
+        send(chat_id, NAMERADAR_PROMPT)
+    elif data == "emailshadow_card":
+        STATE[chat_id] = {
+            "step": "emailshadow_await_email"}
+        send(chat_id, EMAILSHADOW_PROMPT)
+    elif data == "burialplan_card":
+        STATE[chat_id] = {
+            "step": "burialplan_await_link"}
+        send(chat_id, BURIALPLAN_PROMPT)
+    elif data == "strangereye_card":
+        STATE[chat_id] = {
+            "step": "strangereye_await_link"}
+        send(chat_id, STRANGEREYE_PROMPT)
+    elif data == "blackholes_card":
+        send_long(chat_id, ghost_blackholes_card(),
+                  MAIN_KB)
     elif data == "reportqa_card":
         STATE[chat_id] = {
             "step": "reportqa_await_program"}
@@ -61816,6 +64125,7 @@ def process_update(update):
     certwatch_lazy_tick()
     ghradar_lazy_tick()
     brandwatch_lazy_tick()
+    ghost_radar_lazy_tick()
     if "message" in update:
         handle_message(update["message"])
     elif "callback_query" in update:
@@ -61904,6 +64214,7 @@ def main():
     certwatch_lazy_tick()
     ghradar_lazy_tick()
     brandwatch_lazy_tick()
+    ghost_radar_lazy_tick()
     if not TOKEN and not HELPER:
         raise SystemExit("Set TELEGRAM_BOT_TOKEN or TELEGRAM_API_HELPER (see .env.example)")
     if not ADMIN_ID:
