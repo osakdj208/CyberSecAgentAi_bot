@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.71"
+BOT_VERSION = "v12.72"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -981,6 +981,27 @@ CATALOG_NOTE = (
     "دخول — كل رابط في البطاقة "
     "نشره الموقع نفسه. بطاقة فورية "
     "لا يُخزَّن منها شيء. "
+    "(66) حارس البارامترات ومقياس "
+    "الانعكاس بالقناري — حارس "
+    "البارامترات: تعداد أسماء "
+    "بارامترات نطاق من فهارس "
+    "الأرشيف العامة فقط (بلا لمس "
+    "الموقع الحي وبلا قراءة أي "
+    "قيمة) مصنّفة في جدول عائلات "
+    "خطر منشور (إعادة توجيه، "
+    "ملف/مسار، معرّفات كائنات، "
+    "جلب بعيد، تصحيح/اختبار، "
+    "رموز/مصادقة) مع اتجاه بحث "
+    "يدوي لكل عائلة. ومقياس "
+    "الانعكاس بالقناري: فحص مصرّح "
+    "به داخل بوابة الأدمن حصراً — "
+    "ثلاثة مجسّات GET بوسم أبجدي "
+    "حميد على رابط ببارامتر "
+    "(استبدال/إضافة/ترميز بعلامة "
+    "اقتباس واحدة) تقيس الانعكاس "
+    "وسياقه وترميزه فقط، بلا وسوم "
+    "ولا تنفيذ، ولا جلب قبل "
+    "الاعتماد. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2608,6 +2629,8 @@ MAIN_KB = kb([
     [("🔎 معدّاد النطاقات الفرعية", "subs_card")],
     [("🗄️ أرشيف الروابط", "archurls_card")],
     [("🕷️ زاحف السطح العلني", "crawl_card")],
+    [("🧩 حارس البارامترات", "params_card"),
+     ("🪞 مقياس الانعكاس بالقناري", "canary_card")],
     [("📚 مكتبة الأنماط", "plib_card")],
     [("🤝 درع المجتمع", "shield_card")],
     [("🏆 لوحة الشرف", "leaderboard_card")],
@@ -33313,6 +33336,755 @@ def crawl_card(text, fetch=None, sleep_fn=None,
     return "\n".join(lines)
 
 
+
+# ---------------------------------------------------------------- v12.72
+# «حارس البارامترات + مقياس الانعكاس بالقناري»
+# (bot v12.72): stage T4 of the students'
+# 100-tool table queue — two halves that
+# belong together: knowing WHICH parameters
+# a target exposes (from public records,
+# zero target contact) and — only inside
+# the admin gate, on an approved target —
+# measuring how ONE of those parameters
+# reflects.
+#
+# Part 1 — «🧩 حارس البارامترات» (/params),
+# the ParamSpider capability rebuilt as a
+# public-corpus census. For one domain the
+# tool reuses the v12.70 archive collectors
+# (Wayback CDX + Common Crawl index rows —
+# index metadata only) and harvests every
+# distinct query-parameter NAME from the
+# merged sampled URLs (values are never
+# read anywhere — the _arch_url_params
+# convention). Names are normalized to
+# lowercase before counting and classifying
+# (ID and id are one name), counted once
+# per URL, and classified into the
+# PUBLISHED risk-family table below: exact
+# match of the lowercase name, or of its
+# squashed form (underscores/dashes/dots
+# removed), against each family's name set,
+# families checked in the published order;
+# unmatched names land in «أخرى». Every
+# family carries ONE printed research-
+# direction line («ما الذي يفحصه الباحث
+# يدوياً هنا») — a direction for the
+# student's own manual, authorized work,
+# never a procedure. Index sources fail
+# independently and are declared by name
+# (the v12.70 pattern); both failing is an
+# honest failure card. Instant card —
+# nothing is stored, and the live site is
+# never touched at all.
+#
+# Part 2 — «🪞 مقياس الانعكاس بالقناري»
+# (/canary), the reflection-measurement
+# slice of the XSS-tester family, rebuilt
+# on the v12.37 CORS-canary precedent and
+# placed INSIDE the admin gate: the
+# requester submits a URL carrying at
+# least one query parameter plus his
+# authorization reference and proof; a
+# scan_requests row of kind «canary» is
+# created; NOTHING is fetched before
+# Mohammed's signed approval (the standard
+# approve:/reject: callback decides). On
+# approval exactly THREE polite GETs are
+# sent, each carrying a unique harmless
+# alphanumeric canary («harisqz» + 10
+# random letters):
+#   (1) replace — the FIRST parameter's
+#       value is replaced by the canary;
+#   (2) extra — the canary rides as the
+#       value of an added probe parameter
+#       («harisqzprobe»);
+#   (3) encoding — the first parameter's
+#       value is a canary carrying ONE
+#       double-quote character; the card
+#       reports whether the quote survived
+#       raw, arrived encoded, or was
+#       dropped.
+# Per probe the card reports: reflected or
+# not, and the reflection CONTEXT read
+# from the canary's surroundings (HTML
+# text / tag attribute / tag interior /
+# script block / HTML comment). No other
+# special characters, no tags, no event
+# handlers, no execution — presence,
+# context and encoding measurement only.
+# The result card goes to the requester,
+# with the admin notified per the gated
+# pattern, and prints the standing line:
+# «انعكاسٌ وحده ليس ثغرة — السياق والترميز
+# هما الحكم».
+
+_PARAMS_FAMILY_ORDER = (
+    "redirect", "filepath", "objectid",
+    "remotefetch", "debug", "tokenauth",
+    "other")
+
+_PARAMS_FAMILIES = {
+    "redirect": (
+        "🔀 إعادة توجيه/عودة",
+        frozenset((
+            "url", "next", "return", "return_url",
+            "returnurl", "return_to", "returnto",
+            "redirect", "redirect_url",
+            "redirecturl", "redirect_uri",
+            "continue", "dest", "destination",
+            "goto", "target", "back", "back_url",
+            "backurl", "callback", "callback_url",
+            "success_url", "cancel_url",
+            "failure_url", "rurl", "out", "link",
+            "to", "u")),
+        "ما الذي يفحصه الباحث يدوياً هنا: هل "
+        "تُقيَّد وجهات هذا المعامل بقائمة "
+        "سماح، أم يقبل أي نطاق خارجي؟"),
+    "filepath": (
+        "📂 ملف/مسار",
+        frozenset((
+            "file", "filepath", "file_path",
+            "filename", "file_name", "path",
+            "page", "template", "tpl",
+            "include", "inc", "doc", "document",
+            "dir", "directory", "folder",
+            "load", "module", "mod")),
+        "ما الذي يفحصه الباحث يدوياً هنا: هل "
+        "تُطهَّر قيم هذا المعامل قبل فتح ملف "
+        "أو تضمين قالب؟"),
+    "objectid": (
+        "🔢 معرّفات كائنات",
+        frozenset((
+            "id", "uid", "account", "account_id",
+            "user", "user_id", "userid",
+            "customer", "customer_id", "order",
+            "order_id", "product", "product_id",
+            "item", "item_id", "post", "post_id",
+            "comment_id", "invoice", "invoice_id",
+            "ticket", "ticket_id", "booking_id",
+            "profile", "profile_id", "org",
+            "org_id", "team", "team_id",
+            "project", "project_id", "group",
+            "group_id", "channel_id",
+            "message_id", "thread_id",
+            "category", "category_id", "cat",
+            "file_id", "doc_id", "pid", "cid",
+            "aid", "oid", "gid", "mid")),
+        "ما الذي يفحصه الباحث يدوياً هنا: هل "
+        "يتحقق الخادم من ملكية الكائن لكل "
+        "معرّف، أم يثق بالرقم المُرسل؟"),
+    "remotefetch": (
+        "🌐 جلب بعيد",
+        frozenset((
+            "src", "feed", "proxy", "fetch",
+            "uri", "image", "image_url",
+            "imageurl", "img", "avatar",
+            "webhook", "endpoint", "host",
+            "domain", "server", "remote",
+            "stream", "media", "video",
+            "video_url", "audio_url",
+            "download", "download_url",
+            "import_url", "resource", "site",
+            "website", "homepage", "link_url",
+            "source")),
+        "ما الذي يفحصه الباحث يدوياً هنا: هل "
+        "يجلب الخادم عناوين يحدّدها "
+        "المستخدم، وهل تُقيَّد وجهاته؟"),
+    "debug": (
+        "🐞 تصحيح/اختبار",
+        frozenset((
+            "debug", "test", "dev", "mode",
+            "admin", "testing", "sandbox",
+            "demo", "preview", "beta",
+            "staging", "env", "environment",
+            "verbose", "trace", "profiler",
+            "mock", "internal", "xdebug",
+            "debug_mode", "test_mode",
+            "dev_mode")),
+        "ما الذي يفحصه الباحث يدوياً هنا: هل "
+        "أوضاع التصحيح والاختبار معطّلة في "
+        "الإنتاج فعلاً؟"),
+    "tokenauth": (
+        "🔑 رموز/مصادقة",
+        frozenset((
+            "token", "key", "apikey", "api_key",
+            "access_token", "refresh_token",
+            "id_token", "auth", "session",
+            "session_id", "sessionid", "code",
+            "secret", "password", "passwd",
+            "pwd", "sig", "signature", "hash",
+            "csrf", "csrf_token", "nonce",
+            "state", "jwt", "otp", "pin",
+            "sso", "oauth", "credential",
+            "credentials", "bearer")),
+        "ما الذي يفحصه الباحث يدوياً هنا: هل "
+        "تنتقل الرموز في الروابط فتتسرّب "
+        "إلى السجلّات والإحالات؟"),
+    "other": (
+        "⚪ أخرى",
+        frozenset(),
+        "أسماء لا تطابق عائلة خطر منشورة — "
+        "تُقرأ في سياق التطبيق نفسه."),
+}
+
+_PARAMS_SQUASHED = {
+    key: frozenset(
+        re.sub(r"[_\-.]", "", name)
+        for name in names)
+    for key, (_label, names, _line)
+    in _PARAMS_FAMILIES.items()}
+
+_PARAMS_TOP_PER_FAMILY = 8
+
+_PARAMS_DOCTRINE_LINE = (
+    "🔒 تعداد من فهارس أرشيف عامة فقط — "
+    "لم يُلمَس الموقع الحي إطلاقاً، "
+    "والقيم لا تُقرأ أبداً، ولا يُخزَّن "
+    "شيء من هذه البطاقة.")
+
+PARAMS_PROMPT = (
+    "🧩 حارس البارامترات: أرسل اسم النطاق "
+    "(مثال: example.com) — أجمع أسماء "
+    "البارامترات التي ظهرت في روابطه "
+    "المؤرشفة علناً (من فهارس Wayback "
+    "وCommon Crawl الوصفية فقط، دون لمس "
+    "الموقع الحي ودون قراءة أي قيمة)، "
+    "وأصنّف كل اسم في جدول عائلات خطر "
+    "منشور: إعادة توجيه، ملف/مسار، "
+    "معرّفات كائنات، جلب بعيد، "
+    "تصحيح/اختبار، رموز/مصادقة.")
+
+
+def params_classify(name):
+    """One parameter name -> its published
+    family key. Lowercase exact match, or
+    squashed-form match, families in the
+    published order; unmatched -> «other»."""
+    raw = (name or "").strip().lower()
+    if not raw:
+        return "other"
+    squashed = re.sub(r"[_\-.]", "", raw)
+    for key in _PARAMS_FAMILY_ORDER:
+        if key == "other":
+            continue
+        names = _PARAMS_FAMILIES[key][1]
+        if raw in names or \
+                squashed in _PARAMS_SQUASHED[key]:
+            return key
+    return "other"
+
+
+def params_census(urls):
+    """Pure census over the arch_merge
+    output ({url: slot}): parameter NAMES
+    only, lowercased, counted once per
+    URL, grouped by family. -> {"sampled",
+    "with_params", "distinct",
+    "families": {key: {"names": [(name,
+    occurrences), ...] sorted by
+    occurrences desc then name, "distinct",
+    "occurrences"}}}"""
+    per_name = {}
+    with_params = 0
+    for url in urls:
+        names = {name.lower()
+                 for name in _arch_url_params(url)
+                 if name}
+        if names:
+            with_params += 1
+        for name in names:
+            per_name[name] = \
+                per_name.get(name, 0) + 1
+    families = {}
+    for key in _PARAMS_FAMILY_ORDER:
+        families[key] = {"names": [],
+                         "distinct": 0,
+                         "occurrences": 0}
+    for name, occ in per_name.items():
+        slot = families[params_classify(name)]
+        slot["names"].append((name, occ))
+        slot["occurrences"] += occ
+    for slot in families.values():
+        slot["names"].sort(
+            key=lambda kv: (-kv[1], kv[0]))
+        slot["distinct"] = len(slot["names"])
+    return {"sampled": len(urls),
+            "with_params": with_params,
+            "distinct": len(per_name),
+            "families": families}
+
+
+def params_card(text, wayback_fetch=None,
+                cc_fetch=None):
+    """The full /params card for one domain.
+    Index fetchers are injectable for
+    tests; the defaults are the v12.70
+    archive collectors. Nothing stored."""
+    try:
+        domain = validate_host(text)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    crawl = (cc_fetch or
+             _arch_fetch_commoncrawl)(domain)
+    wayback = (wayback_fetch or
+               _arch_fetch_wayback)(domain)
+    merged = arch_merge(domain, wayback, crawl)
+    header = f"🧩 حارس البارامترات — {domain}"
+    if merged["ok_sources"] == 0:
+        lines = [header, "",
+                 "❌ تعذّر فهرسا الأرشيف العام "
+                 "الآن:"]
+        for key in _ARCH_SOURCE_ORDER:
+            lines.append(
+                f"  • {_ARCH_SOURCE_LABELS[key]}")
+        lines.append(
+            "لا تعداد صادقاً ممكناً — أعد "
+            "المحاولة لاحقاً، فغياب الجواب لا "
+            "يعني غياب البارامترات المؤرشفة.")
+        lines.append("")
+        lines.append(_PARAMS_DOCTRINE_LINE)
+        return "\n".join(lines)
+    census = params_census(merged["urls"])
+    lines = [header, ""]
+    lines.append(
+        f"📊 العيّنة: {census['sampled']} "
+        f"رابطاً مؤرشفاً فريداً من "
+        f"{merged['ok_sources']} من "
+        f"{len(_ARCH_SOURCE_ORDER)} فهارس — "
+        f"{census['with_params']} منها تحمل "
+        f"بارامترات، و{census['distinct']} "
+        "اسماً مميزاً في المجموع (الأسماء "
+        "فقط — القيم لا تُقرأ أبداً).")
+    lines.append("")
+    lines.append("📚 الفهارس:")
+    for key in _ARCH_SOURCE_ORDER:
+        info = merged["per_source"][key]
+        if info["failed"]:
+            lines.append(
+                f"  • {info['label']}: ⚠️ تعذّر "
+                "هذا الفهرس — لم يُحتسب في هذا "
+                "التعداد")
+        else:
+            line = (
+                f"  • {info['label']}: قرأ "
+                f"{info['rows']} صفاً — "
+                f"{info['unique']} رابطاً فريداً "
+                "في التعداد")
+            if info["truncated"]:
+                line += (
+                    " — ⚠️ بلغ سقف "
+                    f"{_ARCH_ROW_CAP} صف: قد يوجد "
+                    "المزيد")
+            lines.append(line)
+    lines.append("")
+    lines.append(
+        "🧩 التصنيف في عائلات الخطر "
+        "المنشورة (الأسماء مُطبَّعة إلى "
+        "أحرف صغيرة، وتُعدّ مرة واحدة لكل "
+        "رابط):")
+    for key in _PARAMS_FAMILY_ORDER:
+        label, _names, research = \
+            _PARAMS_FAMILIES[key]
+        slot = census["families"][key]
+        lines.append("")
+        lines.append(
+            f"{label}: {slot['distinct']} "
+            f"اسماً مميزاً "
+            f"({slot['occurrences']} ظهوراً)")
+        if slot["names"]:
+            shown = slot["names"][
+                :_PARAMS_TOP_PER_FAMILY]
+            lines.append(
+                "  " + "، ".join(
+                    f"{name} ×{occ}"
+                    for name, occ in shown))
+            if slot["distinct"] > len(shown):
+                lines.append(
+                    f"  …و{slot['distinct'] - len(shown)} "
+                    "أسماء أخرى في هذه العائلة")
+        else:
+            lines.append(
+                "  لا أسماء في هذه العائلة "
+                "ضمن العيّنة")
+        lines.append(f"  🔎 {research}")
+    lines.append("")
+    lines.append(_PARAMS_DOCTRINE_LINE)
+    return "\n".join(lines)
+
+
+_CANARY_PREFIX = "harisqz"
+_CANARY_TOKEN_LETTERS = 10
+_CANARY_EXTRA_PARAM = "harisqzprobe"
+_CANARY_QUOTE_FORMS = (
+    "&quot;", "&#34;", "&#x22;", "%22",
+    "&amp;quot;")
+_CANARY_CONTEXT_LABELS = {
+    "text": "نص HTML ظاهر",
+    "attribute": "داخل سمة وسم (قيمة خاصية)",
+    "tag": "داخل وسم (خارج أي سمة)",
+    "script": "داخل كتلة سكربت",
+    "comment": "داخل تعليق HTML",
+}
+_CANARY_DOCTRINE_LINE = (
+    "⚖️ انعكاسٌ وحده ليس ثغرة — السياق "
+    "والترميز هما الحكم.")
+
+CANARY_PROMPT = (
+    "🪞 مقياس الانعكاس بالقناري — فحص "
+    "مصرّح به داخل بوابة الأدمن حصراً.\n"
+    "أرسل رابط الهدف كاملاً وبه بارامتر "
+    "استعلام واحد على الأقل (مثال: "
+    "https://example.com/search?q=test).\n"
+    "لن يُجلب أي شيء الآن: سيُنشأ طلب "
+    "فحص، ولا يُنفَّذ إلا بعد اعتماد "
+    "الأدمن لتصريحك. عند التنفيذ تُرسَل "
+    "ثلاثة طلبات GET فقط بوسم أبجدي فريد "
+    "حميد (قناري): استبدال قيمة أول "
+    "بارامتر، وإضافة بارامتر مجسّ، ومجسّ "
+    "ترميز يحمل علامة اقتباس مزدوجة "
+    "واحدة — قياس انعكاس وسياق وترميز "
+    "فقط، بلا وسوم ولا معالِجات أحداث "
+    "ولا أي تنفيذ.")
+
+
+_CANARY_ALPHABET = \
+    "abcdefghijklmnopqrstuvwxyz"
+
+
+def _canary_token():
+    """One unique harmless canary:
+    «harisqz» + 10 random letters (a
+    measurement marker, not a secret —
+    uniqueness is all it needs)."""
+    return _CANARY_PREFIX + "".join(
+        random.choice(_CANARY_ALPHABET)
+        for _ in range(_CANARY_TOKEN_LETTERS))
+
+
+def _canary_validate_url(raw):
+    """User input -> (normalized_url,
+    first_param_name, pairs). The target
+    must be an http(s) URL on a real
+    domain (the web flow's host rules —
+    IP literals use the IP flow), with no
+    credentials and at least one query
+    parameter. Arabic ValueError on any
+    refusal."""
+    text = (raw or "").strip()
+    if not text or len(text) > 1000 or \
+            " " in text:
+        raise ValueError(
+            "أرسل رابطاً واحداً صحيحاً "
+            "(حتى 1000 حرف، بلا مسافات).")
+    if "://" not in text:
+        text = "https://" + text
+    try:
+        parts = urllib.parse.urlparse(text)
+    except Exception:
+        raise ValueError("تعذّرت قراءة الرابط.")
+    if parts.scheme not in ("http", "https"):
+        raise ValueError(
+            "تُقبل روابط http وhttps فقط.")
+    if parts.username or parts.password:
+        raise ValueError(
+            "الرابط يحمل بيانات اعتماد — "
+            "مرفوض؛ أرسل الرابط دونها.")
+    validate_host(parts.hostname or "")
+    pairs = urllib.parse.parse_qsl(
+        parts.query, keep_blank_values=True)
+    if not pairs:
+        raise ValueError(
+            "الرابط بلا أي بارامتر استعلام — "
+            "المقياس يحتاج بارامتراً واحداً "
+            "على الأقل (مثال: ?q=test).")
+    url = urllib.parse.urlunparse(
+        parts._replace(fragment=""))
+    return url, pairs[0][0], pairs
+
+
+def _canary_context(body, token):
+    """The reflection context of the first
+    occurrence of token in body, read from
+    its surroundings -> one of the
+    _CANARY_CONTEXT_LABELS keys, or None
+    when the token is absent. Published
+    order: HTML comment, then inside-a-tag
+    (attribute when an «=» precedes the
+    token inside the tag), then script
+    block, else plain HTML text."""
+    hay = body if token in body \
+        else body.lower()
+    idx = hay.find(token)
+    if idx < 0:
+        return None
+    before = hay[:idx]
+    if before.rfind("<!--") > \
+            before.rfind("-->"):
+        return "comment"
+    lt = before.rfind("<")
+    gt = before.rfind(">")
+    if lt > gt:
+        return "attribute" if "=" in \
+            before[lt:] else "tag"
+    low = before.lower()
+    if low.rfind("<script") > \
+            low.rfind("</script>"):
+        return "script"
+    return "text"
+
+
+def _canary_quote_verdict(body, token):
+    """For the encoding probe (canary =
+    token + one double quote): «raw» when
+    the quote reached the page verbatim,
+    «encoded» when an encoded quote form
+    follows the token, «dropped» when the
+    token reflected without any quote,
+    «absent» when the token never
+    reflected."""
+    if token + '"' in body:
+        return "raw"
+    for form in _CANARY_QUOTE_FORMS:
+        if token + form in body:
+            return "encoded"
+    if token in body:
+        return "dropped"
+    return "absent"
+
+
+def canary_collect(url, fetch=None,
+                   token_fn=None):
+    """The three canary probes against ONE
+    approved URL -> a JSON-safe result
+    dict. fetch(url) -> {"status", "body",
+    "final_url"} (the _secrets_fetch
+    shape); injectable for tests. A failed
+    fetch lands as an honest per-probe
+    failure, never an exception."""
+    fetch = fetch or _secrets_fetch
+    token_fn = token_fn or _canary_token
+    try:
+        url, first_param, pairs = \
+            _canary_validate_url(url)
+    except ValueError as exc:
+        return {"ok": False, "target": url,
+                "error": str(exc)}
+    parts = urllib.parse.urlparse(url)
+
+    def probe_url(new_pairs):
+        return urllib.parse.urlunparse(
+            parts._replace(
+                query=urllib.parse.urlencode(
+                    new_pairs), fragment=""))
+
+    tok_a = token_fn()
+    tok_b = token_fn()
+    tok_c = token_fn()
+    replaced = [(pairs[0][0], tok_a)] + \
+        list(pairs[1:])
+    extra = list(pairs) + [
+        (_CANARY_EXTRA_PARAM, tok_b)]
+    quoted = [(pairs[0][0], tok_c + '"')] + \
+        list(pairs[1:])
+    specs = [
+        ("replace", tok_a, probe_url(replaced)),
+        ("extra", tok_b, probe_url(extra)),
+        ("encoding", tok_c, probe_url(quoted)),
+    ]
+    probes = []
+    for kind, token, purl in specs:
+        probe = {"kind": kind,
+                 "canary": token, "url": purl,
+                 "ok": False, "status": None,
+                 "reflected": False,
+                 "context": None, "quote": None}
+        try:
+            resp = fetch(purl)
+            body = resp.get("body") or ""
+            if isinstance(body, bytes):
+                body = body.decode(
+                    "utf-8", "replace")
+            probe["ok"] = True
+            probe["status"] = resp.get(
+                "status")
+            if kind == "encoding":
+                verdict = _canary_quote_verdict(
+                    body, token)
+                probe["quote"] = verdict
+                probe["reflected"] = \
+                    verdict != "absent"
+                if probe["reflected"]:
+                    probe["context"] = \
+                        _canary_context(
+                            body, token)
+            else:
+                probe["context"] = \
+                    _canary_context(body, token)
+                probe["reflected"] = \
+                    probe["context"] is not None
+        except Exception:
+            pass
+        probes.append(probe)
+    return {"ok": True, "target": url,
+            "first_param": first_param,
+            "probes": probes}
+
+
+def run_approved_canary(req):
+    """Runs ONLY from the approve callback,
+    after the admin's signed approval —
+    the gated pattern's runner for
+    kind «canary»."""
+    return canary_collect(req["ip"])
+
+
+def format_canary_report(req, result):
+    """The result card for an approved
+    canary request (requester copy; the
+    admin gets the gated pattern's
+    completion note)."""
+    target = result.get("target") or \
+        req.get("ip")
+    lines = [
+        f"🪞 مقياس الانعكاس بالقناري — "
+        f"{target}",
+        f"طلب {req['id'][:8]} | مرجع "
+        f"التصريح: {req['auth_ref']}",
+        "نُفِّذ بعد اعتماد الأدمن فقط — "
+        "ثلاثة طلبات GET بوسم حميد، قياس "
+        "انعكاس وسياق وترميز فقط.", ""]
+    if not result.get("ok"):
+        lines.append(
+            f"❌ تعذّر تنفيذ المقياس: "
+            f"{result.get('error') or 'هدف غير صالح'}")
+        lines.append("")
+        lines.append(_CANARY_DOCTRINE_LINE)
+        return "\n".join(lines)
+    first = result["first_param"]
+    probes = {p["kind"]: p
+              for p in result["probes"]}
+    lines.append(
+        f"البارامتر المفحوص أولاً: "
+        f"«{first}»")
+    lines.append("")
+    titles = {
+        "replace": (
+            f"١) مجسّ الاستبدال — استُبدلت "
+            f"قيمة «{first}» بالقناري"),
+        "extra": (
+            f"٢) مجسّ الإضافة — أُضيف "
+            f"البارامتر "
+            f"«{_CANARY_EXTRA_PARAM}» "
+            f"حاملاً القناري"),
+        "encoding": (
+            f"٣) مجسّ الترميز — قيمة "
+            f"«{first}» قناريٌ يحمل علامة "
+            f"اقتباس مزدوجة واحدة"),
+    }
+    for kind in ("replace", "extra",
+                 "encoding"):
+        probe = probes[kind]
+        lines.append(titles[kind] +
+                     f" «{probe['canary']}»"
+                     + ('"' if kind ==
+                        "encoding" else "") +
+                     ":")
+        if not probe["ok"]:
+            lines.append(
+                "   ⚠️ تعذّر جلب هذا المجسّ "
+                "(فشل نقل) — لا حكم عليه.")
+        elif kind == "encoding":
+            verdict = probe["quote"]
+            if verdict == "absent":
+                lines.append(
+                    "   ❌ لم ينعكس القناري "
+                    "أصلاً في الرد.")
+            else:
+                lines.append(
+                    f"   ✅ انعكس القناري "
+                    f"(الحالة "
+                    f"{probe['status']}) — "
+                    f"السياق: "
+                    f"{_CANARY_CONTEXT_LABELS[probe['context']]}")
+                if verdict == "raw":
+                    lines.append(
+                        "   • علامة الاقتباس: "
+                        "وصلت خاماً كما هي "
+                        "بلا أي ترميز.")
+                elif verdict == "encoded":
+                    lines.append(
+                        "   • علامة الاقتباس: "
+                        "رُمّزت في الرد "
+                        "(لم تصل خاماً).")
+                else:
+                    lines.append(
+                        "   • علامة الاقتباس: "
+                        "حُذفت من الرد.")
+        elif probe["reflected"]:
+            lines.append(
+                f"   ✅ انعكس القناري "
+                f"(الحالة {probe['status']}) "
+                f"— السياق: "
+                f"{_CANARY_CONTEXT_LABELS[probe['context']]}")
+        else:
+            lines.append(
+                f"   ❌ لم ينعكس القناري في "
+                f"الرد (الحالة "
+                f"{probe['status']}).")
+    lines.append("")
+    used = "، ".join(
+        f"«{probes[k]['canary']}»"
+        for k in ("replace", "extra",
+                  "encoding"))
+    lines.append(
+        f"🪞 القناريات المستخدمة (سلاسل "
+        f"مجسّات هذا الطلب نفسه): {used}")
+    lines.append(
+        "الحدود: ثلاثة طلبات GET فقط، "
+        "بوسم أبجدي حميد وعلامة اقتباس "
+        "واحدة في مجسّ الترميز — لا وسوم "
+        "ولا معالِجات أحداث ولا تنفيذ.")
+    lines.append(_CANARY_DOCTRINE_LINE)
+    return "\n".join(lines)
+
+
+def create_canary_request(chat_id, user,
+                          state):
+    """Create the gated canary request
+    (kind «canary») once URL + reference +
+    proof are collected — the standard
+    gated pattern: save, tell the
+    requester nothing runs before
+    approval, notify the admin. NO fetch
+    of any kind happens here."""
+    req = {
+        "id": uuid.uuid4().hex,
+        "user_id": user.get("id"),
+        "username": user.get("username")
+        or user.get("first_name", "?"),
+        "ip": state["url"],
+        "auth_ref": state["auth_ref"],
+        "proof_file_id": state.get(
+            "proof_file_id"),
+        "proof_text": state.get(
+            "proof_text"),
+        "top_ports": 0, "status": "pending",
+        "kind": "canary",
+        "created_at": time.time(),
+        "expires_at": time.time()
+        + APPROVAL_TTL_HOURS * 3600,
+    }
+    save_request(req)
+    STATE.pop(chat_id, None)
+    send(chat_id,
+         f"⏳ تم إنشاء طلب مقياس الانعكاس "
+         f"{req['id'][:8]} للرابط {req['ip']}.\n"
+         "لن يُجلب أي شيء قبل موافقة "
+         "الأدمن. ستصلك النتيجة هنا.")
+    notify_admin(req)
+
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user = msg.get("from", {})
@@ -33701,6 +34473,46 @@ def handle_message(msg):
             STATE[chat_id] = {
                 "step": "crawl_await_url"}
             send(chat_id, CRAWL_PROMPT)
+        return
+    if text.startswith("/params"):
+        arg = text[len("/params"):].strip()
+        if arg:
+            send(chat_id, "🧩 جارٍ جمع أسماء "
+                          "البارامترات من فهارس "
+                          "الأرشيف العامة…")
+            try:
+                card = params_card(arg)
+            except Exception as exc:
+                card = (f"❌ تعذّر إكمال "
+                        f"التعداد: {exc}")
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "params_await_domain"}
+            send(chat_id, PARAMS_PROMPT)
+        return
+    if text.startswith("/canary"):
+        arg = text[len("/canary"):].strip()
+        if arg:
+            try:
+                url, _first, _pairs = \
+                    _canary_validate_url(arg)
+            except ValueError as exc:
+                send(chat_id, f"❌ {exc}",
+                     MAIN_KB)
+                return
+            STATE[chat_id] = {
+                "step": "canary_await_ref",
+                "url": url}
+            send(chat_id,
+                 f"الرابط: {url}\n"
+                 "الآن أرسل مرجع التصريح — "
+                 "إثبات أنك تملك هذا الموقع "
+                 "أو لديك تصريح مكتوب لفحصه.")
+        else:
+            STATE[chat_id] = {
+                "step": "canary_await_url"}
+            send(chat_id, CANARY_PROMPT)
         return
     if text.startswith("/archurls"):
         arg = text[len("/archurls"):].strip()
@@ -34953,6 +35765,81 @@ def handle_message(msg):
                     f"الزحف: {exc}")
         send_long(chat_id, card, MAIN_KB)
         return
+    if state and state["step"] == \
+            "params_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🧩 جارٍ جمع أسماء "
+                      "البارامترات من فهارس "
+                      "الأرشيف العامة…")
+        try:
+            card = params_card(text)
+        except Exception as exc:
+            card = (f"❌ تعذّر إكمال "
+                    f"التعداد: {exc}")
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "canary_await_url":
+        try:
+            url, _first, _pairs = \
+                _canary_validate_url(text)
+        except ValueError as exc:
+            send(chat_id,
+                 f"❌ {exc}\nأرسل رابطاً "
+                 "صحيحاً، أو /start للإلغاء.")
+            return
+        state.update(step="canary_await_ref",
+                     url=url)
+        send(chat_id,
+             f"الرابط: {url}\n"
+             "الآن أرسل مرجع التصريح — "
+             "إثبات أنك تملك هذا الموقع أو "
+             "لديك تصريح مكتوب لفحصه.")
+        return
+    if state and state["step"] == \
+            "canary_await_ref":
+        if not (4 <= len(text) <= 120):
+            send(chat_id,
+                 "❌ مرجع التصريح يجب أن "
+                 "يكون بين 4 و120 حرفاً. "
+                 "أعد الإرسال.")
+            return
+        state.update(
+            step="canary_await_proof",
+            auth_ref=text)
+        send(chat_id,
+             "الآن أرسل إثبات التصريح "
+             "ليتحقق منه الأدمن قبل القرار: "
+             "مستند أو صورة (لوحة الاستضافة، "
+             "فاتورة النطاق، تصريح مكتوب)، "
+             "أو اكتب تفاصيل الإثبات نصاً. "
+             "إن لم يوجد إثبات جاهز أرسل "
+             "«تخطي» — وسيبقى القرار "
+             "النهائي للأدمن.")
+        return
+    if state and state["step"] == \
+            "canary_await_proof":
+        proof_file_id = None
+        proof_text = None
+        if msg.get("document"):
+            proof_file_id = \
+                msg["document"]["file_id"]
+            proof_text = msg.get("caption") \
+                or "مستند إثبات مرفق"
+        elif msg.get("photo"):
+            proof_file_id = \
+                msg["photo"][-1]["file_id"]
+            proof_text = msg.get("caption") \
+                or "صورة إثبات مرفقة"
+        elif text and text not in ("تخطي",
+                                   "skip"):
+            proof_text = text[:1000]
+        state.update(
+            proof_file_id=proof_file_id,
+            proof_text=proof_text)
+        create_canary_request(chat_id, user,
+                              state)
+        return
     if state and state["step"] == "archurls_await_domain":
         STATE.pop(chat_id, None)
         send(chat_id, "🗄️ جارٍ جمع روابط "
@@ -35459,6 +36346,12 @@ def notify_admin(req):
             parts.append("ملف/رابط تطبيق مرفق")
         scope_line = "النوع: فحص موحّد 🧩 (" + " + ".join(parts) + ")"
         target_line = f"النطاق: {req['ip']}"
+    elif kind == "canary":
+        title = "🔔 طلب مقياس انعكاس بالقناري بانتظار قرارك\n"
+        scope_line = ("النوع: مقياس انعكاس بالقناري 🪞 "
+                      "(ثلاثة مجسّات GET بوسم حميد: "
+                      "استبدال/إضافة/ترميز — قياس فقط)")
+        target_line = f"الرابط: {req['ip']}"
     elif kind == "full":
         title = "🔔 طلب تقييم شامل لمنظومة بانتظار قرارك\n"
         scope_line = ("النوع: تقييم شامل 🏢 (اكتشاف نطاقات فرعية + منافذ + "
@@ -35751,6 +36644,14 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "archurls_await_domain"}
         send(chat_id, ARCHURLS_PROMPT)
+    elif data == "params_card":
+        STATE[chat_id] = {
+            "step": "params_await_domain"}
+        send(chat_id, PARAMS_PROMPT)
+    elif data == "canary_card":
+        STATE[chat_id] = {
+            "step": "canary_await_url"}
+        send(chat_id, CANARY_PROMPT)
     elif data.startswith("archghosts:"):
         send(chat_id, "👻 جارٍ استخراج الأشباح "
                       "من فهارس الأرشيف العامة…")
@@ -36275,7 +37176,8 @@ def handle_callback(cb):
         is_web = kind in ("web", "origin")
         send(chat_id, f"✅ اعتمدت {rid[:8]}، جارٍ الفحص…")
         send(req["user_id"], f"🔄 بدأ فحص {req['ip']}، "
-             + ("الفحص الموحّد قد يستغرق حتى ١٥ دقيقة…" if kind == "unified"
+             + ("المجسّات قد تستغرق حتى دقيقة…" if kind == "canary"
+                else "الفحص الموحّد قد يستغرق حتى ١٥ دقيقة…" if kind == "unified"
                 else "التقييم الشامل قد يستغرق حتى ١٥ دقيقة…" if kind == "full"
                 else "العميق قد يستغرق حتى ٢٥ دقيقة…" if is_web and req.get("deep")
                 else "قد يستغرق حتى عشر دقائق…" if is_web
@@ -36302,6 +37204,10 @@ def handle_callback(cb):
                 result = run_approved_web_scan(req)
                 transition(rid, "scanning", "completed", result=json.dumps(result))
                 send_long(req["user_id"], format_web_report(req, result), MAIN_KB)
+            elif kind == "canary":
+                result = run_approved_canary(req)
+                transition(rid, "scanning", "completed", result=json.dumps(result))
+                send_long(req["user_id"], format_canary_report(req, result), MAIN_KB)
             else:
                 result = run_approved_scan(req)
                 transition(rid, "scanning", "completed", result=json.dumps(result))
