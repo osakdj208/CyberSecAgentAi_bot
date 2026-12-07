@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.66"
+BOT_VERSION = "v12.67"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -832,6 +832,43 @@ CATALOG_NOTE = (
     "بطاقة صدق تسمّيه وتسمّي الأمر الذي "
     "يبنيه — لا خريطة جزئية صامتة. وكل طالب "
     "يرى خريطته وحده. "
+    "(61) لوحة الشرف المقلوبة — للطالب "
+    "الصياد: لوحة صفّ تُقلب درس المكافآت: "
+    "لا تُرتّب بعدد الإرسالات أبداً بل "
+    "بنسبة القبول والسلاسل النظيفة، لأن "
+    "عشرة تقارير متقنة تبني سمعة ومئة "
+    "صاخبة تحرقها. يسجّل الطالب بنفسه "
+    "نتيجة كل تقرير أرسله (/logresult: "
+    "اسم البرنامج حتى 40 حرفاً + ضغطة "
+    "واحدة على زر النتيجة: مقبول/مدفوع، "
+    "مكرر، معلوماتي/غير منطبق، مرفوض) "
+    "فتُحفَظ في سجلّه وحده، مع حارس ضغطة "
+    "مكررة يتجاهل النتيجة المطابقة "
+    "للبرنامج نفسه خلال 60 ثانية. "
+    "وسجلّه الشخصي /myrecord يعرض "
+    "إجمالياته ونسبة قبوله وسلسلته "
+    "الحالية وأطول سلاسله وتوزيعه على "
+    "برامجه. الصيغ معلنة في البطاقات: "
+    "المحسومة = كل نتيجة مسجّلة، ونسبة "
+    "القبول = المقبولة ÷ المحسومة × 100 "
+    "(منزلة عشرية واحدة)، والسلسلة "
+    "النظيفة = المقبولات المتتالية "
+    "الأخيرة حتى أول غير مقبولة — "
+    "والمكرر يكسرها أيضاً لأن صياداً آخر "
+    "سبقه. الظهور في اللوحة /honorboard "
+    "يشترط 3 نتائج محسومة على الأقل، "
+    "والترتيب: النسبة ثم السلسلة "
+    "الحالية ثم عدد المقبولات ثم أقدم "
+    "تسجيل أول، والصفوف مجهّلة بوسم "
+    "«طالب #» كهاش كلوحة الشرف "
+    "التعليمية — بلا أسماء ولا معرّفات. "
+    "وكل الأرقام يصرّح بها الطلاب "
+    "أنفسهم وتقول البطاقات ذلك حرفياً: "
+    "ليست تحققاً من أي منصة، والبوت لا "
+    "يتصل بأي منصة مكافآت ولا يتحقق من "
+    "أي نتيجة. ولوحة الشرف التعليمية "
+    "/leaderboard تبقى بنقاط تعلّمها "
+    "منفصلة تماماً لا تندمج مع هذه. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -942,6 +979,10 @@ _PG_DDL = (
            stack_json TEXT,
            stack_ts DOUBLE PRECISION,
            PRIMARY KEY (user_id, watch, asset))""",
+    """CREATE TABLE IF NOT EXISTS honor_results(
+           id TEXT PRIMARY KEY, user_id BIGINT,
+           program TEXT, outcome TEXT,
+           ts DOUBLE PRECISION)""",
     """CREATE TABLE IF NOT EXISTS shield_reports(
            id TEXT PRIMARY KEY, reporter_id BIGINT,
            url TEXT, url_key TEXT, note TEXT,
@@ -1220,6 +1261,12 @@ def _db_sqlite():
                baseline_ok INTEGER DEFAULT 0,
                stack_json TEXT, stack_ts REAL,
                PRIMARY KEY (user_id, watch, asset))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS honor_results(
+               id TEXT PRIMARY KEY, user_id INTEGER,
+               program TEXT, outcome TEXT,
+               ts REAL)"""
     )
     conn.execute(
         """CREATE TABLE IF NOT EXISTS shield_reports(
@@ -2434,6 +2481,8 @@ MAIN_KB = kb([
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
     [("🤝 درع المجتمع", "shield_card")],
     [("🏆 لوحة الشرف", "leaderboard_card")],
+    [("🏅 لوحة الشرف المقلوبة", "honorboard_card"),
+     ("📝 سجّل نتيجة تقرير", "logresult_card")],
     [("🏁 سباق الإصلاح", "fixrace_card")],
     [("📊 وضعي الآن", "status_card")],
     [("🛡️ ترويسات عميقة", "headers_card")],
@@ -29632,6 +29681,411 @@ def satmap_card(user_id, program):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.67
+# «لوحة الشرف المقلوبة» (bot v12.67): the eighth
+# stage of the student program. /leaderboard
+# (v12.54) ranks students by LEARNING points —
+# this board inverts the bounty lesson: it ranks
+# by the quality signals that actually build a
+# bounty reputation, ACCEPTANCE RATE and CLEAN
+# STREAKS, explicitly NOT by submission volume —
+# ten careful reports build a reputation, a
+# hundred noisy ones burn it. The student logs
+# the outcome of each of his own submissions
+# himself (/logresult: a program name, capped
+# at 40 chars, plus ONE tap on an outcome
+# button), reads his own record in /myrecord,
+# and the class board /honorboard shows
+# anonymized rows («طالب #» + hash tag, the
+# /leaderboard machinery — no names, no raw
+# ids) for students with at least _HONOR_FLOOR
+# decided outcomes.
+# ALL outcome data is SELF-DECLARED by the
+# student, and every card says so verbatim
+# («أرقام يصرّح بها الطلاب أنفسهم — ليست
+# تحققاً من أي منصة»): the bot connects to no
+# bounty platform and verifies nothing. The
+# formulas are published (here, in the cards,
+# in the README): decided = every logged
+# outcome (each logged outcome is final by
+# construction); acceptance rate = accepted /
+# decided x 100 (one decimal); clean streak =
+# the run of consecutive most-recent accepted
+# outcomes counting backwards until the first
+# non-accepted — a DUPLICATE breaks a streak
+# too, because another hunter was faster; best
+# streak = the longest such run in the whole
+# history. Board order: rate DESC, current
+# streak DESC, accepted DESC, earliest
+# first-log ts ASC (then user_id, for
+# determinism). A double-tap guard ignores an
+# identical (program, outcome) logged again
+# within _HONOR_TAP_GUARD_S seconds. A
+# student's raw log is his own — every read is
+# keyed by user_id; the board exposes only the
+# anonymized aggregates. /leaderboard keeps
+# its own learning-points semantics, unmerged;
+# this board's footer points back to it.
+
+_HONOR_FLOOR = 3
+_HONOR_BOARD_CAP = 10
+_HONOR_PROGRAM_CAP = 40
+_HONOR_TAP_GUARD_S = 60
+
+_HONOR_OUTCOMES = (
+    ("accepted", "✅ مقبول/مدفوع"),
+    ("duplicate", "♻️ مكرر"),
+    ("informative", "ℹ️ معلوماتي/غير منطبق"),
+    ("rejected", "❌ مرفوض"),
+)
+_HONOR_OUTCOME_LABELS = dict(_HONOR_OUTCOMES)
+
+_HONOR_SELF_DECLARED = (
+    "⚠️ أرقام يصرّح بها الطلاب أنفسهم — "
+    "ليست تحققاً من أي منصة")
+
+_HONOR_RULES = (
+    "📐 القواعد المعلنة: نسبة القبول = "
+    "المقبولة ÷ المحسومة × 100 (منزلة "
+    "عشرية واحدة). السلسلة النظيفة = "
+    "نتائجك المقبولة المتتالية الأخيرة "
+    "حتى أول نتيجة غير مقبولة — والمكرر "
+    "يكسر السلسلة أيضاً، لأن صياداً آخر "
+    "سبقك إليها. الظهور في اللوحة يشترط "
+    f"{_HONOR_FLOOR} نتائج محسومة على "
+    "الأقل، والترتيب: النسبة، ثم السلسلة "
+    "الحالية، ثم عدد المقبولات، ثم أقدم "
+    "تسجيل أول.")
+
+LOGRESULT_PROMPT = (
+    "📝 سجّل نتيجة تقرير: أرسل اسم "
+    "البرنامج الذي أرسلتَ إليه تقريرك "
+    f"(حتى {_HONOR_PROGRAM_CAP} حرفاً)، "
+    "ثم اختر من الأزرار النتيجة التي ردّ "
+    "بها البرنامج على تقريرك. كل نتيجة "
+    "تسجّلها تبني سجلّك في /myrecord "
+    "وموضعك في 🏅 لوحة الشرف المقلوبة.\n"
+    + _HONOR_SELF_DECLARED + ": سجّل ما "
+    "وصلك فعلاً كما هو.")
+
+
+def _honor_outcome_kb():
+    return kb([
+        [("✅ مقبول/مدفوع", "honor_log:accepted"),
+         ("♻️ مكرر", "honor_log:duplicate")],
+        [("ℹ️ معلوماتي/غير منطبق",
+          "honor_log:informative"),
+         ("❌ مرفوض", "honor_log:rejected")]])
+
+
+def _logresult_outcome_prompt(program):
+    return (f"📝 البرنامج: «{program}»\n"
+            "ما النتيجة التي ردّ بها البرنامج "
+            "على تقريرك؟ اختر واحدة بضغطة "
+            "واحدة:")
+
+
+def honor_rows_for(user_id):
+    """The caller's own logged outcomes,
+    oldest first — his rows only."""
+    with db() as c:
+        rows = c.execute(
+            "SELECT id, user_id, program,"
+            " outcome, ts FROM honor_results"
+            " WHERE user_id=? ORDER BY ts ASC",
+            (user_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def honor_log_result(user_id, program, outcome,
+                     now=None):
+    """Store one self-declared outcome for the
+    caller. An identical (program, outcome)
+    logged again within the guard window is a
+    double-tap: nothing is stored and the
+    result says so. Returns a result dict, or
+    {'error': message} on a bad name/outcome."""
+    now = time.time() if now is None else now
+    name = (program or "").strip()
+    if not name:
+        return {"error":
+                "❌ اسم البرنامج فارغ — أرسل "
+                "اسم برنامج صالحاً."}
+    if len(name) > _HONOR_PROGRAM_CAP:
+        return {"error":
+                f"❌ اسم البرنامج أطول من "
+                f"{_HONOR_PROGRAM_CAP} حرفاً — "
+                "اختصره وأعد المحاولة."}
+    if outcome not in _HONOR_OUTCOME_LABELS:
+        return {"error": "❌ نتيجة غير معروفة."}
+    with db() as c:
+        last = c.execute(
+            "SELECT ts FROM honor_results"
+            " WHERE user_id=? AND program=?"
+            " AND outcome=? ORDER BY ts DESC"
+            " LIMIT 1",
+            (user_id, name, outcome)).fetchone()
+        if last is not None:
+            delta = now - float(last["ts"])
+            if 0 <= delta < _HONOR_TAP_GUARD_S:
+                return {"ok": True,
+                        "duplicate_tap": True,
+                        "program": name,
+                        "outcome": outcome}
+        c.execute(
+            "INSERT INTO honor_results"
+            " (id, user_id, program, outcome,"
+            " ts) VALUES (?,?,?,?,?)",
+            (uuid.uuid4().hex, user_id, name,
+             outcome, now))
+    return {"ok": True, "duplicate_tap": False,
+            "program": name, "outcome": outcome}
+
+
+def _honor_streaks(outcomes):
+    """(current, best) clean streaks over a
+    chronological outcome list: a streak is a
+    run of «accepted»; ANY other outcome —
+    duplicates included — breaks it."""
+    current = 0
+    for o in reversed(outcomes):
+        if o != "accepted":
+            break
+        current += 1
+    best = run = 0
+    for o in outcomes:
+        if o == "accepted":
+            run += 1
+            best = max(best, run)
+        else:
+            run = 0
+    return current, best
+
+
+def _honor_stats_of(rows):
+    """Published-formula stats over one
+    student's chronological rows."""
+    counts = {k: 0 for k, _ in _HONOR_OUTCOMES}
+    for r in rows:
+        if r["outcome"] in counts:
+            counts[r["outcome"]] += 1
+    decided = len(rows)
+    accepted = counts["accepted"]
+    rate = (100.0 * accepted / decided) \
+        if decided else 0.0
+    current, best = _honor_streaks(
+        [r["outcome"] for r in rows])
+    per_program = {}
+    for r in rows:
+        p = per_program.setdefault(
+            r["program"], {"total": 0,
+                           "accepted": 0})
+        p["total"] += 1
+        if r["outcome"] == "accepted":
+            p["accepted"] += 1
+    programs = sorted(
+        per_program.items(),
+        key=lambda kv: (-kv[1]["total"], kv[0]))
+    return {"total": decided, "counts": counts,
+            "decided": decided,
+            "accepted": accepted, "rate": rate,
+            "current_streak": current,
+            "best_streak": best,
+            "first_ts": (float(rows[0]["ts"])
+                         if rows else None),
+            "programs": programs}
+
+
+def honor_stats(user_id):
+    return _honor_stats_of(
+        honor_rows_for(user_id))
+
+
+def honor_log_card(user_id, program, outcome,
+                   duplicate_tap=False):
+    """The confirmation card after a logging
+    tap (or a guarded double-tap)."""
+    st = honor_stats(user_id)
+    label = _HONOR_OUTCOME_LABELS[outcome]
+    lines = []
+    if duplicate_tap:
+        lines.append(
+            "⚠️ ضغطة مكررة؟ سجّلتَ النتيجة "
+            "نفسها لهذا البرنامج قبل أقل من "
+            f"{_HONOR_TAP_GUARD_S} ثانية — "
+            "لم تُحسَب مرتين.")
+    else:
+        lines.append("✅ سُجّلت النتيجة في "
+                     "سجلّك")
+    lines.append(f"البرنامج: «{program}» — "
+                 f"النتيجة: {label}")
+    lines.append(
+        f"سجلّك الآن: {st['decided']} نتيجة "
+        f"محسومة • نسبة القبول "
+        f"{st['rate']:.1f}٪ • سلسلتك "
+        f"النظيفة الحالية {st['current_streak']}")
+    lines.append(_HONOR_SELF_DECLARED)
+    return "\n".join(lines)
+
+
+def honor_log_callback(chat_id, data, user_id):
+    """Resolve an outcome-button tap against
+    the pending /logresult session."""
+    st = STATE.get(chat_id) or {}
+    key = data[len("honor_log:"):] \
+        if data.startswith("honor_log:") else ""
+    if st.get("step") != \
+            "logresult_await_outcome" \
+            or key not in _HONOR_OUTCOME_LABELS \
+            or not st.get("program"):
+        return ("⌛ لا جلسة تسجيل نشطة — ابدأ "
+                "بـ /logresult ثم اختر النتيجة "
+                "من الأزرار.")
+    STATE.pop(chat_id, None)
+    res = honor_log_result(
+        user_id, st["program"], key)
+    if "error" in res:
+        return res["error"]
+    return honor_log_card(
+        user_id, res["program"], res["outcome"],
+        res["duplicate_tap"])
+
+
+def myrecord_card(user_id):
+    """The caller's own declared record —
+    his stored rows only."""
+    st = honor_stats(user_id)
+    head = "📈 سجلّي — نتائج تقاريري"
+    if st["total"] == 0:
+        return "\n".join([
+            head,
+            "لم تسجّل أي نتيجة بعد. بعد أن "
+            "يردّ أي برنامج على تقريرك، سجّل "
+            "نتيجته بـ /logresult لتبني "
+            "سجلّك هنا وتدخل 🏅 لوحة الشرف "
+            "المقلوبة.",
+            _HONOR_SELF_DECLARED])
+    c = st["counts"]
+    lines = [
+        head,
+        f"المسجّلة: {st['total']} نتيجة • "
+        f"المحسومة: {st['decided']}",
+        f"✅ مقبول/مدفوع: {c['accepted']} • "
+        f"♻️ مكرر: {c['duplicate']} • "
+        f"ℹ️ معلوماتي/غير منطبق: "
+        f"{c['informative']} • "
+        f"❌ مرفوض: {c['rejected']}",
+        f"نسبة القبول: {st['rate']:.1f}٪ • "
+        f"السلسلة النظيفة الحالية: "
+        f"{st['current_streak']} • أطول "
+        f"سلسلة: {st['best_streak']}",
+        _HONOR_RULES]
+    if st["programs"]:
+        lines.append("")
+        lines.append("📂 حسب البرامج "
+                     "(الأكثر تسجيلاً أولاً):")
+        for name, p in st["programs"][:5]:
+            lines.append(
+                f"• «{name}»: {p['total']} "
+                f"نتيجة (مقبولة {p['accepted']})")
+    lines.append(_HONOR_SELF_DECLARED)
+    return "\n".join(lines)
+
+
+def honor_board_rows():
+    """Aggregated, quality-ranked board rows
+    from honor_results: only students at or
+    over the eligibility floor, ordered by
+    rate DESC, current streak DESC, accepted
+    DESC, earliest first-log ASC."""
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, program, outcome,"
+            " ts FROM honor_results ORDER BY"
+            " user_id ASC, ts ASC").fetchall()
+    per = {}
+    for r in rows:
+        per.setdefault(r["user_id"], []).append(r)
+    board = []
+    for uid, urows in per.items():
+        st = _honor_stats_of(
+            [dict(r) for r in urows])
+        if st["decided"] < _HONOR_FLOOR:
+            continue
+        st["user_id"] = uid
+        board.append(st)
+    board.sort(key=lambda u: (
+        -(u["accepted"] / u["decided"]),
+        -u["current_streak"], -u["accepted"],
+        u["first_ts"], u["user_id"]))
+    return board
+
+
+def honorboard_card(viewer_id=None):
+    board = honor_board_rows()
+    lines = [
+        "🏅 لوحة الشرف المقلوبة — الجودة "
+        "قبل العدد",
+        "هذه اللوحة لا تُرتّب بعدد الإرسالات "
+        "— تُرتّب بنسبة القبول والنظافة",
+        _HONOR_RULES,
+        _HONOR_SELF_DECLARED]
+    if not board:
+        lines.append(
+            "\nلا طالب مؤهلاً بعد — اللوحة "
+            f"تحتاج {_HONOR_FLOOR} نتائج "
+            "محسومة على الأقل لكل طالب. سجّل "
+            "نتائج تقاريرك بـ /logresult.")
+    else:
+        medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+        for i, u in enumerate(
+                board[:_HONOR_BOARD_CAP], 1):
+            mark = medals.get(i, f"{i}.")
+            me = " (أنت)" if viewer_id is not None \
+                and u["user_id"] == viewer_id \
+                else ""
+            lines.append(
+                f"{mark} "
+                f"{_leaderboard_tag(u['user_id'])}"
+                f"{me} — قبول {u['rate']:.1f}٪ "
+                f"• سلسلة نظيفة "
+                f"{u['current_streak']} • "
+                f"مقبولة {u['accepted']} من "
+                f"{u['decided']}")
+        extra = len(board) - _HONOR_BOARD_CAP
+        if extra > 0:
+            lines.append(f"…و{extra} طالباً "
+                         "مؤهلاً آخر.")
+    if viewer_id is not None:
+        st = honor_stats(viewer_id)
+        rank = next(
+            (i for i, u in enumerate(board, 1)
+             if u["user_id"] == viewer_id), None)
+        if rank is not None and \
+                rank > _HONOR_BOARD_CAP:
+            lines.append(
+                f"\nترتيبك #{rank} من "
+                f"{len(board)} طالباً مؤهلاً.")
+        elif rank is None:
+            if st["decided"] == 0:
+                lines.append(
+                    "\nلم تسجّل أي نتيجة بعد — "
+                    f"سجّل {_HONOR_FLOOR} نتائج "
+                    "على الأقل لتظهر هنا "
+                    "(/logresult).")
+            else:
+                lines.append(
+                    f"\nسجّل {_HONOR_FLOOR} نتائج "
+                    "على الأقل لتظهر في اللوحة — "
+                    f"عندك الآن {st['decided']} "
+                    "محسومة.")
+    lines.append(
+        "\n🏆 نقاط التعلّم ودروسه في لوحة "
+        "الشرف التعليمية: /leaderboard — "
+        "لوحتان منفصلتان لا تندمجان.")
+    return "\n".join(lines)
+
+
 
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
@@ -29678,6 +30132,34 @@ def handle_message(msg):
         return
     if text.startswith("/leaderboard"):
         send(chat_id, leaderboard_card(user.get("id")),
+             MAIN_KB)
+        return
+    if text.startswith("/logresult"):
+        arg = text[len("/logresult"):].strip()
+        if arg:
+            if len(arg) > _HONOR_PROGRAM_CAP:
+                send(chat_id,
+                     f"❌ اسم البرنامج أطول من "
+                     f"{_HONOR_PROGRAM_CAP} حرفاً — "
+                     "اختصره وأعد المحاولة.", MAIN_KB)
+            else:
+                STATE[chat_id] = {
+                    "step": "logresult_await_outcome",
+                    "program": arg}
+                send(chat_id,
+                     _logresult_outcome_prompt(arg),
+                     _honor_outcome_kb())
+        else:
+            STATE[chat_id] = {
+                "step": "logresult_await_program"}
+            send(chat_id, LOGRESULT_PROMPT)
+        return
+    if text.startswith("/myrecord"):
+        send(chat_id, myrecord_card(user.get("id")),
+             MAIN_KB)
+        return
+    if text.startswith("/honorboard"):
+        send(chat_id, honorboard_card(user.get("id")),
              MAIN_KB)
         return
     if text.startswith("/status"):
@@ -31153,6 +31635,32 @@ def handle_message(msg):
         send_long(chat_id, satmap_card(
             user.get("id"), text), MAIN_KB)
         return
+    if state and state["step"] == \
+            "logresult_await_program":
+        name = text.strip()
+        if not name:
+            send(chat_id, "❌ اسم فارغ — أرسل اسم "
+                          "البرنامج الذي أرسلتَ "
+                          "إليه تقريرك.")
+        elif len(name) > _HONOR_PROGRAM_CAP:
+            send(chat_id,
+                 f"❌ اسم البرنامج أطول من "
+                 f"{_HONOR_PROGRAM_CAP} حرفاً — "
+                 "اختصره وأعد الإرسال.")
+        else:
+            STATE[chat_id] = {
+                "step": "logresult_await_outcome",
+                "program": name}
+            send(chat_id,
+                 _logresult_outcome_prompt(name),
+                 _honor_outcome_kb())
+        return
+    if state and state["step"] == \
+            "logresult_await_outcome":
+        send(chat_id, _logresult_outcome_prompt(
+            state.get("program", "")),
+            _honor_outcome_kb())
+        return
     if state and state["step"] == "forecast_await_domain":
         STATE.pop(chat_id, None)
         send(chat_id, "🔎 جارٍ جمع المواعيد الحقيقية: "
@@ -31814,6 +32322,16 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "satmap_await_name"}
         send(chat_id, SATMAP_PROMPT)
+    elif data == "honorboard_card":
+        send(chat_id, honorboard_card(user.get("id")),
+             MAIN_KB)
+    elif data == "logresult_card":
+        STATE[chat_id] = {
+            "step": "logresult_await_program"}
+        send(chat_id, LOGRESULT_PROMPT)
+    elif data.startswith("honor_log:"):
+        send(chat_id, honor_log_callback(
+            chat_id, data, user.get("id")), MAIN_KB)
     elif data == "shield_card":
         send(chat_id, shield_list_card(user.get("id")),
              MAIN_KB)
