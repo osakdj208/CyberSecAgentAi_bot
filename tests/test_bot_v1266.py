@@ -552,7 +552,7 @@ class TestHandlers(unittest.TestCase):
             "graveyard_await_domain")
 
     def test_version_catalog_keyboard(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.75")
+        self.assertEqual(bot.BOT_VERSION, "v12.76")
         self.assertIn("(60) خريطة المقابر والحقول "
                       "البكر", bot.CATALOG_NOTE)
         flat = [btn["callback_data"] for row in
