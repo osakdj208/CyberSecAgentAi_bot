@@ -114,7 +114,7 @@ class ExposureIntegrationTest(unittest.TestCase):
 
 class WiringTest(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.76")
+        self.assertEqual(bot.BOT_VERSION, "v12.77")
 
     def test_catalog_mentions_section(self):
         self.assertIn("(29) أسرار أسماء النطاقات",
