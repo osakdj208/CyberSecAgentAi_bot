@@ -221,7 +221,7 @@ class TreeHandlerTest(unittest.TestCase):
         bot.STATE.pop(777001, None)
 
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.92")
+        self.assertEqual(bot.BOT_VERSION, "v12.93")
 
     def test_menu_button(self):
         flat = [item for row in bot.MAIN_KB["inline_keyboard"]
