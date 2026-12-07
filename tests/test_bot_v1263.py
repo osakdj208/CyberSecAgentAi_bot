@@ -536,7 +536,7 @@ class HandlerTests(unittest.TestCase):
                             for t in self.texts()))
 
     def test_catalog_and_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.80")
+        self.assertEqual(bot.BOT_VERSION, "v12.81")
         self.assertIn("(57) مسارات التخصص", bot.CATALOG_NOTE)
         self.assertIn("منهجية الحسابين", bot.CATALOG_NOTE)
 
