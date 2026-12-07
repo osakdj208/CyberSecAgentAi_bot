@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.70"
+BOT_VERSION = "v12.71"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -956,6 +956,31 @@ CATALOG_NOTE = (
     "وفشل فهرسي الأرشيف معاً بطاقة "
     "فشل صادقة. بطاقة فورية لا يُخزَّن "
     "منها شيء. "
+    "(65) زاحف السطح العلني — "
+    "من رابط بداية واحد: مشي مهذّب "
+    "في روابط الموقع العلنية نفسها "
+    "(GET فقط، المضيف نفسه فقط — "
+    "النطاقات الفرعية والخارجية "
+    "تُذكَر ولا تُزحَف أبداً) بحدود "
+    "معلنة مسبقاً: حتى 40 جلباً وعمق "
+    "3 ومهلة إجمالية 120 ثانية، "
+    "وrobots.txt يُقرأ أولاً "
+    "ويُحترم (وإن تعذّر جلبه زُحف "
+    "رابط البداية فقط احتياطاً). "
+    "النتيجة تعداد للسطح المكتشف: "
+    "صفحات ونقاط API-like وملفات JS "
+    "وأصول ثابتة بتصنيف معلن، "
+    "وتعداد أسماء بارامترات فقط "
+    "(القيم لا تُقرأ أبداً)، "
+    "ومضيفون خارجيون مُحال إليهم "
+    "بعدد الإحالات، ومزيج حالات "
+    "الرد، وفشل مصنّف بصدق (HTTP "
+    "ومهلات وحجب robots وتجاوز "
+    "السقف). بلا نماذج ولا POST "
+    "ولا تخمين مسارات ولا تسجيل "
+    "دخول — كل رابط في البطاقة "
+    "نشره الموقع نفسه. بطاقة فورية "
+    "لا يُخزَّن منها شيء. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2582,6 +2607,7 @@ MAIN_KB = kb([
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
     [("🔎 معدّاد النطاقات الفرعية", "subs_card")],
     [("🗄️ أرشيف الروابط", "archurls_card")],
+    [("🕷️ زاحف السطح العلني", "crawl_card")],
     [("📚 مكتبة الأنماط", "plib_card")],
     [("🤝 درع المجتمع", "shield_card")],
     [("🏆 لوحة الشرف", "leaderboard_card")],
@@ -32597,6 +32623,695 @@ def _plib_fix_prompt():
 
 
 
+# ---------------------------------------------------------------- v12.71
+# «زاحف السطح العلني» (bot v12.71):
+# stage T3 of the students' 100-tool table
+# queue — the katana capability rebuilt with
+# discipline. Starting from one public URL,
+# the bot walks the site's OWN public links
+# like a polite browser and returns a census
+# of the discovered surface: pages, API-like
+# endpoints, JS files, static assets,
+# parameter names and referenced external
+# hosts — the map a researcher reads before
+# anything else.
+# Doctrine (printed on the prompt AND the
+# card): GET requests only; the start host
+# only (subdomains are EXTERNAL references —
+# named, counted, never followed, never
+# fetched); no forms, no POST, no parameter
+# fuzzing, no authentication, no guessed
+# paths — every URL in the census was
+# published by the site itself as a link, a
+# script source, a link-tag target or a
+# redirect Location. robots.txt is fetched
+# first and honored. Nothing is stored.
+# Published bounds (printed in advance):
+#   * at most 40 fetch ATTEMPTS (successes
+#     and failures alike — a failing host
+#     cannot burn more than the cap);
+#   * depth at most 3 from the start URL
+#     (the start is depth 0; a URL first seen
+#     deeper is censused but never fetched —
+#     breadth-first order means first sight
+#     is at minimal depth);
+#   * per-page body read capped at 512KB
+#     (the _tech_fetch discipline), per-
+#     request timeout 12s, a 0.35s politeness
+#     delay between page fetches, and a
+#     120-second total wall-clock budget —
+#     hitting the page cap or the budget
+#     stops the crawl and the card declares
+#     the results partial.
+# URL identity (dedupe): scheme and host
+# lowercased, default port dropped, empty
+# path becomes /, fragment dropped, query
+# parameters sorted by (name, value) — so
+# ?b=2&a=1 and ?a=1&b=2 are one page.
+# Parameter NAMES are censused separately
+# from every discovered same-host URL,
+# counted once per URL (the /archurls
+# convention); values are never read into
+# the card.
+# Grouping of one discovered same-host URL
+# (published, checked in this order):
+# js/mjs extension -> «ملفات JS»; an «api»
+# or «graphql» path segment or a .json
+# extension -> «نقاط API-like»; a static
+# extension (css/images/fonts/media/pdf/
+# txt/xml/map) -> «أصول ثابتة»; anything
+# else -> «صفحات». Only page/API-class
+# anchor and redirect discoveries are ever
+# fetched; script/link-tag targets and
+# asset-class URLs are recorded, never
+# fetched. A fetched page is parsed for
+# links only when its content type is HTML
+# and its status is below 400; a 3xx is
+# never followed by the fetcher — the loop
+# records the Location itself and applies
+# the same host rule to it.
+# robots.txt rules (published): the file is
+# fetched first from the start origin. A
+# 200 is parsed and the Disallow prefixes
+# of the User-agent: * group are honored
+# by prefix match on the path. A 4xx means
+# the site publishes no robots rules (the
+# RFC 9309 reading) — declared in-card, no
+# restrictions. Anything else — transport
+# failure, 5xx, an unfollowed 3xx — leaves
+# robots UNKNOWN, and the conservative rule
+# applies: only the start URL itself is
+# fetched, everything discovered deeper is
+# held and counted in the robots line.
+# Failure census classes: HTTP errors
+# (status >= 400), timeouts, other
+# transport errors, robots-blocked, and
+# skipped-by-cap/depth (depth-4 discoveries
+# plus whatever the page cap or the budget
+# left unfetched).
+
+_CRAWL_MAX_PAGES = 40
+_CRAWL_MAX_DEPTH = 3
+_CRAWL_BODY_CAP = 524288
+_CRAWL_TIMEOUT = 12
+_CRAWL_DELAY = 0.35
+_CRAWL_BUDGET = 120.0
+_CRAWL_PARAMS_CAP = 15
+_CRAWL_JS_CAP = 20
+_CRAWL_EXT_HOSTS_CAP = 15
+_CRAWL_PAGE_EXCERPT = 10
+_CRAWL_API_EXCERPT = 10
+
+_CRAWL_STATIC_EXTS = frozenset((
+    "css", "png", "jpg", "jpeg", "gif",
+    "svg", "webp", "ico", "cur", "woff",
+    "woff2", "ttf", "otf", "eot", "mp3",
+    "mp4", "webm", "ogg", "pdf", "txt",
+    "xml", "map"))
+
+_CRAWL_DOCTRINE_LINE = (
+    "🕷️ زحف علني مهذّب: روابط نشرها الموقع "
+    "نفسه فقط — بلا تخمين مسارات، بلا فحص "
+    "بارامترات، بلا دخول. القيم لا تُقرأ "
+    "أبداً، ولا يُخزَّن شيء.")
+
+CRAWL_PROMPT = (
+    "🕷️ زاحف السطح العلني\n"
+    "أرسل رابط البداية (http أو https — "
+    "يُفترض https عند غياب البادئة)، وسأمشي "
+    "روابط الموقع العلنية كزائر مهذّب:\n"
+    "• حتى 40 جلباً وعمق 3 من رابط البداية\n"
+    "• المضيف نفسه فقط — النطاقات الفرعية "
+    "والمضيفون الخارجيون يُذكَرون ولا "
+    "يُزحَفون أبداً\n"
+    "• GET فقط: بلا نماذج ولا POST ولا "
+    "تخمين بارامترات ولا تسجيل دخول\n"
+    "• robots.txt يُقرأ أولاً ويُحترم\n"
+    "النتيجة: تعداد السطح المكتشف — صفحات "
+    "ونقاط API وملفات JS وأصول ثابتة وأسماء "
+    "بارامترات ومضيفين خارجيين. لا يُخزَّن "
+    "شيء.")
+
+
+def _crawl_normalize_start(raw):
+    """User input -> a normalized absolute
+    http(s) URL, or None. Scheme defaults to
+    https (codebase convention); credentials,
+    fragments, non-http(s) schemes and hosts
+    that are neither a valid domain nor an IP
+    literal are rejected."""
+    text = (raw or "").strip()
+    if not text or len(text) > 500 or " " in text:
+        return None
+    if "://" not in text:
+        text = "https://" + text
+    try:
+        parsed = urllib.parse.urlparse(text)
+        port = parsed.port
+    except ValueError:
+        return None
+    if parsed.scheme not in ("http", "https"):
+        return None
+    if parsed.username or parsed.password:
+        return None
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return None
+    is_ip = False
+    try:
+        ipaddress.ip_address(host)
+        is_ip = True
+    except ValueError:
+        pass
+    if not is_ip and not HOST_RE.match(host):
+        return None
+    netloc = host
+    if port is not None and not (
+            (parsed.scheme == "http" and port == 80)
+            or (parsed.scheme == "https"
+                and port == 443)):
+        netloc = f"{host}:{port}"
+    path = parsed.path or "/"
+    return urllib.parse.urlunsplit((
+        parsed.scheme, netloc, path,
+        parsed.query, ""))
+
+
+def _crawl_identity(url):
+    """Canonical identity of one URL for
+    dedupe: scheme/host lowercased, default
+    port dropped, empty path -> /, fragment
+    dropped, query parameters sorted by
+    (name, value)."""
+    parsed = urllib.parse.urlparse(url)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    if (scheme == "http" and port == 80) or (
+            scheme == "https" and port == 443):
+        port = None
+    netloc = host if port is None else \
+        f"{host}:{port}"
+    pairs = urllib.parse.parse_qsl(
+        parsed.query, keep_blank_values=True)
+    query = urllib.parse.urlencode(sorted(pairs))
+    return urllib.parse.urlunsplit((
+        scheme, netloc, parsed.path or "/",
+        query, ""))
+
+
+def _crawl_parse_robots(text):
+    """robots.txt -> the Disallow prefixes of
+    the User-agent: * group (RFC 9309 groups;
+    other agents' groups are ignored — the
+    published rule)."""
+    groups = []
+    agents, disallows, has_rules = [], [], False
+    for raw in (text or "").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line or ":" not in line:
+            continue
+        field, _, value = line.partition(":")
+        field = field.strip().lower()
+        value = value.strip()
+        if field == "user-agent":
+            if agents and has_rules:
+                groups.append((agents, disallows))
+                agents, disallows = [], []
+                has_rules = False
+            agents.append(value.lower())
+        elif field == "disallow":
+            has_rules = True
+            if value:
+                disallows.append(value)
+        elif field in ("allow", "crawl-delay"):
+            has_rules = True
+    if agents:
+        groups.append((agents, disallows))
+    for group_agents, group_disallows in groups:
+        if "*" in group_agents:
+            return group_disallows
+    return []
+
+
+class _CrawlNoRedirect(
+        urllib.request.HTTPRedirectHandler):
+    """Redirects are never followed by the
+    fetcher: the crawl loop records the
+    Location target itself and applies the
+    same-host rule to it."""
+
+    def redirect_request(self, req, fp, code,
+                         msg, headers, newurl):
+        return None
+
+
+def _crawl_fetch(url, timeout=_CRAWL_TIMEOUT):
+    """One polite GET (browser UA) ->
+    {status, content_type, body, location}.
+    Redirects are NOT followed (see
+    _CrawlNoRedirect): a 3xx returns as a
+    response whose Location the caller
+    records. HTTP error statuses return as
+    responses too; only transport failures
+    raise."""
+    req = urllib.request.Request(url, headers={
+        "User-Agent": _BROWSER_UA,
+        "Accept": "text/html,application/xhtml+xml,"
+                  "*/*"})
+    opener = urllib.request.build_opener(
+        _CrawlNoRedirect())
+    try:
+        resp = opener.open(req, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        resp = exc
+    with resp:
+        raw = resp.read(_CRAWL_BODY_CAP + 1)
+        status = getattr(resp, "status", None) \
+            or getattr(resp, "code", None)
+        try:
+            ctype = resp.headers.get_content_type() \
+                or ""
+        except Exception:
+            ctype = ""
+        try:
+            location = resp.headers.get("Location")
+        except Exception:
+            location = None
+        return {"status": status,
+                "content_type": ctype,
+                "body": raw[:_CRAWL_BODY_CAP]
+                .decode("utf-8", "replace"),
+                "location": location}
+
+
+def _crawl_is_timeout(exc):
+    if isinstance(exc, (TimeoutError,
+                        socket.timeout)):
+        return True
+    reason = getattr(exc, "reason", None)
+    return isinstance(reason, (TimeoutError,
+                               socket.timeout))
+
+
+class _CrawlPageParser(html.parser.HTMLParser):
+    """Collect <a href>, <script src> and
+    <link href> from one served HTML page
+    (the _CsrfPageParser pattern, extended
+    to the three tag kinds this census
+    reads). Pure parsing — the page is
+    never executed."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.anchors = []
+        self.scripts = []
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "a" and attrs.get("href"):
+            self.anchors.append(
+                attrs["href"].strip())
+        elif tag == "script" and attrs.get("src"):
+            self.scripts.append(
+                attrs["src"].strip())
+        elif tag == "link" and attrs.get("href"):
+            self.links.append(
+                attrs["href"].strip())
+
+
+def _crawl_parse_page(body):
+    parser = _CrawlPageParser()
+    try:
+        parser.feed(body or "")
+        parser.close()
+    except Exception:
+        pass
+    return (parser.anchors, parser.scripts,
+            parser.links)
+
+
+def _crawl_ext_of(path):
+    base = path.rsplit("/", 1)[-1]
+    if "." not in base:
+        return ""
+    return base.rsplit(".", 1)[-1].lower()
+
+
+def _crawl_group_of(url):
+    """The published grouping of one
+    discovered same-host URL (see the
+    section header for the order)."""
+    parsed = urllib.parse.urlparse(url)
+    ext = _crawl_ext_of(parsed.path)
+    if ext in ("js", "mjs"):
+        return "js"
+    segments = [seg.lower() for seg
+                in parsed.path.split("/") if seg]
+    if ext == "json" or "api" in segments \
+            or "graphql" in segments:
+        return "api"
+    if ext in _CRAWL_STATIC_EXTS:
+        return "static"
+    return "page"
+
+
+def crawl_collect(start_url, fetch=None,
+                  sleep_fn=None, now_fn=None):
+    """The bounded crawl itself -> census
+    dict. fetch(url) -> the _crawl_fetch
+    shape; sleep and clock are injectable
+    so tests run instantly and the budget
+    is provable. Nothing is stored."""
+    fetch = fetch or _crawl_fetch
+    sleep_fn = sleep_fn or time.sleep
+    now_fn = now_fn or time.monotonic
+    started = now_fn()
+    parsed = urllib.parse.urlparse(start_url)
+    host = (parsed.hostname or "").lower()
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+
+    census = {
+        "start_url": start_url, "host": host,
+        "robots_state": "unknown",
+        "robots_rules": 0,
+        "attempted": 0, "fetched_ok": 0,
+        "http_errors": 0, "timeouts": 0,
+        "net_errors": 0, "robots_blocked": 0,
+        "skipped_cap": 0,
+        "held_robots_unknown": 0,
+        "statuses": {},
+        "groups": {"page": [], "api": [],
+                   "js": [], "static": []},
+        "params": [], "params_total": 0,
+        "external": [], "external_total": 0,
+        "discovered_total": 0,
+        "partial_cap": False,
+        "partial_budget": False,
+        "start_external_redirect": None,
+    }
+
+    # --- robots.txt first, always.
+    disallows = []
+    try:
+        robots_resp = fetch(origin + "/robots.txt")
+        robots_status = robots_resp.get("status")
+        if robots_status == 200:
+            disallows = _crawl_parse_robots(
+                robots_resp.get("body") or "")
+            census["robots_state"] = "honored"
+            census["robots_rules"] = len(disallows)
+        elif robots_status is not None and \
+                400 <= robots_status < 500:
+            census["robots_state"] = "absent"
+        else:
+            census["robots_state"] = "unknown"
+    except Exception:
+        census["robots_state"] = "unknown"
+
+    def blocked(path):
+        return any(path.startswith(prefix)
+                   for prefix in disallows)
+
+    discovered = {}
+    groups = census["groups"]
+    param_counts = {}
+    external_counts = {}
+    queue = []
+    head = 0
+
+    def discover(raw_url, base_url, depth,
+                 enqueue, is_start=False):
+        absolute = urllib.parse.urljoin(
+            base_url, raw_url)
+        parts = urllib.parse.urlparse(absolute)
+        if parts.scheme not in ("http", "https"):
+            return
+        ref_host = (parts.hostname or "").lower()
+        if not ref_host:
+            return
+        if ref_host != host:
+            external_counts[ref_host] = \
+                external_counts.get(ref_host, 0) + 1
+            return
+        ident = _crawl_identity(absolute)
+        if ident in discovered:
+            return
+        display = absolute.split("#", 1)[0]
+        discovered[ident] = display
+        group = _crawl_group_of(absolute)
+        groups[group].append(display)
+        query = urllib.parse.urlparse(
+            absolute).query
+        names = {name for name, _value in
+                 urllib.parse.parse_qsl(
+                     query, keep_blank_values=True)
+                 if name}
+        for name in names:
+            param_counts[name] = \
+                param_counts.get(name, 0) + 1
+        if not enqueue:
+            return
+        if not is_start and group not in (
+                "page", "api"):
+            return
+        if depth > _CRAWL_MAX_DEPTH:
+            census["skipped_cap"] += 1
+            return
+        if census["robots_state"] == "unknown" \
+                and depth > 0:
+            census["held_robots_unknown"] += 1
+            return
+        queue.append((ident, depth))
+
+    discover(start_url, start_url, 0, True,
+             is_start=True)
+    first_fetch = True
+    while head < len(queue):
+        if census["attempted"] >= _CRAWL_MAX_PAGES:
+            census["partial_cap"] = True
+            break
+        if now_fn() - started > _CRAWL_BUDGET:
+            census["partial_budget"] = True
+            break
+        ident, depth = queue[head]
+        head += 1
+        path = urllib.parse.urlparse(ident).path
+        if census["robots_state"] == "honored" \
+                and blocked(path):
+            census["robots_blocked"] += 1
+            continue
+        if not first_fetch:
+            sleep_fn(_CRAWL_DELAY)
+        first_fetch = False
+        census["attempted"] += 1
+        try:
+            resp = fetch(ident)
+        except Exception as exc:
+            if _crawl_is_timeout(exc):
+                census["timeouts"] += 1
+            else:
+                census["net_errors"] += 1
+            continue
+        status = resp.get("status")
+        if status is not None:
+            census["statuses"][status] = \
+                census["statuses"].get(status, 0) + 1
+        if status is not None and status >= 400:
+            census["http_errors"] += 1
+            continue
+        location = resp.get("location")
+        if status is not None and \
+                300 <= status < 400 and location:
+            target = urllib.parse.urljoin(
+                ident, location)
+            target_host = (urllib.parse.urlparse(
+                target).hostname or "").lower()
+            if depth == 0 and target_host \
+                    and target_host != host:
+                census["start_external_redirect"] = \
+                    target_host
+            discover(location, ident, depth + 1,
+                     True)
+            continue
+        ctype = (resp.get("content_type")
+                 or "").lower()
+        if "html" not in ctype:
+            continue
+        anchors, scripts, links = \
+            _crawl_parse_page(resp.get("body")
+                              or "")
+        for href in anchors:
+            discover(href, ident, depth + 1, True)
+        for src in scripts:
+            discover(src, ident, depth + 1, False)
+        for href in links:
+            discover(href, ident, depth + 1, False)
+
+    if census["robots_state"] != "unknown":
+        census["skipped_cap"] += len(queue) - head
+    census["fetched_ok"] = (
+        census["attempted"] - census["timeouts"]
+        - census["net_errors"]
+        - census["http_errors"])
+    census["discovered_total"] = len(discovered)
+    census["params"] = sorted(
+        param_counts.items(),
+        key=lambda item: (-item[1], item[0])
+    )[:_CRAWL_PARAMS_CAP]
+    census["params_total"] = len(param_counts)
+    external_sorted = sorted(
+        external_counts.items(),
+        key=lambda item: (-item[1], item[0]))
+    census["external"] = external_sorted[
+        :_CRAWL_EXT_HOSTS_CAP]
+    census["external_total"] = len(external_counts)
+    return census
+
+
+def crawl_card(text, fetch=None, sleep_fn=None,
+               now_fn=None):
+    """The full /crawl card for one start URL.
+    Instant — nothing is stored."""
+    start = _crawl_normalize_start(text)
+    if start is None:
+        return ("❌ أرسل رابط بداية صحيحاً "
+                "(http أو https) — مثال: "
+                "https://example.com")
+    census = crawl_collect(
+        start, fetch=fetch, sleep_fn=sleep_fn,
+        now_fn=now_fn)
+    groups = census["groups"]
+    lines = [
+        f"🕷️ زاحف السطح العلني — "
+        f"{census['host']}",
+        f"رابط البداية: {start}", "",
+        f"⚖️ الحدود المعلنة: حتى "
+        f"{_CRAWL_MAX_PAGES} جلباً • عمق "
+        f"{_CRAWL_MAX_DEPTH} • المضيف نفسه "
+        f"فقط • GET فقط • بلا نماذج ولا POST "
+        f"ولا تخمين بارامترات • robots.txt "
+        f"يُقرأ أولاً",
+    ]
+    if census["robots_state"] == "honored":
+        lines.append(
+            f"🤖 robots.txt: قُرئ واحتُرم — "
+            f"{census['robots_rules']} قاعدة "
+            f"حظر مطبّقة")
+    elif census["robots_state"] == "absent":
+        lines.append(
+            "🤖 robots.txt: غير موجود (4xx) — "
+            "الموقع لا ينشر قيود زحف")
+    else:
+        lines.append(
+            f"🤖 robots.txt: تعذّر جلبه — "
+            f"احتياطاً زُحف رابط البداية فقط "
+            f"({census['held_robots_unknown']} "
+            f"رابطاً مكتشفاً لم يُجلب)")
+    lines.append("")
+    lines.append(
+        f"📊 الجلب: {census['attempted']} "
+        f"محاولة، {census['fetched_ok']} رداً "
+        f"ناجحاً")
+    lines.append(
+        f"   الفشل: أخطاء HTTP "
+        f"{census['http_errors']} • مهلات "
+        f"{census['timeouts']} • أخطاء نقل "
+        f"{census['net_errors']} • حجبها "
+        f"robots {census['robots_blocked']} "
+        f"• تجاوزها السقف/العمق "
+        f"{census['skipped_cap']}")
+    if census["statuses"]:
+        mix = "، ".join(
+            f"{code}×{count}" for code, count
+            in sorted(census["statuses"].items()))
+        lines.append(f"📈 حالات الرد: {mix}")
+    if census["attempted"] == 0 and \
+            census["robots_blocked"]:
+        lines.append(
+            "⛔ رابط البداية نفسه محظور في "
+            "robots.txt — لم يُجلب شيء")
+    if census["partial_cap"] or \
+            census["partial_budget"]:
+        lines.append(
+            "⏱️ توقّف عند الحد — النتائج "
+            "جزئية")
+    lines.append("")
+    lines.append(
+        f"🧭 السطح المكتشف على المضيف نفسه: "
+        f"{census['discovered_total']} رابطاً "
+        f"فريداً")
+
+    def excerpt(title, urls, cap):
+        lines.append(f"{title} ({len(urls)}):")
+        for url in urls[:cap]:
+            lines.append(f"  • {url}")
+        if len(urls) > cap:
+            lines.append(
+                f"  …و{len(urls) - cap} أخرى")
+
+    if groups["page"]:
+        excerpt("📄 صفحات", groups["page"],
+                _CRAWL_PAGE_EXCERPT)
+    if groups["api"]:
+        excerpt("🔌 نقاط API-like",
+                groups["api"],
+                _CRAWL_API_EXCERPT)
+    if groups["js"]:
+        excerpt("📜 ملفات JS", groups["js"],
+                _CRAWL_JS_CAP)
+    if groups["static"]:
+        lines.append(
+            f"🖼️ أصول ثابتة "
+            f"({len(groups['static'])}) — "
+            f"تُسجَّل ولا تُجلب")
+    if census["params"]:
+        rendered = "، ".join(
+            f"{name}×{count}" for name, count
+            in census["params"])
+        lines.append("")
+        lines.append(
+            f"🔑 أسماء البارامترات (الأسماء "
+            f"فقط): {rendered}")
+        if census["params_total"] > len(
+                census["params"]):
+            lines.append(
+                f"   (المجموع "
+                f"{census['params_total']} اسماً "
+                f"فريداً — عُرض الأشيع)")
+    if census["external"]:
+        rendered = "، ".join(
+            f"{ext_host}×{count}" for ext_host,
+            count in census["external"])
+        lines.append("")
+        lines.append(
+            f"🌐 مضيفون خارجيون مُحال إليهم "
+            f"(يُذكَرون ولا يُزحَفون أبداً): "
+            f"{rendered}")
+        if census["external_total"] > len(
+                census["external"]):
+            lines.append(
+                f"   (المجموع "
+                f"{census['external_total']} "
+                f"مضيفاً فريداً)")
+    if census["start_external_redirect"]:
+        lines.append("")
+        lines.append(
+            f"↪️ رابط البداية يحوّل إلى مضيف "
+            f"آخر ({census['start_external_redirect']}) "
+            f"— أعد الزحف من الرابط النهائي إن "
+            f"أردت سطحه")
+    lines.append("")
+    lines.append(
+        "🗺️ لتحليل محتوى ملفات JS ونقاط API "
+        "بعمق: /apimap <رابط الصفحة أو ملف JS>")
+    lines.append(_CRAWL_DOCTRINE_LINE)
+    return "\n".join(lines)
+
 
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
@@ -32969,6 +33684,23 @@ def handle_message(msg):
             STATE[chat_id] = {
                 "step": "satmap_await_name"}
             send(chat_id, SATMAP_PROMPT)
+        return
+    if text.startswith("/crawl"):
+        arg = text[len("/crawl"):].strip()
+        if arg:
+            send(chat_id, "🕷️ جارٍ زحف "
+                          "السطح العلني ضمن "
+                          "الحدود المعلنة…")
+            try:
+                card = crawl_card(arg)
+            except Exception as exc:
+                card = (f"❌ تعذّر إكمال "
+                        f"الزحف: {exc}")
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "crawl_await_url"}
+            send(chat_id, CRAWL_PROMPT)
         return
     if text.startswith("/archurls"):
         arg = text[len("/archurls"):].strip()
@@ -34208,6 +34940,19 @@ def handle_message(msg):
         send_long(chat_id, satmap_card(
             user.get("id"), text), MAIN_KB)
         return
+    if state and state["step"] == \
+            "crawl_await_url":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🕷️ جارٍ زحف "
+                      "السطح العلني ضمن "
+                      "الحدود المعلنة…")
+        try:
+            card = crawl_card(text)
+        except Exception as exc:
+            card = (f"❌ تعذّر إكمال "
+                    f"الزحف: {exc}")
+        send_long(chat_id, card, MAIN_KB)
+        return
     if state and state["step"] == "archurls_await_domain":
         STATE.pop(chat_id, None)
         send(chat_id, "🗄️ جارٍ جمع روابط "
@@ -34998,6 +35743,10 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "satmap_await_name"}
         send(chat_id, SATMAP_PROMPT)
+    elif data == "crawl_card":
+        STATE[chat_id] = {
+            "step": "crawl_await_url"}
+        send(chat_id, CRAWL_PROMPT)
     elif data == "archurls_card":
         STATE[chat_id] = {
             "step": "archurls_await_domain"}
