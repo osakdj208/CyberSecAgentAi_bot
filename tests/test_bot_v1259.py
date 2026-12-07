@@ -235,18 +235,29 @@ class TestSocialIdentity(unittest.TestCase):
                 {"oembed": RuntimeError("boom")}))
         self.assertEqual(d["state"], "unknown")
 
-    def test_unwireable_platforms_never_fetch(self):
+    def test_snapchat_never_fetches_youtube_by_page(self):
+        # v12.99: YouTube was WIRED by channel-page
+        # status (200 real / 404 missing, measured
+        # 2026-12-07); Snapchat remains unwireable
+        # and must never fetch at all.
         calls = []
 
         def spy(url):
             calls.append(url)
             return 200, "{}"
-        for platform, handle in (("youtube", "YouTube"),
-                                 ("snapchat", "snap")):
-            d = bot.social_identity(
-                parsed(platform, handle), fetch=spy)
-            self.assertEqual(d["state"], "unknown")
+        d = bot.social_identity(
+            parsed("snapchat", "snap"), fetch=spy)
+        self.assertEqual(d["state"], "unknown")
         self.assertEqual(calls, [])
+        p = parsed("youtube", "YouTube")
+        d = bot.social_identity(
+            p, fetch=fetch_of({"youtube.com/@":
+                                (200, "<html>")}))
+        self.assertEqual(d["state"], "found")
+        d = bot.social_identity(
+            p, fetch=fetch_of({"youtube.com/@":
+                                (404, "<html>")}))
+        self.assertEqual(d["state"], "not_found")
 
 
 class TestSocialContacts(unittest.TestCase):
@@ -374,10 +385,21 @@ class TestSocialFullCards(unittest.TestCase):
         self.assertIn("k-anonymity", card)
 
     def test_clean_card(self):
+        # v12.99: the stub must discriminate — the
+        # similar-names leg probes variants of the
+        # handle through the same oEmbed endpoint,
+        # and a blanket-200 stub would "find" them
+        # all. Only the exact @tiktok URL is found;
+        # every other oEmbed query is a 400.
+        def tt_fetch(url):
+            if url.endswith("%40tiktok"):
+                return 200, TT_FOUND
+            if "oembed" in url:
+                return 400, TT_MISSING
+            return 500, ""
         p = parsed("tiktok", "tiktok")
         d = bot.social_collect(
-            p,
-            fetch=fetch_of({"oembed": (200, TT_FOUND)}),
+            p, fetch=tt_fetch,
             pastes_fn=pastes_zero, gh_fn=gh_zero)
         card = bot.social_card(d)
         self.assertIn("🟢 نظيف في حدود المقاس", card)
@@ -401,14 +423,23 @@ class TestSocialFullCards(unittest.TestCase):
         self.assertIn("⚪ الحساب غير موجود", card)
         self.assertIn("المنصة تنفي وجود حساب", card)
 
-    def test_youtube_unmeasured_leg_named(self):
+    def test_youtube_wired_by_page_status(self):
+        # v12.99: the channel page itself now
+        # discriminates (200 real / 404 missing).
         p = parsed("youtube", "YouTube")
         d = bot.social_collect(
-            p, pastes_fn=pastes_zero, gh_fn=gh_zero)
+            p, fetch=fetch_of({"youtube.com/@":
+                                (200, "<html>")}),
+            pastes_fn=pastes_zero, gh_fn=gh_zero)
         card = bot.social_card(d)
-        self.assertIn("تعذّر التحقق من المنصة "
-                      "مباشرة", card)
-        self.assertIn("لا واجهة تحقق عامة", card)
+        self.assertIn("أكّدت المنصة وجود الحساب",
+                      card)
+        d = bot.social_collect(
+            p, fetch=fetch_of({"youtube.com/@":
+                                (404, "<html>")}),
+            pastes_fn=pastes_zero, gh_fn=gh_zero)
+        card = bot.social_card(d)
+        self.assertIn("⚪ الحساب غير موجود", card)
 
 
 class TestSocialLookupFlow(unittest.TestCase):
@@ -538,7 +569,7 @@ class TestSocialHandlers(unittest.TestCase):
                          "social_await_url")
 
     def test_version_pin(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.98")
+        self.assertEqual(bot.BOT_VERSION, "v12.99")
 
 
 if __name__ == "__main__":
