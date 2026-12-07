@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.86"
+BOT_VERSION = "v12.87"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1604,6 +1604,67 @@ CATALOG_NOTE = (
     "يُرفض بصدق. والبطاقة تقرأ "
     "بصمات صاحبها المحفوظة ولا "
     "تكتب شيئاً. "
+    "(86) مترجم ردود المحكّمين — "
+    "مترجم محلي حتمي: الطالب "
+    "يلصق ردّ المحكّم أو المنصة "
+    "على تقريره كاملاً كما وصله "
+    "بالإنجليزية، فيصنّفه البوت "
+    "داخل العملية نفسها بقائمة "
+    "قواعد عبارات منشورة مرتبة "
+    "الأسبقية، لا شبكة ولا نموذج: "
+    "عبارات المكافأة والحسم "
+    "(bounty awarded وmarked as "
+    "resolved) تسبق الكلّ، ثم "
+    "duplicate، ثم عبارات التحقق "
+    "(we have verified) بعد "
+    "المكرّر قصداً لأن «تحقّقنا "
+    "أنه مكرّر» إقفال تكرار لا "
+    "جائزة، ثم طلب مزيد من "
+    "المعلومات، ثم خارج النطاق، "
+    "ثم الاستبعادات السياساتية "
+    "(known issue وaccepted risk "
+    "وself-XSS)، ثم غير المنطبق، "
+    "ثم المعلوماتي؛ وما لا يطابق "
+    "شيئاً يُطبع «لم يُصنَّف» "
+    "بصدق بنصيحة عامة ولا يُدفَع "
+    "إلى صنف. أول قاعدة تطابق "
+    "تحسم الصنف، والبطاقة تطبع "
+    "عبارات الصنف الفائز التي "
+    "طابقت (ثلاثاً كحدّ أقصى) "
+    "وتوسم نفسها حرفياً: تصنيف "
+    "آلي بالعبارات — قد يخطئ، "
+    "الحكم النهائي لقراءتك. ثم "
+    "قسما «ماذا يعني» (قرار "
+    "المحكّم وأثره على التقرير "
+    "والإشارة حيث آليته معروفة، "
+    "بلا أرقام مخترعة) و«خطوتك "
+    "التالية» من عقيدة الأكاديمية "
+    "(قائمة أدلة لطلب المعلومات، "
+    "ومقارنة الجذر قبل أي ردّ "
+    "على التكرار، وإعادة قراءة "
+    "النطاق قبل الاعتراض عليه، "
+    "ودليل أثر جديد وحده للدحض)، "
+    "وقالب ردّ إنجليزي قصير مهني "
+    "حيث الردّ مناسب (القبول، "
+    "وتمييز المكرّر، وهيكل طلب "
+    "المعلومات، واقتباس النطاق، "
+    "ودليل غير المنطبق الجديد) — "
+    "خصوصياته الوحيدة فراغات "
+    "بين قوسين يملؤها الطالب "
+    "بوقائعه، فلا معرّف ثغرة ولا "
+    "رابط ولا مبلغ ولا ادعاء "
+    "اكتشاف يُصاغ عنه أبداً؛ "
+    "والأصناف التي يكون الردّ "
+    "عليها خاطئاً غالباً "
+    "(السياساتية، والمعلوماتي "
+    "بلا أثر جديد، وغير "
+    "المصنّف) تطبع «الأفضل "
+    "غالباً: لا ترد». والنصّ "
+    "المُلصق لا يُخزَّن ولا "
+    "يُسجَّل ولا يظهر في أي "
+    "مسار خطأ (انضباط /pwcheck)، "
+    "وحدّ التحليل 8000 حرف يُعلَن "
+    "تجاوزه على البطاقة. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -3379,6 +3440,7 @@ MAIN_KB = kb([
      ("🎣 مؤشرات CNAME المعلّق", "dangle_card")],
     [("🏢 بطاقة استخبارات المنظمة", "orgcard_card")],
     [("📈 محلل اتجاهات الاستغلال", "trend_card")],
+    [("🌐 مترجم ردود المحكّمين", "triage_card")],
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
@@ -38442,6 +38504,576 @@ def trend_card_lookup(text, user_id=None,
         query, kev_fetch=kev_fetch,
         epss_fetch=epss_fetch)
 
+
+# ---------------------------------------------------------------- v12.87
+# «🌐 مترجم ردود المحكّمين» (bot v12.87):
+# stage E7 of the expert list — a triager
+# reply translator. The student pastes a
+# triager/platform reply (in English, as
+# it arrived) and the bot classifies it
+# LOCALLY and deterministically against a
+# PUBLISHED phrase table, explains in
+# Arabic what the triager decided and
+# what it does to the report, gives the
+# student's next move from the academy
+# doctrine, and — where a reply makes
+# sense — offers a short professional
+# English template whose only specifics
+# are [bracketed blanks] for the
+# student's own facts.
+#
+# DOCTRINE:
+# * LOCAL AND DETERMINISTIC: the pasted
+#   text is matched in-process against
+#   the phrase rules below — no network,
+#   no model, no second opinion. The
+#   card labels itself a heuristic
+#   verbatim: «تصنيف آلي بالعبارات — قد
+#   يخطئ، الحكم النهائي لقراءتك».
+# * PUBLISHED TABLE + PRECEDENCE: the
+#   rules are an ordered list; the FIRST
+#   matching rule fixes the class, and
+#   the card prints the phrases of the
+#   winning class that matched. The
+#   order (also in the README): the
+#   acceptance AWARD/RESOLUTION phrases
+#   (bounty awarded, marked as resolved)
+#   precede everything; then duplicate;
+#   then the acceptance VERIFICATION
+#   phrases (we have verified) — placed
+#   after duplicate because «we have
+#   verified this is a duplicate» is a
+#   duplicate closure, not an award;
+#   then needs-more-information (a live
+#   report outranks the soft closures);
+#   then out-of-scope; then the policy
+#   exclusions (known issue / accepted
+#   risk / self-XSS class); then
+#   not-applicable; then informative.
+#   A reply matching nothing is printed
+#   honestly as unclassified with the
+#   generic advice — never forced into
+#   a class.
+# * TEMPLATES CARRY NO INVENTED FACTS:
+#   a template's only specifics are
+#   [bracketed blanks] the student fills
+#   with his own facts; no CVE id, no
+#   URL, no amount, no finding claim is
+#   ever drafted for him. Classes where
+#   replying is usually wrong (policy
+#   exclusions, and informative without
+#   genuinely new impact) print «الأفضل
+#   غالباً: لا ترد» instead of a
+#   template.
+# * NOTHING IS STORED OR LOGGED: the
+#   pasted text goes only to the
+#   classifier and the card; no table
+#   write, no log line, no error path
+#   ever includes it (the /pwcheck
+#   discipline), and the card says so.
+# * INPUT CAP: at most 8000 characters
+#   are classified; a longer paste is
+#   truncated to its first 8000 and the
+#   truncation is declared on the card.
+
+_TRIAGE_MAX_CHARS = 8000
+
+TRIAGE_PROMPT = (
+    "🌐 مترجم ردود المحكّمين: ألصق ردّ "
+    "المحكّم أو المنصة على تقريرك "
+    "كاملاً كما وصلك (بالإنجليزية كما "
+    "هو)، وسأصنّفه بجدول عبارات منشور، "
+    "وأشرح لك معناه وأثره على تقريرك، "
+    "وخطوتك التالية، وقالب ردّ بفراغات "
+    "تملؤها بوقائعك فقط إن كان الردّ "
+    "مناسباً. النص لا يُخزَّن ولا "
+    "يُسجَّل.")
+
+# The ordered rule list IS the published
+# precedence: (class key, the phrase as
+# printed on the card, regex matched
+# case-insensitively). The first rule
+# that matches fixes the class.
+_TRIAGE_RULES = (
+    # — accepted: award / resolution
+    #   phrases precede everything.
+    ("accepted", "bounty awarded",
+     r"bounty (?:has been |was )?awarded"),
+    ("accepted", "awarded you",
+     r"awarded you\b"),
+    ("accepted", "you have been awarded",
+     r"you (?:have|'ve) been awarded"),
+    ("accepted", "marked as resolved",
+     r"marked as resolved"),
+    ("accepted", "report has been resolved",
+     r"report (?:has been|was) resolved"),
+    ("accepted", "changed to resolved",
+     r"changed (?:the )?(?:state|status)"
+     r"[^\n]{0,40}to resolved"),
+    # — duplicate.
+    ("duplicate", "duplicate",
+     r"\bduplicate\b"),
+    ("duplicate", "already reported",
+     r"already (?:been )?reported"),
+    ("duplicate", "previously submitted",
+     r"previously submitted"),
+    ("duplicate", "already submitted",
+     r"already submitted"),
+    ("duplicate", "reported before",
+     r"reported before"),
+    ("duplicate", "original report",
+     r"original report"),
+    # — accepted: verification phrases,
+    #   after duplicate on purpose (see
+    #   the header).
+    ("accepted", "we have verified",
+     r"we (?:have|'ve) verified"),
+    ("accepted", "we were able to verify",
+     r"we were able to verify"),
+    ("accepted", "we verified",
+     r"\bwe verified\b"),
+    ("accepted", "we confirmed the issue",
+     r"we (?:have|'ve) confirmed the "
+     r"(?:issue|vulnerability|finding|bug)"),
+    # — needs more information.
+    ("needs_info", "could you provide",
+     r"could you (?:please )?provide"),
+    ("needs_info", "can you provide",
+     r"can you (?:please )?provide"),
+    ("needs_info", "please provide",
+     r"please provide"),
+    ("needs_info", "more information",
+     r"more information"),
+    ("needs_info", "additional information",
+     r"additional (?:information|details"
+     r"|info)"),
+    ("needs_info", "steps to reproduce",
+     r"steps to reproduce"),
+    ("needs_info", "unable to reproduce",
+     r"(?:unable|could not|can'?t|cannot"
+     r"|not able) to reproduce"),
+    ("needs_info", "need more details",
+     r"need more (?:details|information"
+     r"|info)"),
+    ("needs_info", "clarification",
+     r"clarif(?:y|ication)"),
+    # — out of scope.
+    ("out_of_scope", "out of scope",
+     r"out of scope"),
+    ("out_of_scope", "not in scope",
+     r"not in scope"),
+    ("out_of_scope", "outside the scope",
+     r"outside (?:of )?the scope"),
+    ("out_of_scope", "excluded",
+     r"\bexcluded\b"),
+    ("out_of_scope", "not eligible",
+     r"not eligible|\bineligible\b"),
+    ("out_of_scope", "not part of the program",
+     r"not (?:part of|covered by) "
+     r"the program"),
+    # — policy exclusions.
+    ("policy", "self-xss",
+     r"self[-\s]?xss"),
+    ("policy", "known issue",
+     r"known issue"),
+    ("policy", "accepted risk",
+     r"accepted risk|accept (?:the )?risk"),
+    ("policy", "best practice",
+     r"best[-\s]practice"),
+    ("policy", "missing headers",
+     r"missing (?:security )?headers?"),
+    ("policy", "won't fix",
+     r"won'?t fix|will not (?:be )?fix"),
+    # — not applicable.
+    ("not_applicable", "n/a",
+     r"\bn/a\b"),
+    ("not_applicable", "not applicable",
+     r"not applicable"),
+    ("not_applicable", "does not pose",
+     r"does(?:n'?t| not) pose"),
+    ("not_applicable", "no security impact",
+     r"no (?:security )?impact"),
+    ("not_applicable", "not a vulnerability",
+     r"not a (?:security )?vulnerability"),
+    ("not_applicable", "does not demonstrate",
+     r"does(?:n'?t| not) demonstrate"),
+    # — informative.
+    ("informative", "informative",
+     r"\binformative\b"),
+    ("informative", "working as intended",
+     r"(?:working|works) as intended"),
+    ("informative", "expected behavior",
+     r"expected behaviou?r"),
+    ("informative", "by design",
+     r"by design"),
+    ("informative", "intended functionality",
+     r"intended (?:behaviou?r"
+     r"|functionality)"),
+)
+
+_TRIAGE_COMPILED = tuple(
+    (key, phrase, re.compile(rx, re.IGNORECASE))
+    for key, phrase, rx in _TRIAGE_RULES)
+
+_TRIAGE_CLASSES = {
+    "accepted": {
+        "title": "✅ مقبول وتمّ التحقق منه",
+        "meaning": (
+            "المحكّم فحص بلاغك وتحقّق من "
+            "الثغرة وقبلها؛ التقرير يُقفل "
+            "بوصفه مُتحقَّقاً/محلولاً.",
+            "غالباً تتبع ذلك مكافأة أو "
+            "نقاط بحسب سياسة البرنامج، "
+            "والقبول من أقوى ما يرفع إشارة "
+            "حسابك (Signal) وسمعته لدى "
+            "المنصات."),
+        "next_step": (
+            "اشكر الفريق باختصار بالقالب "
+            "أدناه، وسجّل النتيجة في "
+            "/logresult حتى يتراكم سجلّك، "
+            "واحتفظ بملف أدلّتك كما هو "
+            "دون تعديل."),
+        "template": (
+            "Thank you for verifying this "
+            "report and for your feedback. "
+            "I appreciate the team's time "
+            "and the [bounty / recognition] "
+            "awarded. If any further detail "
+            "about the finding would help, "
+            "I am happy to provide it."),
+    },
+    "duplicate": {
+        "title": "🔁 مكرّر (Duplicate)",
+        "meaning": (
+            "باحث آخر أبلغ عن المشكلة "
+            "نفسها قبلك؛ سيُقفل تقريرك "
+            "بوصفه مكرّراً، ولا مكافأة "
+            "عليه عادةً لأن الاكتشاف "
+            "يُنسب للأول.",
+            "التكرار وحده لا يعاقب حسابك "
+            "كما تفعل البلاغات الخاطئة أو "
+            "العشوائية، لكنه لا يبني "
+            "سجلاً أيضاً."),
+        "next_step": (
+            "قبل أي ردّ، قارن بلاغك "
+            "بالأصل: هل يطابق الجذرُ نفسُه "
+            "ونقطةَ النهاية نفسها والأثرَ "
+            "نفسه؟ إن اختلف الجذر أو "
+            "الأثر فعلاً، ردّ بقالب "
+            "التمييز أدناه وبيّن الفرق "
+            "بوقائع فقط. وإن كان مكرّراً "
+            "حقاً، اقبله وسجّل الدرس في "
+            "/logresult وابحث في موضع "
+            "آخر."),
+        "template": (
+            "Thank you for reviewing my "
+            "report. I believe this finding "
+            "differs from the original "
+            "report in [the root cause / "
+            "the affected endpoint / the "
+            "demonstrated impact]: [state "
+            "the factual difference in one "
+            "or two sentences]. The "
+            "original report covers [what "
+            "it covers], while my report "
+            "shows [what yours shows]. I "
+            "would be grateful if you "
+            "could take another look. "
+            "Supporting evidence: "
+            "[describe the attached "
+            "evidence]."),
+    },
+    "needs_info": {
+        "title": "❓ يحتاج مزيداً من المعلومات",
+        "meaning": (
+            "المحكّم لم يحسم بعد؛ يطلب "
+            "أدلة أو خطوات أوضح ليتمكّن "
+            "من إعادة الإنتاج والحكم.",
+            "تقريرك ما زال حياً، وردّك "
+            "هنا يقرّر مصيره غالباً؛ "
+            "والتأخر الطويل في الردّ قد "
+            "ينتهي بإقفال التقرير دون "
+            "حسم."),
+        "next_step": (
+            "أجب عن كل سؤال سأله المحكّم "
+            "حرفياً، وأعد بناء ردّك "
+            "كقائمة أدلة: شروط ما قبل "
+            "البدء (الحسابات والأدوار)، "
+            "ثم خطوات استنساخ مرقّمة من "
+            "الصفر، ثم النتيجة المرصودة، "
+            "ثم بيان أثر واضح: ماذا "
+            "يستطيع المهاجم فعلياً؟ "
+            "وأرفق تسجيلاً أو لقطات "
+            "وحدّد الحسابات المتأثرة."),
+        "template": (
+            "Thank you for your reply. "
+            "Here is the additional "
+            "information requested:\n"
+            "1) Preconditions: [accounts, "
+            "roles, and setup used].\n"
+            "2) Steps to reproduce: "
+            "[numbered steps, in order].\n"
+            "3) Observed result: [what "
+            "actually happened].\n"
+            "4) Impact: [what an attacker "
+            "gains, stated factually].\n"
+            "5) Evidence: [recording or "
+            "screenshots attached].\n"
+            "Please let me know if any "
+            "step is still unclear."),
+    },
+    "out_of_scope": {
+        "title": "🚫 خارج النطاق",
+        "meaning": (
+            "الأصل أو نوع الثغرة خارج "
+            "نطاق البرنامج المعلن عند "
+            "الفريق؛ سيُقفل التقرير دون "
+            "مكافأة.",
+            "الإصرار بعد وضوح النطاق قد "
+            "يضرّ بسمعتك لدى البرنامج، "
+            "أما الردّ الواحد الموثّق "
+            "بنصّ النطاق فحقّ مشروع."),
+        "next_step": (
+            "قبل أي ردّ، أعد قراءة ملف "
+            "البرنامج (/program) وقارن "
+            "الأصل حرفياً بسطور النطاق. "
+            "إن كان داخل النطاق بنصّ "
+            "صريح، اقتبس ذلك السطر في "
+            "ردّك بالقالب أدناه. وإن لم "
+            "يكن، اقبل القرار وسجّل "
+            "الدرس، ولا ترسل من هذا "
+            "النوع مجدداً لهذا البرنامج."),
+        "template": (
+            "Thank you for the "
+            "clarification. I re-read the "
+            "program scope, and I would "
+            "like to point to the part "
+            "that lists [the asset or "
+            "vulnerability type] as in "
+            "scope: [quote the scope "
+            "line]. If I have "
+            "misunderstood the scope, I "
+            "accept the decision. My "
+            "report reference is [report "
+            "ID]."),
+    },
+    "policy": {
+        "title": "🧹 مستبعَد بالسياسات",
+        "meaning": (
+            "الفريق يعدّ هذا النوع "
+            "معروفاً لديه أو مخاطرة "
+            "مقبولة أو مسألة ممارسات "
+            "فضلى، لا ثغرة قابلة "
+            "للمكافأة في سياسته.",
+            "القرار هنا سياساتي لا "
+            "فنّي بالضرورة: قد يكون "
+            "وصفك صحيحاً تقنياً ويبقى "
+            "مستبعَداً عند هذا البرنامج."),
+        "next_step": (
+            "الأفضل غالباً: لا تردّ — "
+            "الجدال نادراً ما يغيّر قراراً "
+            "سياساتياً، ويستهلك رصيدك "
+            "المهني لدى الفريق. وإن كان "
+            "لديك أثر حقيقي يتجاوز الوصف "
+            "المعتاد لهذا النوع (سلسلة "
+            "هجوم مثلاً)، فذاك تقرير "
+            "جديد بأدلة جديدة لا جدال "
+            "في هذا التقرير. وسجّل "
+            "النوع في قائمة ما تتجنّبه "
+            "لهذا البرنامج."),
+        "template": None,
+    },
+    "not_applicable": {
+        "title": "⛔ غير منطبق (N/A)",
+        "meaning": (
+            "المحكّم رأى أن البلاغ لا "
+            "يثبت أثراً أمنياً فعلياً "
+            "يستحق المتابعة؛ التقرير "
+            "يُقفل بهذه الصفة.",
+            "هذا النوع من أكثر ما يضغط "
+            "على إشارتك إن تكرّر، لأنه "
+            "يعني عند المنصة أن الإثبات "
+            "لم يصل حدّ الثغرة."),
+        "next_step": (
+            "اقرأ الردّ مرة واحدة بحثاً "
+            "عن نقطة دحض حقيقية: دليل "
+            "أثر جديد لم يكن في تقريرك "
+            "الأصلي. إن وجدته، قدّمه "
+            "بالقالب أدناه باختصار "
+            "ووقائع. وإن لم يوجد، اقبل "
+            "وسجّل الدرس في /logresult: "
+            "ما الذي كان ينقص الإثبات؟"),
+        "template": (
+            "Thank you for the review. I "
+            "would like to add one piece "
+            "of impact evidence that was "
+            "not in my original report: "
+            "[the new factual evidence]. "
+            "With it, the demonstrated "
+            "impact is [the specific "
+            "impact]. I understand if the "
+            "decision stands, and I "
+            "appreciate your time."),
+    },
+    "informative": {
+        "title": "ℹ️ معلوماتي (Informative)",
+        "meaning": (
+            "الفريق يقول إن السلوك يعمل "
+            "كما هو مصمَّم عنده؛ التقرير "
+            "يُحفظ معلومةً ولا مكافأة "
+            "عليه.",
+            "لا يُعدّ خطأً فادحاً منك، "
+            "لكنه لا يبني سجلاً؛ وكثرته "
+            "تعني أنك تصطاد في سلوكيات "
+            "مقصودة لا ثغرات."),
+        "next_step": (
+            "اسأل نفسك سؤالاً واحداً: "
+            "هل توجد سلسلة أو أثر لم "
+            "يُعرض بعد يغيّر طبيعة "
+            "السلوك؟ إن نعم، فهو تقرير "
+            "جديد بأدلة جديدة. وإن لا، "
+            "اقبل وسجّل في /logresult "
+            "أن هذا السلوك مقصود عند "
+            "هذا البرنامج، ولا تردّ."),
+        "template": None,
+    },
+    "unclassified": {
+        "title": "❔ لم يُصنَّف آلياً",
+        "meaning": (
+            "لم تطابق أي عبارة معروفة "
+            "في جدول التصنيف؛ قد يكون "
+            "الردّ إجرائياً (طلب تمديد، "
+            "تحويلاً لفريق آخر، إشعار "
+            "حالة) أو بصياغة غير معتادة.",
+            "غياب التصنيف ليس حكماً على "
+            "الردّ؛ قراءتك الكاملة له "
+            "هي الحكم."),
+        "next_step": (
+            "اقرأه كاملاً وحدّد أمرين: "
+            "هل يطلب منك شيئاً؟ أجب عمّا "
+            "طُلب فقط وبوقائعك. وهل يحسم "
+            "قراراً؟ إن حسمه، سجّل "
+            "نتيجته في /logresult كما "
+            "فهمتها، ولا تخمّن ما لم "
+            "يقله."),
+        "template": None,
+    },
+}
+
+
+def _triage_lines(value):
+    """A class's meaning / next-step
+    field as a list of lines (a field
+    written as one string is one
+    line)."""
+    if isinstance(value, str):
+        return [value]
+    return list(value)
+
+
+def triage_classify(text):
+    """Classify one pasted triager reply
+    against the published rule list.
+    Returns {"key", "title", "phrases"}
+    — phrases are the winning class's
+    matched display phrases, in rule
+    order, capped at 3. An empty paste
+    returns None; a paste matching no
+    rule returns the unclassified
+    class with no phrases."""
+    body = (text or "").strip()
+    if not body:
+        return None
+    body = body[:_TRIAGE_MAX_CHARS]
+    winner = None
+    for key, phrase, rx in _TRIAGE_COMPILED:
+        if rx.search(body):
+            winner = key
+            break
+    if winner is None:
+        info = _TRIAGE_CLASSES["unclassified"]
+        return {"key": "unclassified",
+                "title": info["title"],
+                "phrases": []}
+    phrases = []
+    for key, phrase, rx in _TRIAGE_COMPILED:
+        if key != winner:
+            continue
+        if rx.search(body) and \
+                phrase not in phrases:
+            phrases.append(phrase)
+        if len(phrases) >= 3:
+            break
+    info = _TRIAGE_CLASSES[winner]
+    return {"key": winner,
+            "title": info["title"],
+            "phrases": phrases}
+
+
+def triage_card_lookup(text):
+    """The /triage card: the class, the
+    phrases that decided it, the
+    heuristic disclaimer, what it
+    means, the next move, and either a
+    blanks-only reply template or the
+    «الأفضل غالباً: لا ترد» line. The
+    pasted text is never stored or
+    logged."""
+    body = (text or "").strip()
+    if not body:
+        return (
+            "🌐 مترجم ردود المحكّمين\n\n"
+            "لم يصلني نصّ. ألصق ردّ "
+            "المحكّم أو المنصة كاملاً "
+            "كما وصلك (بالإنجليزية كما "
+            "هو)، وسأصنّفه وأشرحه لك.")
+    result = triage_classify(body)
+    info = _TRIAGE_CLASSES[result["key"]]
+    lines = [
+        "🌐 مترجم ردود المحكّمين",
+        "",
+        f"التصنيف: {result['title']}",
+    ]
+    if result["phrases"]:
+        shown = "، ".join(
+            f"«{p}»" for p in result["phrases"])
+        lines.append(
+            f"دلّت عليه العبارات: {shown}")
+    if len(body) > _TRIAGE_MAX_CHARS:
+        lines.append(
+            "✂️ حُلّل أول "
+            f"{_TRIAGE_MAX_CHARS} حرف "
+            "من النصّ.")
+    lines += [
+        "⚠️ تصنيف آلي بالعبارات — قد "
+        "يخطئ، الحكم النهائي لقراءتك.",
+        "",
+        "📌 ماذا يعني؟",
+    ]
+    lines += _triage_lines(info["meaning"])
+    lines += [
+        "",
+        "👣 خطوتك التالية",
+    ]
+    lines += _triage_lines(info["next_step"])
+    lines.append("")
+    if info["template"]:
+        lines += [
+            "✉️ قالب ردّ مقترح — املأ "
+            "الفراغات بوقائعك فقط:",
+            info["template"],
+        ]
+    else:
+        lines.append(
+            "✉️ الردّ: الأفضل غالباً "
+            "ألّا تردّ على هذا النوع.")
+    lines += [
+        "",
+        "النصّ الذي ألصقته لا يُخزَّن "
+        "ولا يُسجَّل.",
+    ]
+    return "\n".join(lines)
+
 # ---------------------------------------------------------------- v12.84
 # «🛡️ رادار الانتحال والتصيّد» (bot v12.84):
 # expert-list stage E4 — DEFENSIVE brand
@@ -46198,6 +46830,25 @@ def handle_message(msg):
                 card = f"❌ تعذّر إكمال البطاقة: {exc}"
             send_long(chat_id, card, MAIN_KB)
         return
+    if text.startswith("/triage"):
+        arg = text[len("/triage"):].strip()
+        if arg:
+            # The pasted reply goes ONLY
+            # to triage_card_lookup; no
+            # ack, log line or error path
+            # in this flow ever includes
+            # it (the /pwcheck discipline).
+            try:
+                card = triage_card_lookup(arg)
+            except Exception:
+                card = ("❌ تعذّر إكمال "
+                        "التحليل.")
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "triage_await_reply"}
+            send(chat_id, TRIAGE_PROMPT)
+        return
     if text.startswith("/headers"):
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
@@ -47253,6 +47904,20 @@ def handle_message(msg):
                 card = trend_cve_card(text)
             except Exception as exc:
                 card = f"❌ تعذّر إكمال البطاقة: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "triage_await_reply":
+        STATE.pop(chat_id, None)
+        # The pasted reply goes ONLY to
+        # triage_card_lookup; no ack, log
+        # line or error path in this flow
+        # ever includes it (the /pwcheck
+        # discipline).
+        try:
+            card = triage_card_lookup(text)
+        except Exception:
+            card = ("❌ تعذّر إكمال "
+                    "التحليل.")
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "exposed_await_target":
@@ -48818,6 +49483,9 @@ def handle_callback(cb):
     elif data == "trend_card":
         STATE[chat_id] = {"step": "trend_await_query"}
         send(chat_id, TREND_PROMPT)
+    elif data == "triage_card":
+        STATE[chat_id] = {"step": "triage_await_reply"}
+        send(chat_id, TRIAGE_PROMPT)
     elif data == "apkdiff_card":
         STATE[chat_id] = {"step": "apkdiff_await_old"}
         send(chat_id, APKDIFF_PROMPT_OLD)
