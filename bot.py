@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.59"
+BOT_VERSION = "v12.60"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -639,6 +639,38 @@ CATALOG_NOTE = (
     "يطبع صفره الصادق، وللأدمن سطران عامان "
     "إضافيان: بلاغات الدرع المعلّقة وكل نطاقات "
     "الرادار. "
+    "(53) فحص حساب تواصل: بطاقة بصمة تسرّب علنية "
+    "لحساب تواصل من رابطه العام وحده — هوية مؤكدة "
+    "من المنصة حيث تجيب واجهاتها العلنية (TikTok "
+    "وX وInstagram وFacebook عبر oEmbed بلا أي "
+    "رمز، وTelegram من صفحة معاينته)، وجهات اتصال "
+    "معلنة في الوصف العام مقنّعة، وبريد الحساب في "
+    "قاعدة XposedOrNot على مضيفها الحي، واسم "
+    "المستخدم في مصادر التسرّب القائمة، وكل رجل "
+    "تعذّرت تُسمّى في البطاقة (YouTube وSnapchat "
+    "أُعلنا مغلقَي التحقق المباشر بالقياس). لا "
+    "دخول ولا تفاعل ولا تخزين، والبطاقة تفتح "
+    "بالحقيقة: الرابط وحده لا يكشف كلمة المرور "
+    "قط، ولكلمة المرور ذاتها إحالة إلى /pwned. "
+    "(54) رادار أصول البرامج — للطالب الصياد: "
+    "تسجيل حتى 5 برامج مكافآت لكل طالب (حتى 10 "
+    "جذور نطاق لكل برنامج) ومراقبة سجلّات "
+    "الشفافية العامة (crt.sh) لها: تعداد أساس "
+    "عند التسجيل، وكل فحص لاحق يقارن بالمجموعة "
+    "المحفوظة فلا يُنبَّه إلا بالأسماء الجديدة، "
+    "مؤرّخة بأول ظهور تحمله بيانات الشهادات "
+    "نفسها أو موسومة «شوهد عندنا أول مرة» حين لا "
+    "تحمل تاريخاً، وما كان عمره 30 يوماً أو أقل "
+    "يُعلَّم ⏰ «أصل وليد» ويتصدّر التنبيه "
+    "والقائمة. الأسماء التي تختفي من السجلّ لا "
+    "تُحذف — تبقى تاريخاً. الجدولة كسولة كرادار "
+    "المراقبة (عند الإقلاع والنشاط، كل 24 ساعة)، "
+    "والفحص اليدوي /radarcheck فوري، والتنبيه "
+    "بقائمة حتى 30 اسماً وما زاد يُحصى ويُعلن. "
+    "الرادار يراقب سجلّات الشهادات العامة فقط — "
+    "لا يفحص الأصول ولا يلمسها؛ الفحص والتحقق "
+    "شغل الطالب داخل قواعد برنامجه. وكل طالب "
+    "يرى برامجه وحده. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -700,6 +732,22 @@ _PG_DDL = (
     """CREATE TABLE IF NOT EXISTS watch_snapshots(
            domain TEXT, ts DOUBLE PRECISION,
            findings_json TEXT, score INTEGER)""",
+    """CREATE TABLE IF NOT EXISTS radar_programs(
+           user_id BIGINT, name TEXT,
+           created_ts DOUBLE PRECISION,
+           last_check_ts DOUBLE PRECISION,
+           PRIMARY KEY (user_id, name))""",
+    """CREATE TABLE IF NOT EXISTS radar_roots(
+           user_id BIGINT, program TEXT, root TEXT,
+           baseline_ok INTEGER DEFAULT 0,
+           baseline_count INTEGER DEFAULT 0,
+           PRIMARY KEY (user_id, program, root))""",
+    """CREATE TABLE IF NOT EXISTS radar_names(
+           user_id BIGINT, program TEXT, root TEXT,
+           name TEXT, first_seen TEXT,
+           first_seen_kind TEXT, seen_ts DOUBLE PRECISION,
+           baseline INTEGER DEFAULT 0,
+           PRIMARY KEY (user_id, program, root, name))""",
     """CREATE TABLE IF NOT EXISTS shield_reports(
            id TEXT PRIMARY KEY, reporter_id BIGINT,
            url TEXT, url_key TEXT, note TEXT,
@@ -916,6 +964,27 @@ def _db_sqlite():
         """CREATE TABLE IF NOT EXISTS watch_snapshots(
                domain TEXT, ts REAL,
                findings_json TEXT, score INTEGER)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS radar_programs(
+               user_id INTEGER, name TEXT,
+               created_ts REAL, last_check_ts REAL,
+               PRIMARY KEY (user_id, name))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS radar_roots(
+               user_id INTEGER, program TEXT, root TEXT,
+               baseline_ok INTEGER DEFAULT 0,
+               baseline_count INTEGER DEFAULT 0,
+               PRIMARY KEY (user_id, program, root))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS radar_names(
+               user_id INTEGER, program TEXT, root TEXT,
+               name TEXT, first_seen TEXT,
+               first_seen_kind TEXT, seen_ts REAL,
+               baseline INTEGER DEFAULT 0,
+               PRIMARY KEY (user_id, program, root, name))"""
     )
     conn.execute(
         """CREATE TABLE IF NOT EXISTS shield_reports(
@@ -2121,6 +2190,7 @@ MAIN_KB = kb([
     [("👁️ عين شودان", "shodan_card")],
     [("🕶️ خدمات الظل", "shadowservices_card")],
     [("📡 رادار المراقبة", "watch_card")],
+    [("📡 رادار أصول البرامج", "radar_card")],
     [("🤝 درع المجتمع", "shield_card")],
     [("🏆 لوحة الشرف", "leaderboard_card")],
     [("🏁 سباق الإصلاح", "fixrace_card")],
@@ -22327,6 +22397,688 @@ def social_email_card(email, fetch=None):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.60
+# «رادار أصول البرامج» (bot v12.60): a student registers
+# the IN-SCOPE root domains of a bug-bounty program he
+# is a member of; the bot watches public Certificate
+# Transparency (crt.sh) for those roots and tells him
+# what is NEW — being first on fresh assets is the
+# legitimate edge. Measurement of public CT records
+# only: the bot never scans, probes, resolves or
+# touches the assets themselves, and every card says
+# so — what a student does with a new name inside his
+# program's rules is his own work. Storage is three
+# new tables on the same adapter (radar_programs /
+# radar_roots / radar_names): the baseline census at
+# registration, then every later census diffs against
+# the STORED name set. Names that vanish from CT are
+# never deleted — they are history. First-seen dating:
+# the earliest date the CT payload itself carries for
+# the name (entry_timestamp / not_before, via the
+# ghostcerts _cert_day parser) when present, else the
+# date we first saw it, stored and labelled as such
+# («شوهد عندنا أول مرة») — never dressed as a CT date.
+# A name whose first-seen age is ≤ 30 days carries the
+# ⏰ «أصل وليد» flag (30 exactly is a newborn, 31 is
+# not). Scheduling reuses the /watch honesty: no
+# always-awake cron on the free plan, so a LAZY
+# scheduler runs due checks (24h) in a background
+# thread on boot and on handled updates, owners are
+# alerted on NEW NAMES ONLY, and /radarcheck is
+# always immediate. Bounds: at most 5 programs per
+# user, at most 10 roots per program, alert lists
+# capped at 30 names with the overflow counted.
+# Access: a student sees only his own programs —
+# every query is keyed by the caller's user_id.
+
+_RADAR_MAX_PROGRAMS = 5
+_RADAR_MAX_ROOTS = 10
+_RADAR_ALERT_CAP = 30
+_RADAR_NEWBORN_DAYS = 30
+_RADAR_INTERVAL_H = _WATCH_DEFAULT_INTERVAL_H
+
+_RADAR_HONEST_LINE = (
+    "الرادار يراقب سجلّات الشهادات العامة فقط — "
+    "لا يفحص الأصول ولا يلمسها؛ الفحص والتحقق "
+    "شغل الطالب داخل قواعد برنامجه.")
+
+RADAR_PROMPT = (
+    "📡 رادار أصول البرامج: سجّل نطاقات برنامج "
+    "مكافآت أنت عضو فيه، وسأراقب سجلّات الشهادات "
+    "العامة (CT) وأنبّهك بالأسماء الجديدة وحدها — "
+    "السبق إلى الأصول الطازجة ميزة مشروعة.\n"
+    "الصيغة: السطر الأول اسم البرنامج، ثم جذر "
+    "نطاق واحد في كل سطر (أو مفصولة بفواصل):\n"
+    "مثال:\n"
+    "برنامج مثال\n"
+    "example.com\n"
+    "example.org\n"
+    f"الحدود: {_RADAR_MAX_PROGRAMS} برامج لكل "
+    f"طالب، و{_RADAR_MAX_ROOTS} جذور لكل برنامج.\n"
+    + _RADAR_HONEST_LINE)
+
+RADARREMOVE_PROMPT = (
+    "📡 إزالة برنامج من رادار الأصول: أرسل اسم "
+    "البرنامج كما سجّلته بالضبط، وسيُحذف مع "
+    "جذوره وسجلّ أسمائه من رادارك.")
+
+
+def _radar_today(now=None):
+    if now is None:
+        now = time.time()
+    return datetime.datetime.fromtimestamp(
+        float(now), datetime.timezone.utc).date()
+
+
+def radar_census(entries, root):
+    """{name: earliest date | None} from raw crt.sh
+    entries for one root — the name set of the
+    ghostcerts census, plus each name's earliest
+    observed date in the payload itself (the
+    earlier of entry_timestamp and not_before,
+    per entry, minimised across entries). A name
+    whose entries carry no parseable date maps to
+    None — the caller dates it by first sighting,
+    labelled as such. Pure function, no network."""
+    out = {}
+    for entry in entries or []:
+        days = [d for d in (
+            _cert_day(entry.get("entry_timestamp")),
+            _cert_day(entry.get("not_before")))
+            if d is not None]
+        day = min(days) if days else None
+        raw_names = []
+        name_value = entry.get("name_value") or ""
+        raw_names.extend(str(name_value).splitlines())
+        if entry.get("common_name"):
+            raw_names.append(str(entry["common_name"]))
+        for name in raw_names:
+            name = name.strip().lower().rstrip(".")
+            if name.startswith("*."):
+                name = name[2:]
+            if not name:
+                continue
+            if name != root and \
+                    not name.endswith("." + root):
+                continue
+            try:
+                validate_host(name)
+            except ValueError:
+                continue
+            if name not in out:
+                out[name] = day
+            elif day is not None and \
+                    (out[name] is None or day < out[name]):
+                out[name] = day
+    return out
+
+
+def radar_parse_registration(text):
+    """(program name, [roots]) from the registration
+    message: first non-empty line is the program
+    name; the rest is roots, one per line or
+    comma-separated. Raises ValueError with an
+    Arabic reason on any defect — nothing is
+    registered on a guess."""
+    lines = [ln.strip() for ln in
+             (text or "").splitlines() if ln.strip()]
+    if not lines:
+        raise ValueError(
+            "أرسل اسم البرنامج في السطر الأول، ثم "
+            "جذور النطاقات في الأسطر التالية.")
+    name = lines[0]
+    if not (2 <= len(name) <= 60):
+        raise ValueError(
+            "اسم البرنامج يجب أن يكون بين حرفين "
+            "و60 حرفاً.")
+    tokens = []
+    for ln in lines[1:]:
+        tokens.extend(t.strip() for t in
+                      ln.split(",") if t.strip())
+    if not tokens:
+        raise ValueError(
+            "لا جذور في رسالتك — أضف جذر نطاق واحداً "
+            "على الأقل تحت اسم البرنامج.")
+    if len(tokens) > _RADAR_MAX_ROOTS:
+        raise ValueError(
+            f"عدد الجذور {len(tokens)} يتجاوز الحدّ "
+            f"({_RADAR_MAX_ROOTS} لكل برنامج).")
+    roots = []
+    for tok in tokens:
+        raw = tok
+        if raw.startswith(("http://", "https://")):
+            raw = urllib.parse.urlparse(raw).hostname \
+                or ""
+        raw = raw.split("/")[0].rstrip(".").lower()
+        try:
+            root = validate_host(raw)
+        except ValueError:
+            raise ValueError(
+                f"«{tok}» ليس اسم نطاق صالحاً — "
+                "أرسل جذوراً مثل example.com.")
+        if root not in roots:
+            roots.append(root)
+    return name, roots
+
+
+def radar_programs_for(user_id):
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, name, created_ts,"
+            " last_check_ts FROM radar_programs"
+            " WHERE user_id=? ORDER BY created_ts ASC",
+            (user_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def radar_get_program(user_id, name):
+    """The caller's own program by name (matched
+    case-insensitively on the stripped name), or
+    None. Another user's program is invisible —
+    the query is keyed by user_id first."""
+    target = (name or "").strip().lower()
+    for p in radar_programs_for(user_id):
+        if p["name"].strip().lower() == target:
+            return p
+    return None
+
+
+def radar_roots_for(user_id, program):
+    with db() as c:
+        rows = c.execute(
+            "SELECT root, baseline_ok, baseline_count"
+            " FROM radar_roots WHERE user_id=?"
+            " AND program=? ORDER BY root ASC",
+            (user_id, program)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def radar_names_for(user_id, program, root=None):
+    sql = ("SELECT root, name, first_seen,"
+           " first_seen_kind, seen_ts, baseline"
+           " FROM radar_names WHERE user_id=?"
+           " AND program=?")
+    params = [user_id, program]
+    if root is not None:
+        sql += " AND root=?"
+        params.append(root)
+    sql += " ORDER BY root ASC, name ASC"
+    with db() as c:
+        rows = c.execute(sql, params).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _radar_age_days(first_seen_iso, today):
+    if not first_seen_iso:
+        return None
+    day = _cert_day(first_seen_iso)
+    if day is None:
+        return None
+    return (today - day).days
+
+
+def _radar_is_newborn(age_days):
+    return age_days is not None and \
+        0 <= age_days <= _RADAR_NEWBORN_DAYS
+
+
+def _radar_item(user_id, program, row, today):
+    age = _radar_age_days(row["first_seen"], today)
+    return {"root": row["root"], "name": row["name"],
+            "first_seen": row["first_seen"],
+            "kind": row["first_seen_kind"],
+            "age_days": age,
+            "newborn": _radar_is_newborn(age)}
+
+
+def _radar_name_line(item):
+    if item["kind"] == "ct" and item["first_seen"]:
+        if item["age_days"] is not None:
+            return (f"• {item['name']} — أول ظهور "
+                    f"{item['first_seen']} (عمره "
+                    f"{item['age_days']} يوماً)")
+        return (f"• {item['name']} — أول ظهور "
+                f"{item['first_seen']}")
+    return (f"• {item['name']} — شوهد عندنا أول مرة "
+            f"{item['first_seen'] or '—'}")
+
+
+def _radar_sorted_items(items):
+    """Newborns first (youngest first), then the
+    rest by root and name — deterministic."""
+    born = sorted(
+        (i for i in items if i["newborn"]),
+        key=lambda i: (i["age_days"], i["root"],
+                       i["name"]))
+    rest = sorted(
+        (i for i in items if not i["newborn"]),
+        key=lambda i: (i["root"], i["name"]))
+    return born, rest
+
+
+def radar_new_items_card(program, items, alert=False):
+    """The new-names listing shared by the lazy
+    alert and the /radarcheck card: newborns first
+    under their own heading, the total list capped
+    at _RADAR_ALERT_CAP with the overflow counted,
+    never silently dropped."""
+    head = ("📡 تنبيه رادار الأصول"
+            if alert else "📡 فحص رادار الأصول")
+    lines = [f"{head} — برنامج «{program}»",
+             f"أسماء جديدة منذ خط الأساس: "
+             f"{len(items)}"]
+    born, rest = _radar_sorted_items(items)
+    shown = 0
+    if born:
+        lines.append(
+            f"\n⏰ أصول وليدة (أقل من "
+            f"{_RADAR_NEWBORN_DAYS} يوماً):")
+        for item in born:
+            if shown >= _RADAR_ALERT_CAP:
+                break
+            lines.append(_radar_name_line(item))
+            shown += 1
+    if rest and shown < _RADAR_ALERT_CAP:
+        lines.append("\n🆕 أسماء جديدة أخرى:")
+        for item in rest:
+            if shown >= _RADAR_ALERT_CAP:
+                break
+            lines.append(_radar_name_line(item))
+            shown += 1
+    extra = len(items) - shown
+    if extra > 0:
+        lines.append(f"…و{extra} اسماً آخر — "
+                     "تظهر في /radarlist ضمن برنامجك.")
+    lines.append("\n" + _RADAR_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def _radar_store_names(user_id, program, root, census,
+                       baseline, now, today):
+    """Insert the census names not already stored
+    for this (user, program, root); returns the
+    inserted rows as item dicts. Stored names are
+    never updated or deleted here — a name that
+    vanishes from CT stays in the set as history."""
+    existing = {r["name"] for r in
+                radar_names_for(user_id, program, root)}
+    inserted = []
+    with db() as c:
+        for name in sorted(census):
+            if name in existing:
+                continue
+            day = census[name]
+            if day is not None:
+                first_seen, kind = day.isoformat(), "ct"
+            else:
+                first_seen = today.isoformat()
+                kind = "seen"
+            c.execute(
+                "INSERT INTO radar_names"
+                " (user_id, program, root, name,"
+                " first_seen, first_seen_kind, seen_ts,"
+                " baseline) VALUES (?,?,?,?,?,?,?,?)",
+                (user_id, program, root, name,
+                 first_seen, kind, float(now),
+                 1 if baseline else 0))
+            inserted.append({
+                "root": root, "name": name,
+                "first_seen": first_seen,
+                "first_seen_kind": kind,
+                "seen_ts": float(now),
+                "baseline": 1 if baseline else 0})
+    return [_radar_item(user_id, program, r, today)
+            for r in inserted]
+
+
+def radar_register_card(user_id, text, crtsh_entries=None,
+                        now=None):
+    """Validate, bound, register, and take the
+    baseline census per root immediately. A root
+    whose census fails is registered WITHOUT a
+    baseline — named as such in the card — and its
+    baseline is built at the first successful
+    check, never faked at registration."""
+    if crtsh_entries is None:
+        crtsh_entries = _crtsh_entries
+    now = time.time() if now is None else now
+    today = _radar_today(now)
+    try:
+        name, roots = radar_parse_registration(text)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    if radar_get_program(user_id, name):
+        return (f"📡 برنامج «{name}» مسجّل في "
+                "رادارك أصلاً. قائمتك في /radarlist، "
+                "ولفحص فوري: /radarcheck.")
+    mine = radar_programs_for(user_id)
+    if len(mine) >= _RADAR_MAX_PROGRAMS:
+        return (f"❌ بلغت حدّ الرادار "
+                f"({_RADAR_MAX_PROGRAMS} برامج). "
+                "قائمتك الحالية في /radarlist — أزل "
+                "برنامجاً بـ /radarremove أولاً إن "
+                "أردت التبديل.")
+    with db() as c:
+        c.execute(
+            "INSERT INTO radar_programs"
+            " (user_id, name, created_ts, last_check_ts)"
+            " VALUES (?,?,?,?)",
+            (user_id, name, now, None))
+        for root in roots:
+            c.execute(
+                "INSERT INTO radar_roots"
+                " (user_id, program, root, baseline_ok,"
+                " baseline_count) VALUES (?,?,?,?,?)",
+                (user_id, name, root, 0, 0))
+    lines = [f"📡 سُجّل برنامج «{name}» في رادار "
+             "أصولك."]
+    any_ok = False
+    for root in roots:
+        entries = crtsh_entries(root)
+        if entries is None:
+            lines.append(
+                f"• {root} — تعذّر بناء خط الأساس "
+                "من crt.sh الآن: بلا خط أساس — "
+                "سيُبنى عند أول فحص ناجح.")
+            continue
+        census = radar_census(entries, root)
+        _radar_store_names(user_id, name, root, census,
+                           baseline=True, now=now,
+                           today=today)
+        with db() as c:
+            c.execute(
+                "UPDATE radar_roots SET baseline_ok=1,"
+                " baseline_count=? WHERE user_id=?"
+                " AND program=? AND root=?",
+                (len(census), user_id, name, root))
+        any_ok = True
+        lines.append(
+            f"• {root} — خط الأساس: {len(census)} "
+            "اسماً في سجلّات الشهادات الآن.")
+    if any_ok:
+        with db() as c:
+            c.execute(
+                "UPDATE radar_programs SET"
+                " last_check_ts=? WHERE user_id=?"
+                " AND name=?", (now, user_id, name))
+    lines.append(
+        "هذه لقطة أساس: لا «جديد» قبلها، وكل فحص "
+        "لاحق يُقارن بها.")
+    lines.append(
+        "الفحص التلقائي يجري عند نشاط الخدمة كل "
+        f"{int(_RADAR_INTERVAL_H)} ساعة تقريباً؛ "
+        "والفحص اليدوي بـ /radarcheck فوري دائماً. "
+        "وأي اسم جديد يجده الفحص التلقائي يصلك "
+        "تنبيهاً هنا — الصمت يعني لا جديد.")
+    lines.append(_RADAR_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def radar_run_program_check(user_id, program,
+                            crtsh_entries=None, now=None):
+    """One check of one of the caller's programs:
+    re-census every root, diff against the stored
+    set, store the new names. A root with no
+    baseline yet builds it from this census (its
+    names are baseline, NOT new). A failed census
+    is reported by root name and leaves the stored
+    set untouched. Returns {program, new, failed,
+    checked, baseline_built}."""
+    if crtsh_entries is None:
+        crtsh_entries = _crtsh_entries
+    now = time.time() if now is None else now
+    today = _radar_today(now)
+    name = program["name"]
+    new_items, failed, checked, built = [], [], [], []
+    for r in radar_roots_for(user_id, name):
+        root = r["root"]
+        entries = crtsh_entries(root)
+        if entries is None:
+            failed.append(root)
+            continue
+        checked.append(root)
+        census = radar_census(entries, root)
+        if not r["baseline_ok"]:
+            _radar_store_names(user_id, name, root,
+                               census, baseline=True,
+                               now=now, today=today)
+            with db() as c:
+                c.execute(
+                    "UPDATE radar_roots SET"
+                    " baseline_ok=1, baseline_count=?"
+                    " WHERE user_id=? AND program=?"
+                    " AND root=?",
+                    (len(census), user_id, name, root))
+            built.append(root)
+            continue
+        new_items.extend(_radar_store_names(
+            user_id, name, root, census, baseline=False,
+            now=now, today=today))
+    if checked:
+        with db() as c:
+            c.execute(
+                "UPDATE radar_programs SET"
+                " last_check_ts=? WHERE user_id=?"
+                " AND name=?", (now, user_id, name))
+    born, rest = _radar_sorted_items(new_items)
+    return {"program": name, "new": born + rest,
+            "failed": failed, "checked": checked,
+            "baseline_built": built}
+
+
+def radar_check_all_card(user_id, crtsh_entries=None,
+                         now=None):
+    """The /radarcheck card: an immediate check of
+    every program of the CALLER (nobody else's),
+    results in-card."""
+    mine = radar_programs_for(user_id)
+    if not mine:
+        return ("📡 لا برامج في رادار أصولك بعد. "
+                "سجّل أول برنامج بـ /radar.")
+    blocks = []
+    for p in mine:
+        res = radar_run_program_check(
+            user_id, p, crtsh_entries=crtsh_entries,
+            now=now)
+        if res["new"]:
+            blocks.append(radar_new_items_card(
+                p["name"], res["new"], alert=False))
+            continue
+        lines = [f"📡 «{p['name']}»: لا أسماء جديدة "
+                 "منذ خط الأساس."]
+        if res["baseline_built"]:
+            lines.append(
+                "بُني خط الأساس الآن لجذور: "
+                + "، ".join(res["baseline_built"])
+                + " — أسماؤها أساس لا «جديد».")
+        if res["failed"]:
+            lines.append(
+                "⚠️ تعذّر فحص جذور من crt.sh الآن: "
+                + "، ".join(res["failed"])
+                + " — بقيت مجموعاتها المحفوظة كما "
+                "هي، بلا حكم.")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def radar_list_card(user_id, now=None):
+    """The /radarlist card: the caller's programs
+    with roots, baseline counts, last check, and
+    new-since-baseline names — headed by the
+    zero-hour section (every stored name ≤ 30 days
+    old across his programs)."""
+    now = time.time() if now is None else now
+    today = _radar_today(now)
+    mine = radar_programs_for(user_id)
+    lines = ["📡 رادار أصول البرامج — برامجك"]
+    if not mine:
+        lines.append("لا برامج مسجّلة بعد. سجّل أول "
+                     "برنامج بـ /radar.")
+        return "\n".join(lines)
+    newborn = []
+    for p in mine:
+        for row in radar_names_for(user_id, p["name"]):
+            item = _radar_item(user_id, p["name"],
+                               row, today)
+            if item["newborn"]:
+                item["program"] = p["name"]
+                newborn.append(item)
+    if newborn:
+        born, _rest = _radar_sorted_items(newborn)
+        lines.append(
+            f"\n⏰ أصول وليدة (أقل من "
+            f"{_RADAR_NEWBORN_DAYS} يوماً) — "
+            f"{len(born)}:")
+        for item in born[:_RADAR_ALERT_CAP]:
+            lines.append(
+                _radar_name_line(item)
+                + f" — برنامج «{item['program']}»")
+        extra = len(born) - _RADAR_ALERT_CAP
+        if extra > 0:
+            lines.append(f"…و{extra} أصلاً وليداً آخر.")
+    for p in mine:
+        lines.append(f"\n• برنامج «{p['name']}» — "
+                     f"آخر فحص: "
+                     f"{_watch_fmt_ts(p['last_check_ts'])}")
+        for r in radar_roots_for(user_id, p["name"]):
+            if r["baseline_ok"]:
+                lines.append(
+                    f"  – {r['root']}: خط الأساس "
+                    f"{r['baseline_count']} اسماً")
+            else:
+                lines.append(
+                    f"  – {r['root']}: بلا خط أساس "
+                    "بعد — سيُبنى عند أول فحص ناجح")
+        new_rows = [row for row in
+                    radar_names_for(user_id, p["name"])
+                    if not row["baseline"]]
+        if new_rows:
+            items = [_radar_item(user_id, p["name"],
+                                 row, today)
+                     for row in new_rows]
+            born, rest = _radar_sorted_items(items)
+            lines.append(
+                f"  أسماء جديدة منذ خط الأساس: "
+                f"{len(items)}")
+            for item in (born + rest)[:_RADAR_ALERT_CAP]:
+                lines.append("  " + _radar_name_line(item))
+            extra = len(items) - _RADAR_ALERT_CAP
+            if extra > 0:
+                lines.append(f"  …و{extra} اسماً آخر.")
+    lines.append(
+        "\nالفحص التلقائي يجري عند نشاط الخدمة؛ "
+        "والفحص اليدوي بـ /radarcheck فوري دائماً.")
+    lines.append("لإزالة برنامج: /radarremove ثم "
+                 "أرسل اسمه.")
+    lines.append(_RADAR_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def radar_remove(user_id, name):
+    """Delete one of the caller's own programs with
+    its roots and name history. Another user's
+    program of the same name is untouched — every
+    delete is keyed by user_id."""
+    prog = radar_get_program(user_id, name)
+    if not prog:
+        return False
+    with db() as c:
+        c.execute(
+            "DELETE FROM radar_names WHERE user_id=?"
+            " AND program=?", (user_id, prog["name"]))
+        c.execute(
+            "DELETE FROM radar_roots WHERE user_id=?"
+            " AND program=?", (user_id, prog["name"]))
+        c.execute(
+            "DELETE FROM radar_programs WHERE"
+            " user_id=? AND name=?",
+            (user_id, prog["name"]))
+    return True
+
+
+def radar_due(now=None):
+    """(user_id, program name) pairs whose last
+    check (or registration, when never checked) is
+    older than the radar interval."""
+    now = time.time() if now is None else now
+    due = []
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, name, created_ts,"
+            " last_check_ts FROM radar_programs"
+        ).fetchall()
+    for r in rows:
+        base = r["last_check_ts"]
+        if base is None:
+            base = r["created_ts"]
+        if now - float(base) >= _RADAR_INTERVAL_H * 3600:
+            due.append((r["user_id"], r["name"]))
+    return due
+
+
+def radar_run_due(due, crtsh_entries=None, now=None,
+                  notify=None):
+    """Run due radar checks; alert each owner on
+    NEW NAMES ONLY (silence means no news, exactly
+    as the registration card promised). Returns
+    {(user_id, program): result}."""
+    notify = notify or send
+    results = {}
+    for user_id, name in due:
+        prog = radar_get_program(user_id, name)
+        if not prog:
+            continue
+        try:
+            res = radar_run_program_check(
+                user_id, prog,
+                crtsh_entries=crtsh_entries, now=now)
+        except Exception as exc:
+            print(f"radar check failed for {name}: "
+                  f"{exc}")
+            continue
+        results[(user_id, name)] = res
+        if res["new"]:
+            try:
+                notify(user_id, radar_new_items_card(
+                    name, res["new"], alert=True))
+            except Exception:
+                pass
+    return results
+
+
+_RADAR_LAZY_LOCK = threading.Lock()
+_RADAR_LAZY_RUNNING = {"on": False}
+
+
+def radar_lazy_tick(now=None):
+    """The radar's lazy scheduler — same honesty as
+    /watch: if any program is due and no lazy run
+    is in flight, run the due checks in a
+    background daemon thread. Cheap no-op
+    otherwise. Called on boot and on handled
+    updates, alongside watch_lazy_tick."""
+    try:
+        due = radar_due(now)
+    except Exception:
+        return False
+    if not due:
+        return False
+    with _RADAR_LAZY_LOCK:
+        if _RADAR_LAZY_RUNNING["on"]:
+            return False
+        _RADAR_LAZY_RUNNING["on"] = True
+
+    def _run():
+        try:
+            radar_run_due(due, now=now)
+        finally:
+            with _RADAR_LAZY_LOCK:
+                _RADAR_LAZY_RUNNING["on"] = False
+
+    threading.Thread(target=_run, daemon=True).start()
+    return True
+
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user = msg.get("from", {})
@@ -22540,6 +23292,56 @@ def handle_message(msg):
         else:
             STATE[chat_id] = {"step": "report_await_url"}
             send(chat_id, REPORT_PROMPT)
+        return
+    if text.startswith("/radarlist"):
+        send(chat_id, radar_list_card(user.get("id")),
+             MAIN_KB)
+        return
+    if text.startswith("/radarcheck"):
+        send(chat_id, "📡 جارٍ إعادة تعداد سجلّات "
+                      "الشهادات لبرامجك ومقارنتها "
+                      "بمجموعاتها المحفوظة…")
+        try:
+            card = radar_check_all_card(user.get("id"))
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if text.startswith("/radarremove"):
+        arg = text[len("/radarremove"):].strip()
+        if arg:
+            prog = radar_get_program(user.get("id"), arg)
+            if prog and radar_remove(
+                    user.get("id"), prog["name"]):
+                send(chat_id,
+                     f"📡 أُزيل برنامج «{prog['name']}» "
+                     "من رادار أصولك، مع جذوره وسجلّ "
+                     "أسمائه.", MAIN_KB)
+            else:
+                send(chat_id,
+                     f"❌ «{arg}» ليس من برامج رادارك.",
+                     MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "radarremove_await_name"}
+            send(chat_id, RADARREMOVE_PROMPT)
+        return
+    if text.startswith("/radar"):
+        arg = text[len("/radar"):].strip()
+        if arg:
+            send(chat_id, "📡 جارٍ تسجيل البرنامج "
+                          "وأخذ تعداد الأساس من "
+                          "سجلّات الشهادات…")
+            try:
+                card = radar_register_card(
+                    user.get("id"), arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال التسجيل: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "radar_await_registration"}
+            send(chat_id, RADAR_PROMPT)
         return
     if text.startswith("/watchlist"):
         send(chat_id, watch_list_card(user.get("id")),
@@ -23246,6 +24048,32 @@ def handle_message(msg):
                  f"❌ «{domain}» ليس في رادارك.",
                  MAIN_KB)
         return
+    if state and state["step"] == "radar_await_registration":
+        STATE.pop(chat_id, None)
+        send(chat_id, "📡 جارٍ تسجيل البرنامج وأخذ "
+                      "تعداد الأساس من سجلّات "
+                      "الشهادات…")
+        try:
+            card = radar_register_card(
+                user.get("id"), text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التسجيل: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "radarremove_await_name":
+        STATE.pop(chat_id, None)
+        prog = radar_get_program(user.get("id"), text)
+        if prog and radar_remove(
+                user.get("id"), prog["name"]):
+            send(chat_id,
+                 f"📡 أُزيل برنامج «{prog['name']}» "
+                 "من رادار أصولك، مع جذوره وسجلّ "
+                 "أسمائه.", MAIN_KB)
+        else:
+            send(chat_id,
+                 f"❌ «{text.strip()}» ليس من برامج "
+                 "رادارك.", MAIN_KB)
+        return
     if state and state["step"] == "forecast_await_domain":
         STATE.pop(chat_id, None)
         send(chat_id, "🔎 جارٍ جمع المواعيد الحقيقية: "
@@ -23879,6 +24707,10 @@ def handle_callback(cb):
     elif data == "watch_card":
         STATE[chat_id] = {"step": "watch_await_domain"}
         send(chat_id, WATCH_PROMPT)
+    elif data == "radar_card":
+        STATE[chat_id] = {
+            "step": "radar_await_registration"}
+        send(chat_id, RADAR_PROMPT)
     elif data == "shield_card":
         send(chat_id, shield_list_card(user.get("id")),
              MAIN_KB)
@@ -24248,6 +25080,7 @@ def process_update(update):
     # handled updates (and boot) — due checks run in
     # a background thread, never blocking this update.
     watch_lazy_tick()
+    radar_lazy_tick()
     if "message" in update:
         handle_message(update["message"])
     elif "callback_query" in update:
@@ -24330,6 +25163,7 @@ def run_webhook_consumer():
 def main():
     storage_init()
     watch_lazy_tick()
+    radar_lazy_tick()
     if not TOKEN and not HELPER:
         raise SystemExit("Set TELEGRAM_BOT_TOKEN or TELEGRAM_API_HELPER (see .env.example)")
     if not ADMIN_ID:
