@@ -279,7 +279,7 @@ class ExposureSectionsTest(unittest.TestCase):
 
 class WiringTest(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.98")
+        self.assertEqual(bot.BOT_VERSION, "v12.99")
 
     def test_categories_registered(self):
         self.assertIn("dnsmx",
