@@ -713,7 +713,7 @@ class HandlerTests(unittest.TestCase):
         self.assertEqual(
             bot.STATE[CHAT]["step"],
             "techwatch_await_registration")
-        self.assertEqual(bot.BOT_VERSION, "v12.70")
+        self.assertEqual(bot.BOT_VERSION, "v12.71")
         self.assertIn("(59) رادار تغيير التكنولوجيا",
                       bot.CATALOG_NOTE)
         flat = [btn["callback_data"] for row in
