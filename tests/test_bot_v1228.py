@@ -225,7 +225,7 @@ class StorageStateGuard(unittest.TestCase):
 
 class VersionAndCatalogTests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.101")
+        self.assertEqual(bot.BOT_VERSION, "v12.102")
 
     def test_catalog_item_33(self):
         self.assertIn("(33)", bot.CATALOG_NOTE)
@@ -297,8 +297,10 @@ class SelectionTests(StorageStateGuard):
         # +brand_watches/+brand_candidates
         # (v12.84), +deepprobe_hosts (v12.96),
         # +ghost_radar_names/+ghost_radar_states
-        # (v12.101).
-        self.assertEqual(len(creates), 29)
+        # (v12.101),
+        # +black_reaudit/+black_traps/
+        # +black_deleted (v12.102).
+        self.assertEqual(len(creates), 32)
         self.assertIn("1", server.tables["bot_meta"].values())
 
 
