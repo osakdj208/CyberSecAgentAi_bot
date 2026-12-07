@@ -356,7 +356,7 @@ class TestWatchHandlers(unittest.TestCase):
             bot.STATE[CHAT]["step"], "watch_await_domain")
 
     def test_version_pin(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.81")
+        self.assertEqual(bot.BOT_VERSION, "v12.82")
 
 
 if __name__ == "__main__":
