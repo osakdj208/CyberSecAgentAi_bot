@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.79"
+BOT_VERSION = "v12.80"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1255,6 +1255,49 @@ CATALOG_NOTE = (
     "وتحليل ثابت فقط — لا تثبيت ولا "
     "تشغيل — ولا يُخزَّن شيء في قاعدة "
     "البيانات. "
+    "(77) مقيّم خطورة التعرّض — الشقيق "
+    "الأقوى لبطاقات التوقيعات المتفرقة: "
+    "لا يقيس جديداً أبداً، بل يقرأ قياسات "
+    "البوت العلنية الموجودة أصلاً كما هي "
+    "— مسبار TLS العميق، وبطاقة "
+    "الترويسات وCORS (بسجلّ التفاف حول "
+    "جالبها نفسه فيرى الردود نفسها التي "
+    "رأتها)، وبصمة التقنيات، وفهرسا "
+    "الأرشيف العامان — ويصنّف ما تُظهره "
+    "من توقيعات بجدول خطورة واحد "
+    "منشور: أشباح الأرشيف (ملفات بيئة "
+    "وبيانات اعتماد ومستودعات Git "
+    "وتفريغات قواعد بيانات 🔴؛ نسخ "
+    "احتياطية وواجهات إدارة قواعد "
+    "وملفات إعدادات 🟠؛ بصمات ملفات "
+    "🟡؛ مسارات إدارية وتوثيق API 🔵 "
+    "— والمسار الإداري معلومة لأن "
+    "وجوده وحده ليس ثغرة)، وCORS "
+    "بانعكاس أصل مع اعتماد 🔴 وبنجمة "
+    "مع اعتماد 🟠 من مجسّات بطاقة "
+    "الترويسات نفسها بلا مجسّ جديد، "
+    "وشهادة منتهية 🟠 وتنتهي خلال 7 "
+    "أيام وبروتوكولات TLS قديمة "
+    "وتشفير ضعيف 🟡 وغياب HSTS 🔵 "
+    "بقياس ساق TLS نفسها، وإعلان "
+    "إصدار في Server وX-Powered-By "
+    "🟡، وبصمة تقنية بإصدار دون حدّ "
+    "دعم منشور (PHP دون 8.1 وWordPress "
+    "دون 5.0 وDrupal دون 10 وJoomla "
+    "دون 4 وjQuery دون 3 — ولا تنطلق "
+    "إلا حين تطبع الساق إصداراً "
+    "فعلاً) 🟡، وصفحة قائمة مجلد في "
+    "متن ما جلبته ساق التقنيات 🟠. "
+    "وكل بند بتوقيعه المرصود وما "
+    "يعنيه وكيف يُتحقق منه يدوياً، "
+    "وكل ساق تتعذّر تُعلَن باسمها ولا "
+    "تُسهم بشيء، وتعذّر الكل بطاقة "
+    "فشل صريحة لا درجات مختلقة، "
+    "وغياب التوقيعات يُقال كما هو: "
+    "غياب التوقيع ليس شهادة أمان. "
+    "والجدار المرصود سياق على سطر "
+    "حالة ساق التقنيات لا درجة. ولا "
+    "يُخزَّن شيء. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2954,6 +2997,7 @@ MAIN_KB = kb([
     [("🔭 رادار تغيير التكنولوجيا", "techwatch_card")],
     [("💓 نبض الأسطول", "fleet_card")],
     [("⏳ رادار شهادات الأسطول", "certwatch_card")],
+    [("⚖️ مقيّم خطورة التعرّض", "expose_card")],
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
@@ -34271,6 +34315,1010 @@ def app_file_step(msg, chat_id, state):
     old = state.get("apkdiff_old") or {}
     STATE.pop(chat_id, None)
     send_long(chat_id, apkdiff_card(old, facts), MAIN_KB)
+# ---------------------------------------------------------------- v12.80
+# «⚖️ مقيّم خطورة التعرّض» (bot v12.80): stage
+# S6 of the merged queue — the stronger
+# sibling of the scattered single-signature
+# cards. The bot already MEASURES a host's
+# public surface in four places (the deep
+# TLS probe, the deep headers/CORS card, the
+# tech fingerprint, the archive-index
+# census); what it never had is one GRADER
+# that reads those same measurements and
+# ranks what they show by a single
+# published severity table.
+#
+# DOCTRINE (the whole point of the tool):
+# * NO NEW PROBING. Every graded signature
+#   comes out of an EXISTING leg's own
+#   measurement, reused as-is: tls_probe()
+#   for the TLS leg; headers_collect() for
+#   the headers leg (driven through a
+#   recording wrapper around its OWN
+#   fetcher, so the grader sees exactly the
+#   responses that leg received — the base
+#   response's Server / X-Powered-By values
+#   and the three CORS probes' ACAO/ACAC);
+#   _tech_fetch() + tech_detect() +
+#   waf_detect() for the tech leg;
+#   _arch_fetch_wayback() /
+#   _arch_fetch_commoncrawl() + arch_merge()
+#   + _arch_census_stats() for the archive
+#   leg (index metadata only, as always).
+# * A signature that was not observed is
+#   never graded; a leg that fails is
+#   declared BY NAME on the card and
+#   contributes nothing.
+# * The grade is a RESEARCH-PRIORITY
+#   estimate from public signatures only —
+#   never an exploitation result and never
+#   an impact claim. The card says so
+#   verbatim (see _EXPOSE_DOCTRINE).
+# * Nothing is stored anywhere.
+#
+# THE PUBLISHED GRADING TABLE (grades:
+# 🔴 عالية / 🟠 متوسطة / 🟡 منخفضة /
+# 🔵 معلومة) — every row also carries a
+# «ما تعنيه» line and a «التحقق اليدوي»
+# line on the card:
+#
+# Archive-index ghosts (per ghost kind,
+# aggregated — the v12.70 signature family
+# over index metadata; the archive proves
+# the path WAS public at capture time,
+# never that it is alive now):
+#   env / aws_creds / creds / git_head /
+#   git_config / sql .............. 🔴
+#   zip / gzip / tar / bak / phpbak /
+#   svn / hg / config_file /
+#   webconfig / actuator / phpinfo /
+#   server_status / pprof / elmah /
+#   trace_axd / adminer / phpmyadmin /
+#   log / dockerfile .............. 🟠
+#   htaccess / dsstore / metadata . 🟡
+#   api_docs / plain / internal_path 🔵
+#   (internal_path = admin/internal paths
+#   present in the public index — presence
+#   alone is not a flaw, hence معلومة.)
+#   A ghost kind missing from the table
+#   grades 🔵 with generic lines — never
+#   silently dropped.
+#
+# CORS (from the headers leg's OWN three
+# Origin probes — no new CORS probe):
+#   a probe origin reflected back WITH
+#   Access-Control-Allow-Credentials:
+#   true .......................... 🔴
+#   Access-Control-Allow-Origin: *
+#   WITH credentials: true ........ 🟠
+#   (the same severities headers_analyze
+#   itself assigns those two shapes)
+#
+# TLS (from tls_probe's own fields):
+#   certificate expired ........... 🟠
+#   certificate expiring in <= 7 days 🟡
+#   TLS 1.0 still enabled ......... 🟡
+#   TLS 1.1 still enabled ......... 🟡
+#   weak cipher negotiated on the
+#   default handshake (the /tls weak
+#   token family) ................. 🟡
+#   HSTS absent on the HTTPS host
+#   (tls_probe's own HSTS read) ... 🔵
+#   (published choice: معلومة, not
+#   منخفضة — an absent hardening header
+#   is a note, not an exposure)
+#
+# Headers (from the base response the
+# headers leg itself received):
+#   Server value carrying a version
+#   number (x.y shape) ............ 🟡
+#   X-Powered-By carrying a version . 🟡
+#
+# Tech (from tech_detect's printed
+# fingerprints + the body the tech fetch
+# already retrieved):
+#   a versioned fingerprint below the
+#   published support floor ....... 🟡
+#   floors: PHP < 8.1, WordPress < 5.0,
+#   Drupal < 10, Joomla < 4,
+#   jQuery < 3.0. The row fires ONLY
+#   when the leg itself printed a
+#   parseable version — a versionless
+#   fingerprint never fires it.
+#   the fetched page itself IS a
+#   directory listing (an «Index of /»
+#   title/heading in the body the tech
+#   leg already retrieved) ........ 🟠
+#
+# The WAF leg's output is CONTEXT ONLY:
+# a detected vendor is named on the tech
+# leg's status line and never graded (a
+# WAF's presence is not an exposure, and
+# its non-detection is not one either).
+
+_EXPOSE_ITEMS_CAP = 24
+_EXPOSE_URL_CAP = 90
+
+_EXPOSE_GRADES = {
+    "high": ("🔴", "عالية"),
+    "med": ("🟠", "متوسطة"),
+    "low": ("🟡", "منخفضة"),
+    "info": ("🔵", "معلومة"),
+}
+_EXPOSE_GRADE_ORDER = {"high": 0, "med": 1,
+                       "low": 2, "info": 3}
+
+_EXPOSE_DOCTRINE = (
+    "تقييم من توقيعات علنية فقط — ليس "
+    "اختراقاً ولا إثبات أثر؛ الدرجة أولوية "
+    "بحث لا حكم.")
+
+EXPOSE_PROMPT = (
+    "⚖️ مقيّم خطورة التعرّض: أرسل اسم "
+    "النطاق (مثال: example.com) — أقرأ "
+    "قياسات البوت العلنية الموجودة أصلاً "
+    "(مسبار TLS العميق، بطاقة الترويسات "
+    "وCORS، بصمة التقنيات، وفهرسا الأرشيف "
+    "العامان) وأصنّف ما تُظهره من توقيعات "
+    "بجدول خطورة واحد منشور: 🔴 عالية، "
+    "🟠 متوسطة، 🟡 منخفضة، 🔵 معلومة — "
+    "لكل بند توقيعه المرصود وما يعنيه "
+    "وكيف تتحقق منه يدوياً. لا جسّ جديد "
+    "هنا ولا استغلال: الدرجة أولوية بحث "
+    "لا حكم، وأي ساق قياس تتعذّر تُعلَن "
+    "باسمها ولا تُسهم بشيء، ولا يُخزَّن "
+    "شيء.")
+
+# The archive-ghost grading table:
+# kind -> (grade, «ما تعنيه», «التحقق اليدوي»).
+_EXPOSE_GHOST_TABLE = {
+    "env": ("high",
+            "ملفات البيئة تحمل عادةً مفاتيح "
+            "التطبيق وبيانات اتصال قواعد "
+            "البيانات والبريد — انكشافها "
+            "انكشاف أسرار",
+            "تحقق يدوياً إن كان المسار ما "
+            "زال يُقدَّم على الموقع الحيّ "
+            "على أصولك أو بتصريح، ودوّر أي "
+            "سرّ كان فيه إن تأكد"),
+    "aws_creds": ("high",
+                  "ملف بيانات اعتماد AWS "
+                  "يمنح وصولاً مباشراً إلى "
+                  "موارد سحابية",
+                  "تحقق يدوياً من وجوده "
+                  "الحيّ ودوّر المفاتيح فوراً "
+                  "إن تأكد"),
+    "creds": ("high",
+              "ملف نصي باسم بيانات اعتماد — "
+              "يحمل غالباً كلمات مرور أو "
+              "مفاتيح",
+              "تحقق يدوياً من وجوده الحيّ "
+              "ودوّر ما فيه إن تأكد"),
+    "git_head": ("high",
+                 "انكشاف .git يعني إمكان "
+                 "استرجاع الكود المصدري "
+                 "كاملاً بتاريخه من الخادم",
+                 "تحقق يدوياً إن كان "
+                 "/.git/HEAD ما زال يردّ على "
+                 "الموقع الحيّ"),
+    "git_config": ("high",
+                   "إعدادات Git قد تحمل "
+                   "عناوين مستودعات ببيانات "
+                   "اعتماد مدمجة وتكشف بنية "
+                   "المشروع",
+                   "تحقق يدوياً من وجودها "
+                   "الحيّة ودوّر أي بيانات "
+                   "اعتماد داخلها إن تأكدت"),
+    "sql": ("high",
+            "تفريغ قاعدة بيانات منشور = "
+            "نسخة من البيانات نفسها: "
+            "حسابات وكلمات مرور مجزّأة "
+            "ومحتوى",
+            "تحقق يدوياً من وجوده الحيّ، "
+            "وغيّر كلمات مرور الحسابات "
+            "الظاهرة فيه إن تأكد"),
+    "zip": ("med",
+            "النسخ الاحتياطية المضغوطة "
+            "تحمل عادةً الكود كاملاً "
+            "وملفات الإعدادات بأسرارها",
+            "تحقق يدوياً من وجودها الحيّة "
+            "واحذفها من جذر الويب إن "
+            "تأكدت"),
+    "gzip": ("med",
+             "النسخ الاحتياطية المضغوطة "
+             "تحمل عادةً الكود كاملاً "
+             "وملفات الإعدادات بأسرارها",
+             "تحقق يدوياً من وجودها الحيّة "
+             "واحذفها من جذر الويب إن "
+             "تأكدت"),
+    "tar": ("med",
+            "النسخ الاحتياطية المضغوطة "
+            "تحمل عادةً الكود كاملاً "
+            "وملفات الإعدادات بأسرارها",
+            "تحقق يدوياً من وجودها الحيّة "
+            "واحذفها من جذر الويب إن "
+            "تأكدت"),
+    "bak": ("med",
+            "ملفات .bak نسخ محرّرة من "
+            "ملفات حيّة تُقدَّم كنصّ — "
+            "وتكشف محتوى الأصل بأسراره",
+            "تحقق يدوياً من وجودها الحيّة "
+            "واحذفها من جذر الويب إن "
+            "تأكدت"),
+    "phpbak": ("med",
+               "نسخة محرّر من ملف إعدادات "
+               "PHP تُقدَّم كنصّ فتكشف "
+               "بيانات اتصال قاعدة البيانات",
+               "تحقق يدوياً من وجودها "
+               "الحيّة واحذفها ودوّر كلمات "
+               "المرور إن تأكدت"),
+    "svn": ("med",
+            "بيانات SVN تكشف بنية الكود "
+            "ومساراته ونسخاً من ملفاته",
+            "تحقق يدوياً من وجودها الحيّة "
+            "على أصولك أو بتصريح"),
+    "hg": ("med",
+           "بيانات Mercurial تكشف بنية "
+           "الكود وتاريخه ونسخاً من "
+           "ملفاته",
+           "تحقق يدوياً من وجودها الحيّة "
+           "على أصولك أو بتصريح"),
+    "config_file": ("med",
+                    "ملفات الإعدادات المنشورة "
+                    "تحمل غالباً أسرار اتصال "
+                    "وخدمات داخلية",
+                    "تحقق يدوياً من وجودها "
+                    "الحيّة ودوّر أي سرّ "
+                    "فيها إن تأكد"),
+    "webconfig": ("med",
+                  "ملف web.config يحمل "
+                  "سلاسل اتصال ومفاتيح "
+                  "تطبيق",
+                  "تحقق يدوياً من تقديمه "
+                  "الحيّ وراجع قسمَي "
+                  "connectionStrings "
+                  "وappSettings إن تأكد"),
+    "actuator": ("med",
+                 "نقاط Spring Actuator "
+                 "(env/configprops) تكشف "
+                 "متغيّرات البيئة "
+                 "والإعدادات",
+                 "تحقق يدوياً من حالة "
+                 "النقطة حياً ومن تقييدها "
+                 "بمصادقة إن تأكدت"),
+    "phpinfo": ("med",
+                "صفحة phpinfo تكشف "
+                "إصدارات ومسارات ومتغيّرات "
+                "خادم كاملة — خريطة جاهزة "
+                "للمهاجم",
+                "تحقق يدوياً من وجودها "
+                "الحيّة واحذفها من الإنتاج "
+                "إن تأكدت"),
+    "server_status": ("med",
+                      "صفحة حالة الخادم "
+                      "تكشف اتصالات وطلبات "
+                      "جارية وبنية داخلية",
+                      "تحقق يدوياً من "
+                      "تقييدها بعناوين "
+                      "الإدارة فقط إن تأكدت"),
+    "pprof": ("med",
+              "نقطة تصحيح Go (pprof) "
+              "تكشف ملفات أداء وبنية "
+              "داخلية للتطبيق",
+              "تحقق يدوياً من وجودها "
+              "الحيّة وعطّلها في الإنتاج "
+              "إن تأكدت"),
+    "elmah": ("med",
+              "سجلّات ELMAH تحمل تفاصيل "
+              "أخطاء وطلبات ومكدّسات "
+              "استدعاء كاشفة",
+              "تحقق يدوياً من وجودها "
+              "الحيّة ومن حمايتها "
+              "بمصادقة إن تأكدت"),
+    "trace_axd": ("med",
+                  "تتبّع ASP.NET يكشف "
+                  "طلبات وسجلّات تشخيص "
+                  "داخلية",
+                  "تحقق يدوياً من وجوده "
+                  "الحيّ وعطّله في الإنتاج "
+                  "إن تأكد"),
+    "adminer": ("med",
+                "واجهة إدارة قواعد بيانات "
+                "منشورة = سطح دخول مباشر "
+                "إلى قاعدة البيانات",
+                "تحقق يدوياً من وجودها "
+                "الحيّة وقيّدها بشبكة "
+                "الإدارة إن تأكدت"),
+    "phpmyadmin": ("med",
+                   "واجهة إدارة قواعد "
+                   "بيانات منشورة = هدف "
+                   "تخمين معتاد وسطح دخول "
+                   "مباشر",
+                   "تحقق يدوياً من وجودها "
+                   "الحيّة وقيّدها بشبكة "
+                   "الإدارة إن تأكدت"),
+    "log": ("med",
+            "ملفات السجلّ تحمل عناوين "
+            "وطلبات وأخطاء كاشفة "
+            "وأحياناً رموز جلسات",
+            "تحقق يدوياً من وجودها "
+            "الحيّة وانقلها خارج جذر "
+            "الويب إن تأكدت"),
+    "dockerfile": ("med",
+                   "ملف Dockerfile يكشف "
+                   "بنية الصورة ومساراتها "
+                   "وأحياناً أسرار بناء",
+                   "تحقق يدوياً من وجوده "
+                   "الحيّ واحذفه من النشر "
+                   "إن تأكد"),
+    "htaccess": ("low",
+                 "قواعد .htaccess تكشف "
+                 "بنية الحماية والمسارات "
+                 "الداخلية للموقع",
+                 "تحقق يدوياً من منع "
+                 "تقديمه حياً في إعدادات "
+                 "الخادم"),
+    "dsstore": ("low",
+                "ملف .DS_Store يكشف "
+                "أسماء ملفات ومجلدات غير "
+                "منشورة — خريطة مسارات",
+                "تحقق يدوياً من وجوده "
+                "الحيّ واحذفه من الخادم"),
+    "metadata": ("low",
+                 "ملفات بيانات المشروع "
+                 "تكشف التبعيات "
+                 "وإصداراتها — خريطة "
+                 "ثغرات معروفة جاهزة",
+                 "تحقق يدوياً من وجودها "
+                 "الحيّة وامنع تقديمها في "
+                 "الإنتاج"),
+    "api_docs": ("info",
+                 "مخطط API منشور علناً — "
+                 "توثيق مقصود غالباً، "
+                 "لكنه خريطة كاملة "
+                 "للواجهات وبارامتراتها",
+                 "تحقق يدوياً إن كان "
+                 "النشر مقصوداً وإن كان "
+                 "المخطط يكشف واجهات "
+                 "داخلية"),
+    "plain": ("info",
+              "ملف .gitignore يكشف ما "
+              "اعتبره المشروع حساساً "
+              "فأخفاه — مؤشر توجيهي لا "
+              "محتوى",
+              "معلومة توجيهية فقط: قارن "
+              "أسماءه ببقية توقيعات هذه "
+              "البطاقة"),
+    "internal_path": ("info",
+                      "مسارات إدارية أو "
+                      "داخلية ظهرت في فهرس "
+                      "الأرشيف العام — "
+                      "وجودها وحده ليس "
+                      "ثغرة، وقيمتها أنها "
+                      "أهداف فحص أولى",
+                      "تحقق يدوياً من أن "
+                      "هذه المسارات محمية "
+                      "بمصادقة على الموقع "
+                      "الحيّ"),
+}
+# Fallback for a ghost kind the table does
+# not list: graded معلومة with generic
+# lines — a signature is never dropped.
+_EXPOSE_GHOST_FALLBACK = (
+    "info",
+    "مسار يطابق عائلة التوقيعات الحساسة "
+    "المعلنة في فهرس الأرشيف العام",
+    "تحقق يدوياً من وجوده الحيّ على "
+    "أصولك أو بتصريح")
+
+# Published support floors for the tech
+# EOL row: product -> (major, minor) floor;
+# a printed version BELOW the floor fires.
+_EXPOSE_EOL_FLOORS = {
+    "PHP": (8, 1),
+    "WordPress": (5, 0),
+    "Drupal": (10, 0),
+    "Joomla": (4, 0),
+    "jQuery": (3, 0),
+}
+_EXPOSE_VERSION_RE = re.compile(r"(\d+)\.(\d+)")
+_EXPOSE_DIRLIST_RE = re.compile(
+    r"<(?:title|h1)>\s*Index of\s*/", re.I)
+
+
+def _expose_item(family, grade, signature,
+                 meaning, verify):
+    return {"family": family, "grade": grade,
+            "signature": signature,
+            "meaning": meaning,
+            "verify": verify}
+
+
+def _expose_archive_items(merged):
+    """Ghost signatures out of the merged
+    archive census, aggregated per kind:
+    one graded item per observed kind."""
+    stats = _arch_census_stats(merged["urls"])
+    by_kind = {}
+    for url, slot, kind in stats["ghosts"]:
+        by_kind.setdefault(kind, []).append(
+            (url, slot))
+    items = []
+    for kind in _EXPOSE_GHOST_TABLE:
+        if kind not in by_kind:
+            continue
+        rows = by_kind.pop(kind)
+        grade, meaning, verify = \
+            _EXPOSE_GHOST_TABLE[kind]
+        label = _ARCH_GHOST_LABELS.get(
+            kind, kind)
+        first_url, first_slot = rows[0]
+        sig = (f"{label} في فهرس الأرشيف "
+               f"العام ×{len(rows)} — مثال: "
+               + first_url[:_EXPOSE_URL_CAP])
+        when = first_slot.get("last")
+        if when:
+            sig += (" — آخر أرشفة "
+                    + _archive_fmt_date(when))
+        items.append(_expose_item(
+            "ghost_" + kind, grade, sig,
+            meaning, verify))
+    for kind, rows in by_kind.items():
+        grade, meaning, verify = \
+            _EXPOSE_GHOST_FALLBACK
+        label = _ARCH_GHOST_LABELS.get(
+            kind, kind)
+        first_url, first_slot = rows[0]
+        sig = (f"{label} في فهرس الأرشيف "
+               f"العام ×{len(rows)} — مثال: "
+               + first_url[:_EXPOSE_URL_CAP])
+        items.append(_expose_item(
+            "ghost_" + kind, grade, sig,
+            meaning, verify))
+    return items
+
+
+def _expose_headers_leg(domain, fetch):
+    """The headers leg, reused whole:
+    headers_collect driven through a
+    recording wrapper around its own
+    fetcher. Returns (leg, items,
+    recorded) — recorded is the wrapper's
+    log of {origin, result} for the card
+    path's own use; items are the CORS +
+    version-disclosure grades read off
+    exactly those responses."""
+    recorded = []
+
+    def recording_fetch(url, origin=None):
+        result = fetch(url, origin=origin)
+        recorded.append({"origin": origin,
+                         "result": result})
+        return result
+
+    res = headers_collect(
+        domain, fetch=recording_fetch)
+    if not res.get("ok"):
+        return ({"key": "headers",
+                 "label": "الترويسات وCORS",
+                 "ok": False,
+                 "note": "تعذّبت زيارة الصفحة "
+                         "الآن"}, [], recorded)
+    leg = {"key": "headers",
+           "label": "الترويسات وCORS",
+           "ok": True, "note": ""}
+    items = []
+    base_headers = {}
+    probes = []
+    for rec in recorded:
+        if rec["origin"] is None:
+            base_headers = \
+                rec["result"].get("headers") \
+                or {}
+        else:
+            probes.append(rec)
+    # CORS rows — read off the leg's own
+    # probe responses, in probe order.
+    reflect = None
+    wildcard = False
+    for rec in probes:
+        hdrs = rec["result"].get("headers") \
+            or {}
+        acao = (hdrs.get(
+            "access-control-allow-origin")
+            or [None])[0]
+        acac = (hdrs.get(
+            "access-control-allow-credentials")
+            or [None])[0]
+        creds = (acac or "").strip().lower() \
+            == "true"
+        if not acao or not creds:
+            continue
+        acao = acao.strip()
+        if acao == "*":
+            wildcard = True
+        elif acao == rec["origin"] \
+                and reflect is None:
+            reflect = rec["origin"]
+    if reflect is not None:
+        items.append(_expose_item(
+            "cors_reflect_creds", "high",
+            "ردّ CORS على مجسّ Origin غريب "
+            f"({reflect}) أعاد الأصل نفسه "
+            "مع Access-Control-Allow-"
+            "Credentials: true",
+            "أي موقع يستطيع قراءة ردود "
+            "المستخدم المسجّل بجلسته — "
+            "هذا هو شكل CORS الخطر فعلاً",
+            "أعد الطلب يدوياً بترويسة "
+            "Origin غريبة على واجهة حساسة "
+            "وتحقق من الترويستين"))
+    if wildcard:
+        items.append(_expose_item(
+            "cors_wildcard_creds", "med",
+            "Access-Control-Allow-Origin: "
+            "* مع Access-Control-Allow-"
+            "Credentials: true في ردّ على "
+            "أحد مجسّات CORS",
+            "إعداد متناقض: المتصفحات "
+            "ترفض النجمة مع الاعتماد، "
+            "لكنه يكشف قصداً خاطئاً في "
+            "ضبط CORS قد يظهر بصيغ أخطر "
+            "على واجهات أخرى",
+            "تحقق يدوياً من ترويسات CORS "
+            "على الواجهات الحساسة "
+            "تحديداً"))
+    # Version-disclosure rows — off the
+    # base response the leg itself got.
+    server = (base_headers.get("server")
+              or [None])[0]
+    if server and _EXPOSE_VERSION_RE.search(
+            server):
+        items.append(_expose_item(
+            "hdr_server_version", "low",
+            "ترويسة Server تعلن إصداراً: "
+            + server.strip()[:60],
+            "إعلان الإصدار يختصر على "
+            "المهاجم مطابقة الثغرات "
+            "المعروفة لهذا الإصدار",
+            "تحقق من إعداد إخفاء الإصدار "
+            "في الخادم (server_tokens "
+            "وما يعادلها)"))
+    powered = (base_headers.get(
+        "x-powered-by") or [None])[0]
+    if powered and \
+            _EXPOSE_VERSION_RE.search(
+                powered):
+        items.append(_expose_item(
+            "hdr_powered_version", "low",
+            "ترويسة X-Powered-By تعلن "
+            "إصداراً: "
+            + powered.strip()[:60],
+            "إعلان إصدار المنصة يختصر "
+            "مطابقة الثغرات المعروفة "
+            "لها",
+            "تحقق من إيقاف ترويسة "
+            "X-Powered-By أو تجريدها من "
+            "الإصدار"))
+    return leg, items, recorded
+
+
+def _expose_tls_items(probe):
+    """TLS rows off tls_probe's own
+    fields — nothing re-measured."""
+    items = []
+    cert = probe.get("cert") or {}
+    if cert.get("expired"):
+        when = cert.get("not_after")
+        sig = "شهادة TLS منتهية الصلاحية"
+        if when is not None:
+            try:
+                sig += (" (انتهت "
+                        + when.date().isoformat()
+                        + ")")
+            except Exception:
+                pass
+        items.append(_expose_item(
+            "tls_expired", "med", sig,
+            "الزوار يرون تحذيراً وبعض "
+            "العملاء يرفض الاتصال؛ "
+            "والانتهاء علامة صيانة "
+            "مهملة قد تمتد لغيرها",
+            "تحقق من تاريخ الانتهاء في "
+            "متصفحك ومن سلسلة التجديد "
+            "التلقائي"))
+    elif cert.get("days_left") is not None \
+            and 0 <= cert["days_left"] <= 7:
+        items.append(_expose_item(
+            "tls_expiring", "low",
+            "شهادة TLS تنتهي خلال "
+            f"{cert['days_left']} أيام",
+            "نافذة تجديد ضيّقة — "
+            "انقطاع ثقة قادم إن لم "
+            "تُجدَّد في موعدها",
+            "تحقق من موعد التجديد "
+            "التلقائي ومن تنبيهاته"))
+    protos = probe.get("protocols") or {}
+    for name, family in (
+            ("TLS 1.0", "tls_proto_10"),
+            ("TLS 1.1", "tls_proto_11")):
+        if (protos.get(name) or {}).get(
+                "status") == "enabled":
+            items.append(_expose_item(
+                family, "low",
+                f"{name} ما زال مفعّلاً "
+                "على الخادم",
+                "بروتوكول متقاعد رسمياً "
+                "منذ 2021 بضعف معروف — "
+                "بقاؤه يوسّع سطح الهجوم "
+                "بلا فائدة توافقية "
+                "حقيقية اليوم",
+                "تحقق يدوياً من إعدادات "
+                "البروتوكولات في الخادم "
+                "أو موازن الأحمال"))
+    cipher = ((probe.get("default") or {})
+              .get("cipher") or "")
+    if cipher and any(
+            tok in cipher.upper()
+            for tok in _TLS_WEAK_CIPHER_TOKENS):
+        items.append(_expose_item(
+            "tls_weak_cipher", "low",
+            "التشفير المتفاوَض على "
+            "الاتصال الافتراضي من عائلة "
+            f"ضعيفة معلنة: {cipher}",
+            "خوارزمية ضعيفة مقبولة "
+            "تفاوضياً تعني أن اتصالات "
+            "فعلية قد تتم بتشفير قابل "
+            "للكسر",
+            "تحقق من قائمة التشفيرات "
+            "المفعّلة في الخادم وامنع "
+            "العائلات الضعيفة"))
+    hsts = probe.get("hsts") or {}
+    if hsts.get("ok") and \
+            hsts.get("present") is False:
+        items.append(_expose_item(
+            "tls_hsts_missing", "info",
+            "ترويسة HSTS غائبة على "
+            "مضيف HTTPS (بقياس ساق TLS "
+            "نفسها)",
+            "بلا HSTS يستطيع مهاجم "
+            "شبكة خفض أوّل اتصال إلى "
+            "HTTP قبل فرض التشفير",
+            "تحقق من ترويسة Strict-"
+            "Transport-Security في "
+            "ردود الموقع"))
+    return items
+
+
+def _expose_eol_items(found):
+    """Support-floor rows off tech_detect's
+    printed fingerprints. A version is
+    parsed ONLY where the leg itself
+    printed one; a versionless
+    fingerprint never fires."""
+    items = []
+    seen = set()
+    for entry in found:
+        name = entry.get("name") or ""
+        detail = entry.get("detail") or ""
+        product = None
+        if name == "اللغة" and \
+                detail.startswith("PHP "):
+            product = "PHP"
+        elif name == "نظام إدارة المحتوى":
+            for cand in ("WordPress",
+                         "Drupal", "Joomla"):
+                if detail.startswith(
+                        cand + " "):
+                    product = cand
+                    break
+        elif name == "مكتبة JavaScript" and \
+                detail.startswith("jQuery "):
+            product = "jQuery"
+        if product is None \
+                or product in seen:
+            continue
+        match = _EXPOSE_VERSION_RE.search(
+            detail)
+        if not match:
+            continue
+        seen.add(product)
+        version = (int(match.group(1)),
+                   int(match.group(2)))
+        floor = _EXPOSE_EOL_FLOORS[product]
+        if version >= floor:
+            continue
+        items.append(_expose_item(
+            "tech_eol_" + product.lower(),
+            "low",
+            f"بصمة {product} "
+            f"{match.group(1)}."
+            f"{match.group(2)} كما "
+            "أعلنها الموقع نفسه — دون "
+            "حدّ الدعم المنشور لهذه "
+            "الأداة "
+            f"({floor[0]}.{floor[1]})",
+            "الإصدارات خارج نافذة "
+            "الدعم لا تتلقّى إصلاحات "
+            "أمنية — كل ثغرة جديدة "
+            "فيها تبقى مفتوحة",
+            "تحقق من حالة الدعم "
+            "الرسمية لهذا الإصدار ومن "
+            "توفر مسار ترقية"))
+    return items
+
+
+def expose_collect(text, tls_fn=None,
+                   headers_fetch=None,
+                   tech_fetch=None,
+                   wayback_fetch=None,
+                   cc_fetch=None):
+    """The full /expose computation for one
+    domain -> {"domain", "legs", "items"}
+    on success; {"domain": None, "error"}
+    when the target itself is refused.
+    Every leg is the EXISTING measurement
+    reused (see the section header); each
+    leg runs behind its own guard, so one
+    leg's failure never reaches the
+    others, and a failed leg contributes
+    zero items."""
+    raw = (text or "").strip()
+    if raw.startswith(("http://",
+                       "https://")):
+        host = urllib.parse.urlparse(
+            raw[:600]).hostname or ""
+        if not host:
+            return {"domain": None,
+                    "error": "❌ أرسل رابطاً "
+                             "صحيحاً أو اسم "
+                             "نطاق (مثال: "
+                             "example.com)."}
+        try:
+            domain = validate_host(host)
+        except ValueError as exc:
+            return {"domain": None,
+                    "error": f"❌ {exc}"}
+    else:
+        try:
+            domain = validate_host(raw)
+        except ValueError as exc:
+            return {"domain": None,
+                    "error": f"❌ {exc}"}
+    legs = []
+    items = []
+    # ---- archive leg (items first: the
+    # creation order below is the stable
+    # within-grade order on the card) ----
+    try:
+        wayback = (wayback_fetch or
+                   _arch_fetch_wayback)(
+            domain)
+        crawl = (cc_fetch or
+                 _arch_fetch_commoncrawl)(
+            domain)
+        merged = arch_merge(
+            domain, wayback, crawl)
+        if merged["ok_sources"] == 0:
+            legs.append({
+                "key": "archive",
+                "label": "فهرسا الأرشيف",
+                "ok": False,
+                "note": "تعذّر الفهرسان "
+                        "العامان معاً"})
+        else:
+            note = ""
+            if merged["failed"]:
+                names = " و".join(
+                    _ARCH_SOURCE_LABELS[k]
+                    for k in
+                    merged["failed"])
+                note = (f"تعذّر {names} — "
+                        "التقييم من الفهرس "
+                        "الباقي وحده")
+            legs.append({
+                "key": "archive",
+                "label": "فهرسا الأرشيف",
+                "ok": True, "note": note})
+            items.extend(
+                _expose_archive_items(
+                    merged))
+    except Exception as exc:
+        legs.append({
+            "key": "archive",
+            "label": "فهرسا الأرشيف",
+            "ok": False,
+            "note": "تعذّرت الساق "
+                    f"({type(exc).__name__})"})
+    # ---- headers leg ----
+    try:
+        leg, leg_items, _rec = \
+            _expose_headers_leg(
+                domain,
+                headers_fetch or
+                _headers_fetch)
+        legs.append(leg)
+        items.extend(leg_items)
+    except Exception as exc:
+        legs.append({
+            "key": "headers",
+            "label": "الترويسات وCORS",
+            "ok": False,
+            "note": "تعذّرت الساق "
+                    f"({type(exc).__name__})"})
+    # ---- TLS leg ----
+    try:
+        probe = (tls_fn or tls_probe)(
+            domain)
+        default = probe.get("default") \
+            or {}
+        if not default.get("ok"):
+            legs.append({
+                "key": "tls", "label": "TLS",
+                "ok": False,
+                "note": "تعذّرت مصافحة "
+                        "TLS الافتراضية"
+                        + (f" ({default['error']})"
+                           if default.get(
+                               "error")
+                           else "")})
+        else:
+            legs.append({
+                "key": "tls", "label": "TLS",
+                "ok": True, "note": ""})
+            items.extend(
+                _expose_tls_items(probe))
+    except Exception as exc:
+        legs.append({
+            "key": "tls", "label": "TLS",
+            "ok": False,
+            "note": "تعذّرت الساق "
+                    f"({type(exc).__name__})"})
+    # ---- tech leg ----
+    try:
+        fetched = (tech_fetch or
+                   _tech_fetch)(
+            "https://" + domain)
+        found = tech_detect(fetched)
+        waf = waf_detect(fetched)
+        note = ""
+        if waf:
+            note = ("جدار مرصود: "
+                    + "، ".join(
+                        w["vendor"]
+                        for w in waf)
+                    + " — سياق فقط، لا "
+                      "درجة")
+        legs.append({
+            "key": "tech",
+            "label": "بصمة التقنيات",
+            "ok": True, "note": note})
+        items.extend(
+            _expose_eol_items(found))
+        body = fetched.get("body") or ""
+        if _EXPOSE_DIRLIST_RE.search(body):
+            items.append(_expose_item(
+                "dir_listing", "med",
+                "الصفحة التي جلبتها ساق "
+                "التقنيات نفسها قائمة "
+                "مجلد (Index of)",
+                "الفهرسة التلقائية تكشف "
+                "كل ملفات المجلد بما لا "
+                "تصله محركات البحث "
+                "عادةً",
+                "افتح المجلد يدوياً "
+                "وتحقق من إعداد الفهرسة "
+                "التلقائية في الخادم"))
+    except Exception as exc:
+        legs.append({
+            "key": "tech",
+            "label": "بصمة التقنيات",
+            "ok": False,
+            "note": "تعذّرت الساق "
+                    f"({type(exc).__name__})"})
+    items.sort(
+        key=lambda it: _EXPOSE_GRADE_ORDER[
+            it["grade"]])
+    return {"domain": domain, "legs": legs,
+            "items": items}
+
+
+def expose_card_lookup(text, **kw):
+    """The /expose card: the published
+    grading table applied to the bot's
+    existing public measurements of one
+    domain. Nothing is stored."""
+    res = expose_collect(text, **kw)
+    if res["domain"] is None:
+        return res["error"]
+    domain = res["domain"]
+    legs = res["legs"]
+    items = res["items"]
+    lines = [f"⚖️ مقيّم خطورة التعرّض — "
+             f"{domain}",
+             _EXPOSE_DOCTRINE, ""]
+    lines.append("📡 أرجل القياس:")
+    for leg in legs:
+        mark = "✅ قِيس" if leg["ok"] \
+            else "⚠️ تعذّر"
+        line = f"  • {leg['label']}: {mark}"
+        if leg["note"]:
+            line += f" — {leg['note']}"
+        lines.append(line)
+    lines.append("")
+    if not any(leg["ok"] for leg in legs):
+        lines.append(
+            "❌ تعذّرت كل أرجل القياس "
+            "الآن — لا تقييم ممكناً ولا "
+            "درجات تُختلَق؛ أعد المحاولة "
+            "لاحقاً.")
+        lines.append("")
+        lines.append(
+            "الجدول المنشور لهذه الأداة "
+            "مطبوع في شيفرتها وفصلها في "
+            "الدليل، ولا يُخزَّن شيء.")
+        return "\n".join(lines)
+    counts = {key: 0 for key in
+              _EXPOSE_GRADES}
+    for it in items:
+        counts[it["grade"]] += 1
+    lines.append(
+        "📊 الملخّص: "
+        + " • ".join(
+            f"{_EXPOSE_GRADES[key][0]} "
+            f"{_EXPOSE_GRADES[key][1]} "
+            f"×{counts[key]}"
+            for key in ("high", "med",
+                        "low", "info")))
+    lines.append("")
+    if not items:
+        lines.append(
+            "لا توقيعات قابلة للتصنيف "
+            "في القياسات العلنية.")
+        lines.append(
+            "غياب التوقيع ليس شهادة "
+            "أمان — هذه الأداة ترى "
+            "التوقيعات العلنية وحدها، "
+            "وما لا توقيع له لا يظهر "
+            "هنا.")
+    else:
+        shown = items[:_EXPOSE_ITEMS_CAP]
+        current = None
+        for it in shown:
+            if it["grade"] != current:
+                current = it["grade"]
+                emoji, label = \
+                    _EXPOSE_GRADES[current]
+                lines.append(
+                    f"{emoji} {label} "
+                    f"({counts[current]}):")
+            lines.append(
+                f"  • {it['signature']}")
+            lines.append(
+                f"    ما تعنيه: "
+                f"{it['meaning']}")
+            lines.append(
+                f"    التحقق اليدوي: "
+                f"{it['verify']}")
+        if len(items) > len(shown):
+            lines.append(
+                f"  …و{len(items) - len(shown)} "
+                "بنداً إضافياً لم تُعرض")
+    lines.append("")
+    lines.append(
+        "📏 الجدول باختصار: أشباح الأرشيف "
+        "(أسرار/مستودعات/تفريغات 🔴، نسخ "
+        "احتياطية وواجهات إدارة 🟠، بصمات "
+        "ملفات 🟡، مسارات إدارية وتوثيق "
+        "🔵) • CORS بانعكاس مع اعتماد 🔴 "
+        "ونجمة مع اعتماد 🟠 • شهادة "
+        "منتهية 🟠 ومنتهية قريباً وبروتوكولات "
+        "قديمة وتشفير ضعيف 🟡 وHSTS غائبة "
+        "🔵 • إعلان إصدار في الترويسات 🟡 "
+        "• بصمة تقنية دون حدّ الدعم 🟡 "
+        "وقائمة مجلد 🟠. لا يُخزَّن شيء.")
+    return "\n".join(lines)
+
 # ---------------------------------------------------------------- v12.70
 # «أرشيف الروابط وأشباحه» (bot v12.70):
 # stage T2 of the students' 100-tool table
@@ -39908,6 +40956,22 @@ def handle_message(msg):
         STATE[chat_id] = {"step": "exposure_await_domain"}
         send(chat_id, EXPOSURE_PROMPT)
         return
+    if text.startswith("/expose"):
+        arg = text[len("/expose"):].strip()
+        if arg:
+            send(chat_id, "⚖️ جارٍ قراءة "
+                          "القياسات العلنية "
+                          "وتصنيف توقيعاتها…")
+            try:
+                card = expose_card_lookup(arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال التقييم: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "expose_await_domain"}
+            send(chat_id, EXPOSE_PROMPT)
+        return
     if text.startswith("/headers"):
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
@@ -40883,6 +41947,16 @@ def handle_message(msg):
             card = codemine_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال التنقيب: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "expose_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "⚖️ جارٍ قراءة القياسات "
+                      "العلنية وتصنيف توقيعاتها…")
+        try:
+            card = expose_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التقييم: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "exposed_await_target":
@@ -42340,6 +43414,9 @@ def handle_callback(cb):
     elif data == "codemine_card":
         STATE[chat_id] = {"step": "codemine_await_query"}
         send(chat_id, CODEMINE_PROMPT)
+    elif data == "expose_card":
+        STATE[chat_id] = {"step": "expose_await_domain"}
+        send(chat_id, EXPOSE_PROMPT)
     elif data == "apkdiff_card":
         STATE[chat_id] = {"step": "apkdiff_await_old"}
         send(chat_id, APKDIFF_PROMPT_OLD)
