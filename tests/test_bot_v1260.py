@@ -582,7 +582,7 @@ class TestRadarHandlers(unittest.TestCase):
             "radar_await_registration")
 
     def test_catalog_and_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.95")
+        self.assertEqual(bot.BOT_VERSION, "v12.96")
         self.assertIn("(54)", bot.CATALOG_NOTE)
         self.assertIn("رادار أصول البرامج",
                       bot.CATALOG_NOTE)
