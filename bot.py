@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.96"
+BOT_VERSION = "v12.97"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -2141,6 +2141,83 @@ CATALOG_NOTE = (
     "يحجب أخواتها. النتيجة للطالب، "
     "والأدمن تصله ملاحظة الإكمال "
     "المعتادة في النمط المبوّب. "
+    "(97) تحليل CSP العميق — جلب مهذب "
+    "واحد للصفحة الرئيسية وتحليل "
+    "ترويسة Content-Security-Policy "
+    "توجيهاً توجيهاً بقواعد منشورة "
+    "على القيمة الفعّالة: التوجيهات "
+    "الجالبة ترث default-src كما "
+    "تعرّف المواصفة (وتُسمّى جهة "
+    "الإرث في البطاقة)، أما "
+    "frame-ancestors وbase-uri فلا "
+    "إرث لهما ولا يُحتسبان إلا "
+    "بحضورهما نفسيهما. القواعد: "
+    "script-src الفعّالة بـ "
+    "'unsafe-inline' أو "
+    "'unsafe-eval' أو نطاق مفتوح "
+    "(*) = 🟠، وبـ data: أو blob: "
+    "= 🟡، وobject-src الفعّالة "
+    "ليست 'none' (بما فيها غيابها "
+    "هي وdefault-src معاً) = 🟡، "
+    "وغياب base-uri = 🟡، وغياب "
+    "frame-ancestors = 🔵، وحضور "
+    "nonce أو 'strict-dynamic' "
+    "= ✅ نمط صارم حديث، وحضور "
+    "report-to/report-uri = 🔵 "
+    "تقارير مفعّلة. نسخة Report-Only "
+    "تُحلَّل بالقواعد نفسها تحت "
+    "عنوانها وموسومة «وضع مراقبة — "
+    "لا يمنع شيئاً». غياب الترويسة "
+    "كلها بطاقة «لا ترويسة CSP» "
+    "الصادقة — نتيجة طبيعية لا خطأ. "
+    "لا يُخزَّن شيء. "
+    "(98) تعداد صفحات الخطأ — "
+    "جلبان مهذبان (الصفحة الرئيسية "
+    "ومسار عشوائي واحد من ١٢ حرفاً "
+    "لصفحة الخطأ) يُفحص نصّاهما ضد "
+    "جدول توقيعات منشور: صفحتا "
+    "تصحيح Django وRails الفاضحتان "
+    "🔴، وأخطاء PHP الفادحة "
+    "وتتبّعات Python وJava وأخطاء "
+    "ASP.NET المفصّلة 🟠، وصفحة "
+    "Whitelabel (Spring) وخطأ "
+    "Tomcat وتتبّعات Node/Express "
+    "والتتبّع العام 🟡، ورموز "
+    "إصدارات الخوادم في النص 🔵. "
+    "كل رصد يطبع عائلته وصفحته "
+    "ومقتطفاً (≤١٠٠ حرف) مما طبعته "
+    "الصفحة نفسها حرفياً — مخرجات "
+    "الموقع العلنية لا إعادة بناء. "
+    "فشل جلب صفحة يُعلن لها وحدها، "
+    "وصفحتان نظيفتان تخرجان بسطر "
+    "«لا توقيعات أخطاء فاضحة في "
+    "الصفحتين». لا يُخزَّن شيء. "
+    "(99) تعداد سطح الرفع — ساقان "
+    "مستقلتا الإعلان. الزحف: انضباط "
+    "زاحف v12.71 نفسه (الجالب نفسه "
+    "والحدود نفسها: ٤٠ محاولة وعمق "
+    "٣ وتأخير التهذيب وميزانية "
+    "الزمن وقاعدة robots المحافظة) "
+    "مع فحص نماذج كل صفحة HTML "
+    "مجلوبة: النموذج الذي يحمل "
+    "<input type=file> رصد يُطبع "
+    "بصفحته وهدفه (مضيف+مسار، "
+    "والهدف الفارغ يحلّ إلى الصفحة "
+    "نفسها). الأرشيف: صفوف فهرسَي "
+    "v12.70 (بيانات فهرس فقط — لا "
+    "لقطة تُجلب أبداً) تُطابَق "
+    "بقائمة أنماط رفع منشورة "
+    "(/upload و/uploads و"
+    "/api/upload و/file-upload "
+    "و/import و/attach) بقاعدة: "
+    "النمط يظهر ويتبعه نهاية المسار "
+    "أو / أو - أو _ أو . (فلا يبتلع "
+    "/upload نمطَ /uploads)؛ لكل "
+    "نمط عدده وحتى ٣ أمثلة (ومثال "
+    "النطاق الفرعي يحمل مضيفه). "
+    "تُختم البطاقة بسطر «وجود نموذج "
+    "رفع سطح معلن — ليس عيباً "
+    "بذاته». لا يُخزَّن شيء. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -3943,6 +4020,9 @@ MAIN_KB = kb([
     [("🧩 حارس البارامترات", "params_card"),
      ("🪞 مقياس الانعكاس بالقناري", "canary_card")],
     [("🔬 الحزمة العميقة ٢", "deepprobe_card")],
+    [("🧿 تحليل CSP العميق", "cspdeep_card")],
+    [("💥 تعداد صفحات الخطأ", "errcensus_card"),
+     ("📤 تعداد سطح الرفع", "uploadcensus_card")],
     [("📚 مكتبة الأنماط", "plib_card")],
     [("🤝 درع المجتمع", "shield_card")],
     [("🏆 لوحة الشرف", "leaderboard_card")],
@@ -52198,6 +52278,953 @@ def create_canary_request(chat_id, user,
     notify_admin(req)
 
 
+# ---------------------------------------------------------------- v12.97
+# «🔍 ثلاثي التحليل العميق العلني» — /cspdeep +
+# /errcensus + /uploadcensus (bot v12.97):
+# mega-list stage G5c — three standalone deep
+# analyses, each over PUBLIC responses only,
+# each with its rule/signature tables published
+# below, and each independently honest about
+# what it could not fetch. Doctrine: an
+# observation is printed as an observation —
+# a signature's presence is never dressed as
+# an exploited flaw — and nothing is stored.
+#
+# /cspdeep — the root page is fetched ONCE
+# with the codebase's polite fetcher
+# (_tech_fetch) and its Content-Security-
+# Policy header (and the Report-Only variant)
+# is parsed directive by directive. Verdicts
+# follow the PUBLISHED rules, applied to the
+# EFFECTIVE directive: per the CSP spec the
+# fetch directives fall back to default-src
+# when absent (script-src and object-src are
+# resolved that way here, and the card names
+# the source directive whenever the effective
+# value came from default-src), while
+# frame-ancestors and base-uri define NO
+# fallback and count as present only when
+# they themselves appear. The rules:
+#   effective script-src allows 'unsafe-inline'
+#       -> 🟠 (inline script is allowed, the
+#          policy's main XSS barrier is off)
+#   effective script-src allows 'unsafe-eval'
+#       -> 🟠 (eval()-family execution allowed)
+#   effective script-src contains a bare «*»
+#       -> 🟠 (scripts may load from anywhere)
+#   effective script-src contains data: or
+#       blob: -> 🟡 (script from data/blob URLs)
+#   effective object-src is not exactly
+#       «'none'» — including the case where
+#       neither object-src nor default-src
+#       exists -> 🟡 (plugins/objects not
+#       locked down)
+#   base-uri absent -> 🟡 (a <base> tag can
+#       retarget relative URLs)
+#   frame-ancestors absent -> 🔵 (clickjacking
+#       framing left to the legacy XFO header)
+#   a 'nonce-…' source or 'strict-dynamic' in
+#       the effective script-src -> ✅ (the
+#       modern strict pattern is in use)
+#   report-to / report-uri present -> 🔵
+#       (violation reporting is switched on)
+# The Report-Only header is analysed by the
+# same rules but rendered under its own
+# heading, labelled «وضع مراقبة — لا يمنع
+# شيئاً»: a monitoring policy blocks nothing.
+# No CSP header at all renders the honest
+# «لا ترويسة CSP» card — a normal result,
+# not an error. (The resolver here is named
+# _cspdeep_effective, not _csp_effective:
+# the v12.10 headers tool owns the latter
+# name with a values-only contract; this
+# one returns (values, source) so the card
+# can label the default-src inheritance.
+# The two coexist deliberately.)
+#
+# /errcensus — two polite fetches (the root
+# and ONE nonsense path, a random 12-letter
+# segment, for the site's error body). Both
+# bodies are scanned against the PUBLISHED
+# error/stack signature table _ERR_SIGS:
+# verbose framework debug pages (Django,
+# Rails) are 🔴 — the family's highest note —
+# fatal/stack disclosures (PHP fatals,
+# Python tracebacks, Java stacks, ASP.NET
+# detailed errors) are 🟠, Spring's Whitelabel
+# page, Node/Express stacks and generic
+# «stack trace» markers are 🟡, and bare
+# server version tokens in the body are 🔵.
+# Each hit prints the family, the page it was
+# seen on, and a short excerpt (<=100 chars,
+# whitespace-collapsed) of exactly what the
+# page itself printed — the site's own public
+# error output, never reconstructed. A page
+# that cannot be fetched is declared per
+# page; two clean fetched bodies print «لا
+# توقيعات أخطاء فاضحة في الصفحتين».
+#
+# /uploadcensus — two legs. (a) THE CRAWL:
+# the v12.71 crawl discipline run again —
+# the same fetcher (_crawl_fetch), the same
+# bounds (_CRAWL_MAX_PAGES attempts, depth
+# <= _CRAWL_MAX_DEPTH, the politeness delay,
+# the total budget) and the same robots rule
+# (an unreadable robots.txt holds the crawl
+# to the start page) — while each fetched
+# HTML page's forms are scanned: a form that
+# contains an <input type="file"> is a hit,
+# printed with its page and its action
+# (host+path, a missing action resolving to
+# the page itself). The crawl collector
+# itself keeps no bodies, which is why the
+# scan rides its own pass at the identical
+# bounds. (b) THE ARCHIVE INDEXES: the
+# v12.70 Wayback + Common Crawl rows (index
+# metadata only — no capture is ever
+# fetched) matched against the PUBLISHED
+# upload-path pattern list _UC_PATTERNS
+# (/upload, /uploads, /api/upload,
+# /file-upload, /import, /attach): a pattern
+# matches when it appears in the path
+# followed by the path's end or one of
+# / - _ . (so /upload does not swallow
+# /uploads, which has its own pattern); a
+# path may count under several patterns.
+# Per pattern: the count and up to 3 example
+# paths (a subdomain's example carries its
+# host, so it is never attributed to the
+# root). Each leg is declared independently;
+# the card closes with the standing line
+# «وجود نموذج رفع سطح معلن — ليس عيباً بذاته».
+
+_D3_EXCERPT_CAP = 100
+_D3_CSP_DIRECTIVES_CAP = 20
+
+CSPDEEP_PROMPT = (
+    "🧿 تحليل CSP العميق: أرسل اسم نطاق "
+    "(مثال: example.com)، وسأجلب صفحته "
+    "الرئيسية مرة واحدة وأحلّل ترويسة "
+    "Content-Security-Policy توجيهاً توجيهاً "
+    "بقواعد منشورة — مع حلّ التوجيه الفعّال "
+    "(script-src ترث default-src كما في "
+    "المواصفة) وفصل نسخة المراقبة فقط "
+    "(Report-Only) التي لا تمنع شيئاً. "
+    "لا يُخزَّن شيء.")
+
+ERRCENSUS_PROMPT = (
+    "💥 تعداد صفحات الخطأ: أرسل اسم نطاق "
+    "(مثال: example.com)، وسأجلب الصفحة "
+    "الرئيسية ومساراً عشوائياً واحداً (لصفحة "
+    "الخطأ) وأفحص نصّيهما ضد جدول توقيعات "
+    "أخطاء منشور: صفحات تصحيح الأطر الفاضحة، "
+    "وأخطاء PHP الفادحة، وتتبّعات المكدّس، "
+    "ورموز إصدارات الخوادم. كل توقيع يُطبع "
+    "كما ظهر في الصفحة نفسها. لا يُخزَّن شيء.")
+
+UPLOADCENSUS_PROMPT = (
+    "📤 تعداد سطح الرفع: أرسل اسم نطاق "
+    "(مثال: example.com)، وسأعدّ سطح الرفع "
+    "المعلن: نماذج فيها حقل رفع ملفات في "
+    "الصفحات العامة (بزحف محدود بحدود v12.71 "
+    "نفسها)، ومسارات رفع في فهارس الأرشيف "
+    "العامة بأنماط منشورة. وجود نموذج رفع "
+    "سطح معلن — ليس عيباً بذاته. "
+    "لا يُخزَّن شيء.")
+
+
+def _d3_parse_target(text):
+    """A validated domain via the codebase's
+    own validate_host (IP literals are refused
+    with its message — they belong to the IP
+    flow)."""
+    return validate_host((text or "").strip())
+
+
+# ------------------------------------------------ /cspdeep
+
+def cspdeep_parse_policy(value):
+    """One CSP header value -> {directive:
+    [source, ...]} in first-seen order. A
+    repeated directive keeps its FIRST
+    occurrence (the spec's rule)."""
+    directives = {}
+    for chunk in (value or "").split(";"):
+        parts = chunk.split()
+        if not parts:
+            continue
+        name = parts[0].lower()
+        if name not in directives:
+            directives[name] = parts[1:]
+    return directives
+
+
+# Directives that fall back to default-src
+# when absent (the CSP fetch directives).
+# frame-ancestors and base-uri are NOT here:
+# the spec defines no fallback for them.
+_CSP_FALLBACK = frozenset((
+    "script-src", "object-src", "style-src",
+    "img-src", "font-src", "connect-src",
+    "media-src", "frame-src", "worker-src",
+    "child-src", "manifest-src", "form-action"))
+
+
+def _cspdeep_effective(directives, name):
+    """The effective value of one directive ->
+    (values, source_directive), or (None,
+    None) when neither the directive nor a
+    fallback it is entitled to exists."""
+    if name in directives:
+        return directives[name], name
+    if name in _CSP_FALLBACK and \
+            "default-src" in directives:
+        return directives["default-src"], \
+            "default-src"
+    return None, None
+
+
+def _csp_low(values):
+    return [v.lower() for v in (values or [])]
+
+
+def cspdeep_analyze(value):
+    """One policy header value -> the list of
+    verdict lines by the published rules (see
+    the section header). An empty list means
+    no rule fired."""
+    directives = cspdeep_parse_policy(value)
+    verdicts = []
+    script, script_src = _cspdeep_effective(
+        directives, "script-src")
+    if script is not None:
+        low = _csp_low(script)
+        origin = "" if script_src == "script-src" \
+            else " (من default-src)"
+        if "'unsafe-inline'" in low:
+            verdicts.append(
+                "🟠 script-src الفعّالة" + origin
+                + " تسمح بـ'unsafe-inline' — "
+                "السكربتات المضمّنة مسموحة، "
+                "والحاجز الرئيس ضد XSS معطّل.")
+        if "'unsafe-eval'" in low:
+            verdicts.append(
+                "🟠 script-src الفعّالة" + origin
+                + " تسمح بـ'unsafe-eval' — "
+                "تنفيذ النصوص البرمجية من "
+                "سلاسل (eval وأخواتها) مسموح.")
+        if "*" in low:
+            verdicts.append(
+                "🟠 script-src الفعّالة" + origin
+                + " تحتوي نطاقاً مفتوحاً (*) — "
+                "السكربتات قد تُحمَّل من أي "
+                "مصدر.")
+        schemes = [s for s in ("data:", "blob:")
+                   if s in low]
+        if schemes:
+            verdicts.append(
+                "🟡 script-src الفعّالة" + origin
+                + " تسمح بالسكربتات من "
+                + " و".join(schemes)
+                + " — مصادر يصعب تتبّعها.")
+        modern = []
+        if any(s.startswith("'nonce-")
+               for s in low):
+            modern.append("nonce")
+        if "'strict-dynamic'" in low:
+            modern.append("strict-dynamic")
+        if modern:
+            verdicts.append(
+                "✅ نمط صارم حديث حاضر في "
+                "script-src الفعّالة" + origin
+                + ": " + " + ".join(modern)
+                + " — الثقة تُبنى على الرموز "
+                "لا على قوائم المصادر.")
+    obj, obj_src = _cspdeep_effective(
+        directives, "object-src")
+    if obj is None:
+        verdicts.append(
+            "🟡 object-src غير مقيّدة: لا "
+            "object-src ولا default-src في "
+            "السياسة — الإضافات والكائنات "
+            "المضمّنة بلا قيد معلن.")
+    elif _csp_low(obj) != ["'none'"]:
+        origin = "" if obj_src == "object-src" \
+            else " (من default-src)"
+        verdicts.append(
+            "🟡 object-src الفعّالة" + origin
+            + " ليست 'none' — الكائنات "
+            "المضمّنة (plugins/objects) غير "
+            "مقفلة بالكامل.")
+    if "base-uri" not in directives:
+        verdicts.append(
+            "🟡 base-uri غير معلنة — وسم "
+            "<base> محقون قد يعيد توجيه "
+            "الروابط النسبية في الصفحة.")
+    if "frame-ancestors" not in directives:
+        verdicts.append(
+            "🔵 frame-ancestors غير معلنة — "
+            "منع التأطير (clickjacking) متروك "
+            "لترويسة X-Frame-Options القديمة "
+            "إن وُجدت.")
+    if "report-to" in directives or \
+            "report-uri" in directives:
+        verdicts.append(
+            "🔵 تقارير الانتهاك مفعّلة "
+            "(report-to/report-uri حاضرة) — "
+            "المنظمة تراقب كسر سياستها.")
+    return verdicts
+
+
+def cspdeep_collect(domain, fetch=None):
+    """One polite fetch of the root via the
+    existing fetcher -> {domain, state,
+    status, enforced, report_only} or a
+    declared failure."""
+    fetch = fetch or _tech_fetch
+    try:
+        res = fetch("https://" + domain + "/")
+    except Exception as exc:
+        return {"domain": domain,
+                "state": "failed",
+                "error": str(exc)}
+    headers = res.get("headers") or {}
+    return {"domain": domain, "state": "ok",
+            "status": res.get("status"),
+            "enforced": headers.get(
+                "content-security-policy"),
+            "report_only": headers.get(
+                "content-security-policy-"
+                "report-only")}
+
+
+def _csp_block(title, value, verdicts,
+               monitor=False):
+    lines = ["", title]
+    directives = cspdeep_parse_policy(value)
+    shown = list(directives.items())[
+        :_D3_CSP_DIRECTIVES_CAP]
+    for name, values in shown:
+        lines.append(
+            f"  • {name}: "
+            f"{' '.join(values) if values else '—'}")
+    if len(directives) > len(shown):
+        lines.append(
+            f"  • … و{len(directives) - len(shown)}"
+            " توجيهاً إضافياً")
+    if monitor:
+        lines.append(
+            "  ⚠️ وضع مراقبة — لا يمنع شيئاً: "
+            "المتصفح يبلّغ عن الانتهاكات ولا "
+            "يحجبها.")
+    if verdicts:
+        lines.append("  الأحكام:")
+        lines.extend("  " + v for v in verdicts)
+    else:
+        lines.append(
+            "  ✅ لا ملاحظات — لم تُطلق أي "
+            "قاعدة منشورة على هذه السياسة.")
+    return lines
+
+
+def cspdeep_card_lookup(text, fetch=None):
+    """The /cspdeep card: the root's CSP (and
+    its Report-Only variant) parsed directive
+    by directive under the published rules.
+    A missing header is a normal honest card.
+    Nothing is stored."""
+    try:
+        domain = _d3_parse_target(text)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    res = cspdeep_collect(domain, fetch=fetch)
+    if res["state"] == "failed":
+        return (f"🧿 تحليل CSP العميق — {domain}"
+                f"\n\n❌ تعذّر جلب الصفحة "
+                f"الرئيسية: {res['error']}")
+    lines = [f"🧿 تحليل CSP العميق — {domain}",
+             f"الصفحة الرئيسية ردّت "
+             f"HTTP {res['status']}."]
+    if res["enforced"] is None and \
+            res["report_only"] is None:
+        lines.append(
+            "\n⚠️ لا ترويسة CSP: الصفحة لا "
+            "ترسل Content-Security-Policy ولا "
+            "نسختها للمراقبة فقط — لا سياسة "
+            "أمان محتوى معلنة أصلاً، فلا شيء "
+            "يُحلَّل. (غياب السياسة ملاحظة "
+            "بذاته، لا خطأ في الفحص.)")
+        return "\n".join(lines)
+    if res["enforced"] is not None:
+        lines.extend(_csp_block(
+            "🔒 السياسة المفروضة "
+            "(Content-Security-Policy):",
+            res["enforced"],
+            cspdeep_analyze(res["enforced"])))
+    else:
+        lines.append(
+            "\n🔓 لا سياسة مفروضة: لا ترويسة "
+            "Content-Security-Policy — وحدها "
+            "نسخة المراقبة موجودة.")
+    if res["report_only"] is not None:
+        lines.extend(_csp_block(
+            "🕵️ سياسة المراقبة فقط "
+            "(Content-Security-Policy-"
+            "Report-Only):",
+            res["report_only"],
+            cspdeep_analyze(res["report_only"]),
+            monitor=True))
+    lines.append(
+        "\nملاحظة: الأحكام من قواعد منشورة "
+        "على القيم الفعّالة (مع إرث default-src "
+        "حيث تعرّفه المواصفة)، وهي ملاحظات "
+        "تكوين — ليست ثغرات مثبتة. لا يُخزَّن "
+        "شيء.")
+    return "\n".join(lines)
+
+
+# ------------------------------------------------ /errcensus
+
+# The published error/stack signature table:
+# (family, level, regexes, verbose_debug).
+# Order is the report order within a page.
+_ERR_SIGS = (
+    ("صفحة تصحيح Django", "🔴", True, (
+        r"DEBUG = True",
+        r"DisallowedHost",
+        r"Django Version",
+        r"Raised during:",
+        r"You're seeing this error because")),
+    ("صفحة استثناء Rails", "🔴", True, (
+        r"Action Controller: Exception caught",
+        r"ActionController::")),
+    ("خطأ PHP فادح", "🟠", False, (
+        r"Fatal error:",
+        r"Parse error:",
+        r"PHP Fatal error",
+        r"PHP Warning:",
+        r"PHP Notice:",
+        r"Uncaught (?:Error|Exception)")),
+    ("تتبّع مكدّس Python", "🟠", False, (
+        r"Traceback \(most recent call last\)",)),
+    ("تتبّع مكدّس Java", "🟠", False, (
+        r"org\.apache\.catalina",
+        r"\bat (?:org|com|java|javax|jakarta)"
+        r"\.[\w.$]+\([\w.$]+\.java:\d+\)",
+        r"java\.lang\.\w*Exception")),
+    ("خطأ ASP.NET مفصّل", "🟠", False, (
+        r"Server Error in '[^']*' Application",
+        r"\[HttpException",
+        r"System\.Web\.\w+",
+        r"ASP\.NET Version:")),
+    ("صفحة Whitelabel (Spring)", "🟡", False, (
+        r"Whitelabel Error Page",)),
+    ("صفحة خطأ Tomcat", "🟡", False, (
+        r"Apache Tomcat/\d",)),
+    ("تتبّع مكدّس Node/Express", "🟡", False, (
+        r"node:internal/",
+        r"\bat [\w$.<>\[\]]+ \([^()\n]*\.js"
+        r":\d+:\d+\)")),
+    ("تتبّع مكدّس عام", "🟡", False, (
+        r"Stack trace:",
+        r"Exception in thread")),
+    ("رموز إصدار خادم في النص", "🔵", False, (
+        r"(?:Apache|nginx|Microsoft-IIS|PHP"
+        r"|OpenSSL)/\d+\.\d+(?:\.\d+)?",)),
+)
+
+
+def errcensus_scan(body):
+    """One page body -> the signature hits in
+    table order: [{family, level, debug,
+    excerpt}]. At most one hit per family —
+    the first match wins. The excerpt is the
+    matched region of the page's own text,
+    whitespace-collapsed and capped."""
+    hits = []
+    text = body or ""
+    for family, level, debug, patterns \
+            in _ERR_SIGS:
+        match = None
+        for pattern in patterns:
+            match = re.search(pattern, text)
+            if match:
+                break
+        if not match:
+            continue
+        start = max(0, match.start() - 30)
+        end = min(len(text),
+                  match.end() + 40)
+        excerpt = " ".join(
+            text[start:end].split())
+        if len(excerpt) > _D3_EXCERPT_CAP:
+            excerpt = excerpt[:_D3_EXCERPT_CAP]
+        hits.append({"family": family,
+                     "level": level,
+                     "debug": debug,
+                     "excerpt": excerpt})
+    return hits
+
+
+def _err_token():
+    alphabet = "abcdefghijklmnopqrstuvwxyz"
+    return "".join(random.choice(alphabet)
+                   for _ in range(12))
+
+
+def errcensus_collect(domain, fetch=None,
+                      token=None):
+    """The root + one nonsense path, each
+    fetched politely and scanned -> {domain,
+    token, pages: [{label, url, state,
+    status, hits | error}]}."""
+    fetch = fetch or _tech_fetch
+    token = token or _err_token()
+    targets = (
+        ("الصفحة الرئيسية",
+         f"https://{domain}/"),
+        ("صفحة الخطأ (مسار عشوائي)",
+         f"https://{domain}/{token}"))
+    pages = []
+    for label, url in targets:
+        try:
+            res = fetch(url)
+        except Exception as exc:
+            pages.append({"label": label,
+                          "url": url,
+                          "state": "failed",
+                          "error": str(exc)})
+            continue
+        pages.append({
+            "label": label, "url": url,
+            "state": "ok",
+            "status": res.get("status"),
+            "hits": errcensus_scan(
+                res.get("body") or "")})
+    return {"domain": domain, "token": token,
+            "pages": pages}
+
+
+def errcensus_card_lookup(text, fetch=None,
+                          token=None):
+    """The /errcensus card: both public
+    bodies scanned against the published
+    signature table; failures declared per
+    page. Nothing is stored."""
+    try:
+        domain = _d3_parse_target(text)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    res = errcensus_collect(
+        domain, fetch=fetch, token=token)
+    lines = [f"💥 تعداد صفحات الخطأ — {domain}"]
+    total = 0
+    fetched = 0
+    for page in res["pages"]:
+        lines.append("")
+        if page["state"] == "failed":
+            lines.append(
+                f"❌ {page['label']}: تعذّر "
+                f"جلبها — {page['error']}")
+            continue
+        fetched += 1
+        lines.append(
+            f"📄 {page['label']} "
+            f"(HTTP {page['status']}):")
+        if not page["hits"]:
+            lines.append(
+                "  ✅ لا توقيعات أخطاء فاضحة "
+                "في هذه الصفحة.")
+            continue
+        total += len(page["hits"])
+        for hit in page["hits"]:
+            note = " — صفحة تصحيح فاضحة" \
+                if hit["debug"] else ""
+            lines.append(
+                f"  {hit['level']} "
+                f"{hit['family']}{note}")
+            lines.append(
+                f"     كما طُبع: «{hit['excerpt']}»")
+    lines.append("")
+    if fetched == len(res["pages"]) \
+            and total == 0:
+        lines.append(
+            "✅ لا توقيعات أخطاء فاضحة في "
+            "الصفحتين.")
+    elif total:
+        lines.append(
+            f"المجموع: {total} توقيعاً مرصوداً "
+            "في الصفحات المجلوبة.")
+    lines.append(
+        "ملاحظة: التوقيعات ملاحظات مما تنشره "
+        "الصفحات نفسها علناً — رصد توقيع لا "
+        "يعني استغلاله، وغيابه لا يعني غياب "
+        "الأخطاء. لا يُخزَّن شيء.")
+    return "\n".join(lines)
+
+
+# ------------------------------------------------ /uploadcensus
+
+_UC_PATTERNS = ("/upload", "/uploads",
+                "/api/upload", "/file-upload",
+                "/import", "/attach")
+_UC_EXAMPLES_CAP = 3
+_UC_HITS_PRINT_CAP = 20
+
+
+class _UploadFormParser(html.parser.HTMLParser):
+    """Collect the forms of one served HTML
+    page: each form's action and whether it
+    contains an <input type="file">. Pure
+    parsing — the page is never executed.
+    A nested <form> start closes the previous
+    form (HTML forbids nesting; browsers do
+    the same)."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.forms = []
+        self._open = None
+
+    def _close(self):
+        if self._open is not None:
+            self.forms.append(self._open)
+            self._open = None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "form":
+            self._close()
+            self._open = {
+                "action": (attrs.get("action")
+                           or "").strip(),
+                "has_file": False}
+        elif tag == "input" and \
+                self._open is not None:
+            if (attrs.get("type") or "") \
+                    .strip().lower() == "file":
+                self._open["has_file"] = True
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self._close()
+
+    def close(self):
+        super().close()
+        self._close()
+
+
+def _uc_parse_forms(body):
+    parser = _UploadFormParser()
+    try:
+        parser.feed(body or "")
+        parser.close()
+    except Exception:
+        pass
+    return parser.forms
+
+
+def _uc_action_display(page_url, action):
+    """A form action resolved against its
+    page -> host+path (the spec's display
+    form). An empty action submits to the
+    page itself."""
+    resolved = urllib.parse.urljoin(
+        page_url, action or "")
+    parts = urllib.parse.urlparse(resolved)
+    host = (parts.hostname or "").lower()
+    return host + (parts.path or "/")
+
+
+def uploadcensus_crawl(domain, fetch=None,
+                       sleep_fn=None, now_fn=None):
+    """The v12.71 crawl discipline (same
+    fetcher, bounds, politeness and robots
+    rule as crawl_collect) run while scanning
+    each fetched HTML page's forms ->
+    {state, attempted, fetched_ok, hits:
+    [{page, action}], partial, robots_state}.
+    Nothing is stored."""
+    fetch = fetch or _crawl_fetch
+    sleep_fn = sleep_fn or time.sleep
+    now_fn = now_fn or time.monotonic
+    started = now_fn()
+    start_url = f"https://{domain}/"
+    host = domain
+    origin = f"https://{domain}"
+
+    result = {"state": "failed", "attempted": 0,
+              "fetched_ok": 0, "hits": [],
+              "partial": False,
+              "robots_state": "unknown"}
+
+    disallows = []
+    try:
+        robots_resp = fetch(origin + "/robots.txt")
+        robots_status = robots_resp.get("status")
+        if robots_status == 200:
+            disallows = _crawl_parse_robots(
+                robots_resp.get("body") or "")
+            result["robots_state"] = "honored"
+        elif robots_status is not None and \
+                400 <= robots_status < 500:
+            result["robots_state"] = "absent"
+    except Exception:
+        result["robots_state"] = "unknown"
+
+    def blocked(path):
+        return any(path.startswith(prefix)
+                   for prefix in disallows)
+
+    discovered = {}
+    queue = []
+    head = 0
+
+    def discover(raw_url, base_url, depth,
+                 enqueue, is_start=False):
+        absolute = urllib.parse.urljoin(
+            base_url, raw_url)
+        parts = urllib.parse.urlparse(absolute)
+        if parts.scheme not in ("http", "https"):
+            return
+        ref_host = (parts.hostname or "").lower()
+        if not ref_host or ref_host != host:
+            return
+        ident = _crawl_identity(absolute)
+        if ident in discovered:
+            return
+        discovered[ident] = absolute.split(
+            "#", 1)[0]
+        if not enqueue:
+            return
+        if not is_start and _crawl_group_of(
+                absolute) not in ("page", "api"):
+            return
+        if depth > _CRAWL_MAX_DEPTH:
+            result["partial"] = True
+            return
+        if result["robots_state"] == "unknown" \
+                and depth > 0:
+            return
+        queue.append((ident, depth))
+
+    discover(start_url, start_url, 0, True,
+             is_start=True)
+    first_fetch = True
+    while head < len(queue):
+        if result["attempted"] >= _CRAWL_MAX_PAGES:
+            result["partial"] = True
+            break
+        if now_fn() - started > _CRAWL_BUDGET:
+            result["partial"] = True
+            break
+        ident, depth = queue[head]
+        head += 1
+        path = urllib.parse.urlparse(ident).path
+        if result["robots_state"] == "honored" \
+                and blocked(path):
+            continue
+        if not first_fetch:
+            sleep_fn(_CRAWL_DELAY)
+        first_fetch = False
+        result["attempted"] += 1
+        try:
+            resp = fetch(ident)
+        except Exception:
+            continue
+        status = resp.get("status")
+        if status is not None and status >= 400:
+            continue
+        location = resp.get("location")
+        if status is not None and \
+                300 <= status < 400 and location:
+            discover(location, ident,
+                     depth + 1, True)
+            continue
+        result["fetched_ok"] += 1
+        ctype = (resp.get("content_type")
+                 or "").lower()
+        if "html" not in ctype:
+            continue
+        body = resp.get("body") or ""
+        page_url = discovered[ident]
+        for form in _uc_parse_forms(body):
+            if form["has_file"]:
+                result["hits"].append({
+                    "page": page_url,
+                    "action": _uc_action_display(
+                        page_url, form["action"])})
+        anchors, _scripts, _links = \
+            _crawl_parse_page(body)
+        for href in anchors:
+            discover(href, ident, depth + 1, True)
+
+    result["state"] = "ok" \
+        if result["fetched_ok"] > 0 else "failed"
+    return result
+
+
+def _uc_path_matches(path, pattern):
+    """The published match rule: the pattern
+    appears in the path followed by the
+    path's end or one of / - _ . (patterns
+    begin with «/», so a match always starts
+    at a segment boundary)."""
+    return re.search(
+        re.escape(pattern) + r"(?=$|[/\-_.])",
+        path or "") is not None
+
+
+def uploadcensus_archive_leg(domain,
+                             wayback_fetch=None,
+                             cc_fetch=None):
+    """The v12.70 indexes (metadata only)
+    matched against the published upload
+    patterns -> {state, total_urls, counts:
+    {pattern: n}, examples: {pattern: [..]},
+    failed_sources}."""
+    wayback = (wayback_fetch or
+               _arch_fetch_wayback)(domain)
+    crawl = (cc_fetch or
+             _arch_fetch_commoncrawl)(domain)
+    merged = arch_merge(domain, wayback, crawl)
+    if merged["ok_sources"] == 0:
+        return {"state": "failed",
+                "total_urls": 0, "counts": {},
+                "examples": {},
+                "failed_sources": merged["failed"]}
+    counts = {}
+    examples = {}
+    for url in sorted(merged["urls"]):
+        path = _arch_url_path(url)
+        url_host = _arch_url_host(url)
+        display = path if url_host == domain \
+            else (url_host or "") + path
+        for pattern in _UC_PATTERNS:
+            if _uc_path_matches(path, pattern):
+                counts[pattern] = \
+                    counts.get(pattern, 0) + 1
+                slot = examples.setdefault(
+                    pattern, [])
+                if len(slot) < _UC_EXAMPLES_CAP \
+                        and display not in slot:
+                    slot.append(display)
+    state = "partial" if merged["failed"] \
+        else "ok"
+    return {"state": state,
+            "total_urls": len(merged["urls"]),
+            "counts": counts, "examples": examples,
+            "failed_sources": merged["failed"]}
+
+
+def uploadcensus_collect(text, fetch=None,
+                         sleep_fn=None, now_fn=None,
+                         wayback_fetch=None,
+                         cc_fetch=None):
+    """Both legs for one domain ->
+    {domain, crawl, archive}."""
+    domain = _d3_parse_target(text)
+    crawl = uploadcensus_crawl(
+        domain, fetch=fetch, sleep_fn=sleep_fn,
+        now_fn=now_fn)
+    archive = uploadcensus_archive_leg(
+        domain, wayback_fetch=wayback_fetch,
+        cc_fetch=cc_fetch)
+    return {"domain": domain, "crawl": crawl,
+            "archive": archive}
+
+
+def uploadcensus_card_lookup(text, fetch=None,
+                             sleep_fn=None,
+                             now_fn=None,
+                             wayback_fetch=None,
+                             cc_fetch=None):
+    """The /uploadcensus card: the crawl leg
+    and the archive leg, each declared
+    independently. Nothing is stored."""
+    try:
+        res = uploadcensus_collect(
+            text, fetch=fetch, sleep_fn=sleep_fn,
+            now_fn=now_fn,
+            wayback_fetch=wayback_fetch,
+            cc_fetch=cc_fetch)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    domain = res["domain"]
+    lines = [f"📤 تعداد سطح الرفع — {domain}", ""]
+    crawl = res["crawl"]
+    lines.append("🕷️ من الزحف العلني "
+                 "(بحدود v12.71):")
+    if crawl["state"] == "failed":
+        lines.append(
+            f"  ❌ تعذّر الزحف: {crawl['attempted']}"
+            " محاولة بلا أي صفحة مقروءة.")
+    else:
+        lines.append(
+            f"  جُلبت {crawl['fetched_ok']} صفحة "
+            f"من {crawl['attempted']} محاولة"
+            + (" (جزئي — بلغ حدّاً من الحدود)"
+               if crawl["partial"] else "")
+            + ".")
+        if crawl["hits"]:
+            shown = crawl["hits"][
+                :_UC_HITS_PRINT_CAP]
+            for hit in shown:
+                lines.append(
+                    f"  • نموذج رفع في: "
+                    f"{hit['page']}")
+                lines.append(
+                    f"    يرسل إلى: {hit['action']}")
+            if len(crawl["hits"]) > len(shown):
+                lines.append(
+                    f"  • … و{len(crawl['hits']) - len(shown)}"
+                    " نموذجاً إضافياً")
+        else:
+            lines.append(
+                "  لا نماذج رفع ملفات في "
+                "الصفحات المجلوبة.")
+    lines.append("")
+    lines.append("🗄️ من فهارس الأرشيف العامة:")
+    archive = res["archive"]
+    if archive["state"] == "failed":
+        lines.append(
+            "  ❌ تعذّر الوصول إلى فهرسَي "
+            "الأرشيف معاً.")
+    else:
+        if archive["state"] == "partial":
+            lines.append(
+                "  ⚠️ التعداد جزئي — أحد "
+                "الفهرسين تعذّر الوصول إليه.")
+        lines.append(
+            f"  فُحص {archive['total_urls']} "
+            "رابطاً مفهرساً.")
+        if archive["counts"]:
+            for pattern in _UC_PATTERNS:
+                count = archive["counts"].get(
+                    pattern)
+                if not count:
+                    continue
+                lines.append(
+                    f"  • {pattern}: ‏{count} "
+                    "مساراً")
+                for example in archive[
+                        "examples"].get(pattern,
+                                        []):
+                    lines.append(
+                        f"      مثال: {example}")
+        else:
+            lines.append(
+                "  لا مسارات مطابقة لأنماط "
+                "الرفع المنشورة.")
+    lines.append("")
+    lines.append(
+        "وجود نموذج رفع سطح معلن — ليس عيباً "
+        "بذاته. التعداد من صفحات وفهارس علنية "
+        "فقط. لا يُخزَّن شيء.")
+    return "\n".join(lines)
+
+
+
 # ---------------------------------------------------------------- v12.96
 # «🔬 حزمة التدقيق العميق المبوّبة ٢»
 # (/deepprobe), stage G5b of the mega list —
@@ -54720,6 +55747,56 @@ def handle_message(msg):
                 "step": "apifull_await_target"}
             send(chat_id, APIFULL_PROMPT)
         return
+    if text.startswith("/cspdeep"):
+        arg = text[len("/cspdeep"):].strip()
+        if arg:
+            send(chat_id, "🔎 جارٍ تحليل "
+                          "سياسة أمان "
+                          "المحتوى…")
+            try:
+                card = cspdeep_card_lookup(arg)
+            except Exception as exc:
+                card = (f"❌ تعذّر إكمال "
+                        f"التحليل: {exc}")
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "cspdeep_await_target"}
+            send(chat_id, CSPDEEP_PROMPT)
+        return
+    if text.startswith("/errcensus"):
+        arg = text[len("/errcensus"):].strip()
+        if arg:
+            send(chat_id, "🔎 جارٍ تعداد "
+                          "توقيعات "
+                          "الأخطاء…")
+            try:
+                card = errcensus_card_lookup(arg)
+            except Exception as exc:
+                card = (f"❌ تعذّر إكمال "
+                        f"التعداد: {exc}")
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "errcensus_await_target"}
+            send(chat_id, ERRCENSUS_PROMPT)
+        return
+    if text.startswith("/uploadcensus"):
+        arg = text[len("/uploadcensus"):].strip()
+        if arg:
+            send(chat_id, "🔎 جارٍ تعداد "
+                          "سطح الرفع…")
+            try:
+                card = uploadcensus_card_lookup(arg)
+            except Exception as exc:
+                card = (f"❌ تعذّر إكمال "
+                        f"التعداد: {exc}")
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "uploadcensus_await_target"}
+            send(chat_id, UPLOADCENSUS_PROMPT)
+        return
     if text.startswith("/maildeep"):
         arg = text[len("/maildeep"):].strip()
         if arg:
@@ -57200,6 +58277,39 @@ def handle_message(msg):
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == \
+            "cspdeep_await_target":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ تحليل "
+                      "سياسة أمان المحتوى…")
+        try:
+            card = cspdeep_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التحليل: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "errcensus_await_target":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ تعداد "
+                      "توقيعات الأخطاء…")
+        try:
+            card = errcensus_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التعداد: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "uploadcensus_await_target":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ تعداد "
+                      "سطح الرفع…")
+        try:
+            card = uploadcensus_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التعداد: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
             "maildeep_await_target":
         STATE.pop(chat_id, None)
         send(chat_id, "🔎 جارٍ التدقيق "
@@ -57761,6 +58871,18 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "maildeep_await_target"}
         send(chat_id, MAILDEEP_PROMPT)
+    elif data == "cspdeep_card":
+        STATE[chat_id] = {
+            "step": "cspdeep_await_target"}
+        send(chat_id, CSPDEEP_PROMPT)
+    elif data == "errcensus_card":
+        STATE[chat_id] = {
+            "step": "errcensus_await_target"}
+        send(chat_id, ERRCENSUS_PROMPT)
+    elif data == "uploadcensus_card":
+        STATE[chat_id] = {
+            "step": "uploadcensus_await_target"}
+        send(chat_id, UPLOADCENSUS_PROMPT)
     elif data == "pwpolicy_card":
         STATE[chat_id] = {
             "step": "pwpolicy_await_target"}
