@@ -259,7 +259,7 @@ class SourceMapCardTest(unittest.TestCase):
 
 class WiringTest(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.80")
+        self.assertEqual(bot.BOT_VERSION, "v12.81")
 
     def test_prompt_mentions_source_maps(self):
         self.assertIn("خرائط مصدرها", bot.SECRETS_PROMPT)
