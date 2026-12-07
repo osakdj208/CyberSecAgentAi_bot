@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.81"
+BOT_VERSION = "v12.82"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1348,6 +1348,64 @@ CATALOG_NOTE = (
     "NS لكل اسم يُفتعَل). وتعذّر "
     "التعداد نفسه بطاقة فشل صريحة "
     "لأن الخريطة تُبنى عليه. ولا "
+    "يُخزَّن شيء. "
+    "(80) آلة زمن الأصول — خطّ زمني "
+    "لأي نطاق من سجلّات وفهارس علنية "
+    "فقط: أول ظهور لكل اسم في سجلّات "
+    "الشفافية (أقدم اسم مؤرّخ، ثم "
+    "الأسماء العشرة الأقدم بتواريخها "
+    "مرتّبة بالتاريخ ثم الاسم — "
+    "والأسماء التي لا تحمل سجلّاتها "
+    "تاريخاً قابلاً للقراءة تُعدّ ولا "
+    "تُؤرَّخ بالتخمين أبداً)، وإصدارات "
+    "شهاداته عبر السنين (كل صفّ في "
+    "crt.sh شهادة مفهرسة تُعدّ لسنتها "
+    "وجهة إصدارها — التسمية مكوّن O= "
+    "من اسم المُصدِر أو CN= عند غيابه "
+    "أو الاسم الخام مقتطعاً — والجهات "
+    "داخل السنة مرتّبة بالعدد ثم "
+    "الاسم بحدّ أربع والفائض محسوب، "
+    "فتغيّر المُصدِرين عبر السنين "
+    "يُقرأ من الجدول نفسه)، ومدى "
+    "لقطاته في فهرسَي الأرشيف Wayback "
+    "وCommon Crawl (أول وآخر سنة لقطة "
+    "من أرقام طوابع الصفوف وعدد "
+    "الصفوف، وإعلان بلوغ سقف الصفوف "
+    "حين يحدث — والفهارس تُقرأ صفوفاً "
+    "فقط ولا تُجلب لقطة أرشيفية "
+    "أبداً). وكل مصدر مستقل: تعذّره "
+    "يُعلَن على سطره ولا يُسهم بشيء. "
+    "والتواريخ تُطبع تواريخ "
+    "(YYYY-MM-DD) لا طوابع خام. ولا "
+    "يُخزَّن شيء. "
+    "(81) مؤشرات CNAME المعلّق — فحص "
+    "أسماء تعداد الشفافية لأي نطاق "
+    "واحداً واحداً (الجذر أولاً ثم "
+    "أبجدياً، بحدّ 30 اسماً والفائض "
+    "محسوب ومُعلَن): يُقرأ سجلّ CNAME "
+    "لكل اسم عبر DoH، فمن لا CNAME له "
+    "يُعدّ في قسمه، ومن له هدف يُحلّ "
+    "هدفه بسجلَّي A وAAAA فيُعدّ "
+    "سليماً حين يجيب أحدهما بعنوان، "
+    "ومن أجاب استعلاما هدفه فارغين "
+    "معاً (NXDOMAIN أو لا سجلّات) "
+    "يُعلَّم «مؤشر معلّق» ويُطبع زوجه "
+    "(الاسم ← هدفه) بحدّ 20 سطراً "
+
+    "والفائض محسوب. وفشل استعلام "
+    "الاسم نفسه أو استعلام هدفه قسم "
+    "رابع «تعذّر فحصه» — لا يُحسب "
+    "معلّقاً أبداً، لأن فشل حلّنا لا "
+    "يثبت شيئاً عن الهدف. والأقسام "
+    "الأربعة تجمع دائماً عدد الأسماء "
+    "المفحوصة. والمؤشر إشارة لبحث "
+    "يدوي فقط — تعذّر الحلّ اليوم لا "
+    "يثبت قابلية الاستيلاء (بعض "
+    "المزودين يمنعون إعادة التسجيل "
+    "أو يربطون التحقق بملكية سابقة) "
+    "— وتحمل البطاقة هذا السطر في "
+    "رأسها، والتحقق اليدوي على أصول "
+    "الباحث أو ضمن نطاق مصدّق. ولا "
     "يُخزَّن شيء. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
@@ -3051,6 +3109,8 @@ MAIN_KB = kb([
     [("⚖️ مقيّم خطورة التعرّض", "expose_card")],
     [("🧬 الحمض النووي للبنية", "dna_card"),
      ("🕸️ خريطة علاقات الأصول", "relmap_card")],
+    [("🕰️ آلة زمن الأصول", "history_card"),
+     ("🎣 مؤشرات CNAME المعلّق", "dangle_card")],
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
@@ -36118,6 +36178,536 @@ def relmap_card_lookup(text, **kw):
         "يُخزَّن شيء.")
     return "\n".join(lines)
 
+# ---------------------------------------------------------------- v12.82
+# «🕰️ آلة زمن الأصول + 🎣 مؤشرات CNAME
+# المعلّق» (bot v12.82): stage E2 of the
+# expert list — two views over PUBLIC LOG /
+# INDEX / DNS data with dates: «when did
+# this domain's assets first appear, and
+# how did its certificates evolve?»
+# (/history) and «which of its names point
+# at services that no longer resolve?»
+# (/dangle).
+#
+# DOCTRINE (shared by both views):
+# * EXISTING PUBLIC SOURCES ONLY. /history
+#   assembles _crtsh_entries + radar_census
+#   (CT first-seen per name + the issuance
+#   timeline from the same entries) and the
+#   v12.70 archive collectors
+#   (_arch_fetch_wayback /
+#   _arch_fetch_commoncrawl — index rows
+#   only; no capture is ever fetched).
+#   /dangle assembles _crtsh_entries +
+#   radar_census (the name census) and
+#   _doh_query (CNAME, then A/AAAA on the
+#   target). Nothing else is contacted.
+# * Every source is INDEPENDENTLY
+#   declared: a failed source prints its
+#   own failure line and contributes
+#   nothing; a failed census (the base of
+#   /dangle) is an honest failure card —
+#   no map of checks without the census.
+# * Dates print as dates (YYYY-MM-DD),
+#   never as raw timestamps.
+# * AN INDICATOR IS AN INDICATOR: a
+#   dangling CNAME means «the target did
+#   not resolve today». It NEVER claims a
+#   takeover is possible — providers
+#   differ (some block re-registration,
+#   some bind verification to prior
+#   ownership); verification is manual and
+#   belongs to the researcher on his own
+#   assets or in-scope programs. The
+#   doctrine line is printed verbatim in
+#   the /dangle card header.
+# * A name whose own lookup FAILED (the
+#   resolver answered None) is «تعذّر
+#   فحصه» — never counted as dangling: a
+#   failure of OUR lookup proves nothing
+#   about the target (test-pinned). The
+#   same applies when a CNAME target's
+#   A/AAAA lookups fail: unproven is
+#   uncheckable, not dangling.
+# * Nothing is stored anywhere.
+#
+# /history PUBLISHED RULES:
+# * First-seen per name = radar_census's
+#   earliest date (the earlier of
+#   entry_timestamp and not_before across
+#   the name's entries). The card names
+#   the single oldest name, then the
+#   earliest _HIST_EARLIEST_CAP (10)
+#   names sorted by (date, name); names
+#   whose entries carry no parseable date
+#   are counted, never dated by guesswork.
+# * The issuance timeline counts ENTRIES
+#   (each crt.sh row is one logged
+#   certificate) per (year, issuer): the
+#   year of not_before, falling back to
+#   entry_timestamp; the issuer label is
+#   the O= component of issuer_name, else
+#   CN=, else the raw DN (truncated).
+#   Years ascend; issuers within a year
+#   sort by count desc then label, capped
+#   at _HIST_ISSUERS_YEAR_CAP (4) with the
+#   overflow counted. Entries with no
+#   parseable date are counted separately.
+# * The archive span is per source: the
+#   first and last capture YEARS among the
+#   source's index rows (the year is the
+#   first 4 digits of the row timestamp),
+#   plus the row count and the truncation
+#   flag the collector itself reported.
+#
+# /dangle PUBLISHED RULES:
+# * Census names come from crt.sh via
+#   radar_census; the root goes first,
+#   then alphabetical. At most
+#   _DANGLE_CHECK_CAP (30) names are
+#   checked; the rest are counted as
+#   extras, never silently dropped.
+# * A checked name falls in exactly one
+#   bucket: (1) its CNAME lookup failed
+#   -> uncheckable; (2) no CNAME answers
+#   -> «بلا CNAME»; (3) it has CNAME
+#   target(s): a target is HEALTHY when
+#   its A or AAAA lookup answers with at
+#   least one address, DANGLING when both
+#   lookups answer empty (NXDOMAIN or no
+#   records), and UNKNOWN when either
+#   lookup failed. The name is healthy
+#   when any target is healthy; flagged
+#   «مؤشر معلّق» when it has a dangling
+#   target and no healthy one; otherwise
+#   (unknowns only) uncheckable.
+# * Flagged pairs print name -> target,
+#   capped at _DANGLE_FLAG_CAP (20) lines
+#   with the overflow counted. The four
+#   buckets always add up to the checked
+#   count, and all four counts print.
+
+_HIST_EARLIEST_CAP = 10
+_HIST_ISSUERS_YEAR_CAP = 4
+_DANGLE_CHECK_CAP = 30
+_DANGLE_FLAG_CAP = 20
+
+_HISTORY_DOCTRINE = (
+    "خطّ زمني من سجلّات وفهارس علنية فقط "
+    "(سجلّات الشفافية وفهرسا الأرشيف) — "
+    "تواريخ كما نشرتها مصادرها، وما تعذّر "
+    "من مصدر يُعلَن ولا يُخمَّن.")
+
+_DANGLE_DOCTRINE = (
+    "المؤشر إشارة لبحث يدوي فقط — تعذّر "
+    "الحلّ اليوم لا يثبت قابلية الاستيلاء "
+    "(بعض المزودين يمنعون إعادة التسجيل "
+    "أو يربطون التحقق بملكية سابقة)")
+
+HISTORY_PROMPT = (
+    "🕰️ آلة زمن الأصول: أرسل اسم النطاق "
+    "(مثال: example.com) — أبني خطّه "
+    "الزمني من سجلّات علنية: أول ظهور لكل "
+    "اسم في سجلّات الشفافية، وإصدارات "
+    "شهاداته عبر السنين ومُصدِريها، ومدى "
+    "لقطاته في فهرسَي الأرشيف العلنيين.")
+
+DANGLE_PROMPT = (
+    "🎣 مؤشرات CNAME المعلّق: أرسل اسم "
+    "النطاق (مثال: example.com) — أفحص "
+    "أسماء تعداد الشفافية واحداً واحداً: "
+    "أيّها يحمل CNAME إلى هدف لا يُحلّ "
+    "اليوم؟ المؤشر إشارة بحث يدوي فقط، "
+    "لا إثبات قابلية استيلاء.")
+
+
+def _hist_issuer_label(entry):
+    """One crt.sh entry -> its issuer's
+    display label: the O= component of
+    issuer_name when present, else CN=,
+    else the raw DN truncated. An entry
+    with no issuer_name is labelled as
+    unrecorded, never guessed."""
+    dn = str(entry.get("issuer_name")
+             or "").strip()
+    if not dn:
+        return "جهة إصدار غير مذكورة"
+    for key in ("O=", "CN="):
+        for part in dn.split(","):
+            part = part.strip()
+            if part.startswith(key) and \
+                    part[len(key):].strip():
+                return part[len(key):].strip()[:60]
+    return dn[:60]
+
+
+def _hist_archive_span(rows):
+    """(first_year, last_year) from one
+    archive source's index rows — the year
+    is the first 4 digits of the row
+    timestamp — or None when no row
+    carries a parseable year."""
+    years = set()
+    for row in rows or []:
+        ts = str(row.get("ts") or "")
+        if len(ts) >= 4 and ts[:4].isdigit():
+            years.add(int(ts[:4]))
+    if not years:
+        return None
+    return min(years), max(years)
+
+
+def history_collect(text, crtsh_entries=None,
+                    wayback_fetch=None,
+                    cc_fetch=None):
+    """The full /history assembly for one
+    domain -> {"domain", "ct", "archive"}
+    on success; {"domain": None, "error"}
+    when the target itself is refused.
+    Every source sits behind its own
+    guard (see the section header)."""
+    domain, error = _dna_domain_of(text)
+    if domain is None:
+        return {"domain": None,
+                "error": error}
+    # ---- CT leg: first-seen + issuances ----
+    ct = {"ok": False}
+    try:
+        entries = (crtsh_entries or
+                   _crtsh_entries)(domain)
+    except Exception:
+        entries = None
+    if entries is not None:
+        census = radar_census(entries, domain)
+        dated = sorted(
+            (day, name)
+            for name, day in census.items()
+            if day is not None)
+        undated_names = sum(
+            1 for day in census.values()
+            if day is None)
+        per_year = {}
+        undated_entries = 0
+        for entry in entries:
+            day = _cert_day(
+                entry.get("not_before")) or \
+                _cert_day(
+                    entry.get("entry_timestamp"))
+            if day is None:
+                undated_entries += 1
+                continue
+            label = _hist_issuer_label(entry)
+            bucket = per_year.setdefault(
+                day.year, {})
+            bucket[label] = bucket.get(
+                label, 0) + 1
+        years = [
+            (year, sorted(
+                bucket.items(),
+                key=lambda kv: (-kv[1], kv[0])))
+            for year, bucket in
+            sorted(per_year.items())]
+        ct = {"ok": True,
+              "entries": len(entries),
+              "names": len(census),
+              "dated": dated,
+              "undated_names": undated_names,
+              "years": years,
+              "undated_entries": undated_entries}
+    # ---- archive legs: capture spans ----
+    archive = {}
+    for key, fetcher in (
+            ("wayback", wayback_fetch or
+             _arch_fetch_wayback),
+            ("commoncrawl", cc_fetch or
+             _arch_fetch_commoncrawl)):
+        try:
+            result = fetcher(domain)
+        except Exception:
+            result = None
+        if result is None:
+            archive[key] = {"ok": False}
+            continue
+        rows, truncated = result
+        archive[key] = {
+            "ok": True,
+            "rows": len(rows),
+            "truncated": bool(truncated),
+            "span": _hist_archive_span(rows)}
+    return {"domain": domain, "ct": ct,
+            "archive": archive}
+
+
+def history_card_lookup(text, **kw):
+    """The /history card: one domain's
+    public timeline — CT first-seen, the
+    certificate issuance timeline, and the
+    archive capture spans. Nothing is
+    stored."""
+    res = history_collect(text, **kw)
+    if res["domain"] is None:
+        return res["error"]
+    domain = res["domain"]
+    ct = res["ct"]
+    lines = [f"🕰️ آلة زمن الأصول — "
+             f"{domain}",
+             _HISTORY_DOCTRINE, ""]
+    lines.append("📜 سجلّات الشفافية (CT):")
+    if not ct["ok"]:
+        lines.append(
+            "  ⚠️ تعذّر جلب سجلّات الشفافية "
+            "الآن — لا تخمين")
+    elif ct["names"] == 0:
+        lines.append(
+            "  لا شهادات منشورة لهذا النطاق "
+            "في سجلّات الشفافية")
+    else:
+        if ct["dated"]:
+            day0, name0 = ct["dated"][0]
+            lines.append(
+                f"  أقدم ظهور: {name0} — "
+                f"منذ {day0.isoformat()}")
+            lines.append(
+                "  الأسماء الأقدم:")
+            for day, name in \
+                    ct["dated"][:_HIST_EARLIEST_CAP]:
+                lines.append(
+                    f"    • {name} — "
+                    f"{day.isoformat()}")
+        else:
+            lines.append(
+                "  لا تواريخ إصدار قابلة "
+                "للقراءة في سجلّات أسمائه")
+        if ct["undated_names"]:
+            lines.append(
+                f"  و{ct['undated_names']} "
+                "اسماً بلا تاريخ إصدار قابل "
+                "للقراءة")
+        lines.append(
+            f"  إصدارات الشهادات عبر السنين "
+            f"({ct['entries']} شهادة "
+            "مفهرسة):")
+        if ct["years"]:
+            for year, issuers in ct["years"]:
+                shown = " • ".join(
+                    f"{label} ×{count}"
+                    for label, count in
+                    issuers[:_HIST_ISSUERS_YEAR_CAP])
+                extra = len(issuers) - \
+                    _HIST_ISSUERS_YEAR_CAP
+                if extra > 0:
+                    shown += (f" • و{extra} "
+                              "جهة أخرى")
+                lines.append(
+                    f"    {year}: {shown}")
+        else:
+            lines.append(
+                "    لا إصدارات مؤرّخة")
+        if ct["undated_entries"]:
+            lines.append(
+                f"    و{ct['undated_entries']} "
+                "شهادة بلا تاريخ قابل للقراءة")
+    lines.append("")
+    lines.append("🗄️ مدى الأرشيف العلني:")
+    for key, label in (
+            ("wayback", "Wayback Machine"),
+            ("commoncrawl", "Common Crawl")):
+        leg = res["archive"][key]
+        if not leg["ok"]:
+            lines.append(
+                f"  {label}: ⚠️ تعذّر جلب "
+                "الفهرس الآن — لا تخمين")
+        elif leg["span"] is None:
+            lines.append(
+                f"  {label}: لا لقطات مفهرسة "
+                "لهذا النطاق")
+        else:
+            first, last = leg["span"]
+            line = (f"  {label}: من {first} "
+                    f"إلى {last} "
+                    f"({leg['rows']} صفاً في "
+                    "الفهرس")
+            if leg["truncated"]:
+                line += (" — بلغ سقف الصفوف "
+                         "فقد يوجد المزيد")
+            line += ")"
+            lines.append(line)
+    lines.append("")
+    lines.append(
+        "التواريخ من سجلّات الشفافية "
+        "وفهرسَي الأرشيف كما نشرتها مصادرها "
+        "لحظة الطلب — تُقرأ مؤشرات تاريخية "
+        "لا إثبات حالة راهنة. ولا يُخزَّن "
+        "شيء.")
+    return "\n".join(lines)
+
+
+def dangle_collect(text, crtsh_entries=None,
+                   doh=None):
+    """The full /dangle computation for one
+    domain -> {"domain", "census_ok", ...}
+    (see the section header for the
+    published bucket rules). The census is
+    the check's base: when it fails the
+    result carries census_ok=False and the
+    card is an honest failure card."""
+    domain, error = _dna_domain_of(text)
+    if domain is None:
+        return {"domain": None,
+                "error": error}
+    doh = doh or _doh_query
+    try:
+        entries = (crtsh_entries or
+                   _crtsh_entries)(domain)
+    except Exception:
+        entries = None
+    if entries is None:
+        return {"domain": domain,
+                "census_ok": False}
+    census = radar_census(entries, domain)
+    ordered = ([domain] if domain in census
+               else []) + sorted(
+        n for n in census if n != domain)
+    total = len(ordered)
+    to_check = ordered[:_DANGLE_CHECK_CAP]
+    extras = total - len(to_check)
+    flagged = []
+    healthy = 0
+    no_cname = 0
+    uncheckable = 0
+    for name in to_check:
+        try:
+            answers = doh(name, "CNAME")
+        except Exception:
+            answers = None
+        if answers is None:
+            uncheckable += 1
+            continue
+        targets = sorted({
+            str(v).strip().lower().rstrip(".")
+            for v in answers
+            if str(v).strip()})
+        if not targets:
+            no_cname += 1
+            continue
+        dangling_targets = []
+        saw_healthy = False
+        saw_unknown = False
+        for target in targets:
+            try:
+                a = doh(target, "A")
+            except Exception:
+                a = None
+            try:
+                aaaa = doh(target, "AAAA")
+            except Exception:
+                aaaa = None
+            if a or aaaa:
+                saw_healthy = True
+            elif a is None or aaaa is None:
+                saw_unknown = True
+            else:
+                dangling_targets.append(target)
+        if saw_healthy:
+            healthy += 1
+        elif dangling_targets:
+            flagged.append(
+                (name, dangling_targets))
+        else:
+            uncheckable += 1
+    return {"domain": domain,
+            "census_ok": True,
+            "total": total,
+            "checked": len(to_check),
+            "extras": extras,
+            "flagged": flagged,
+            "healthy": healthy,
+            "no_cname": no_cname,
+            "uncheckable": uncheckable}
+
+
+def dangle_card_lookup(text, **kw):
+    """The /dangle card: the dangling-CNAME
+    indicators among one domain's census
+    names — an indicator for manual
+    research, never a takeover claim.
+    Nothing is stored."""
+    res = dangle_collect(text, **kw)
+    if res["domain"] is None:
+        return res["error"]
+    domain = res["domain"]
+    if not res["census_ok"]:
+        return (
+            f"🎣 مؤشرات CNAME المعلّق — "
+            f"{domain}\n"
+            "⚠️ تعذّر جلب تعداد أسماء "
+            "سجلّات الشفافية الآن — الفحص "
+            "يُبنى عليه، فلا فحص بلا تعداد "
+            "ولا تخمين؛ أعد المحاولة لاحقاً.")
+    lines = [f"🎣 مؤشرات CNAME المعلّق — "
+             f"{domain}",
+             _DANGLE_DOCTRINE, ""]
+    head = (f"📜 فُحص {res['checked']} "
+            f"اسماً من تعداد الشفافية")
+    if res["extras"]:
+        head += (f" (الحدّ "
+                 f"{_DANGLE_CHECK_CAP} اسماً؛ "
+                 f"{res['extras']} اسماً "
+                 "إضافياً لم يُفحص)")
+    lines.append(head)
+    if res["total"] == 0:
+        lines.append(
+            "لا أسماء في تعداد الشفافية "
+            "لهذا النطاق — لا شيء يُفحص")
+    else:
+        flagged = res["flagged"]
+        if not flagged:
+            lines.append(
+                "🚩 مؤشرات معلّقة: لا شيء — "
+                "كل هدف CNAME مفحوص يُحلّ "
+                "اليوم")
+        else:
+            lines.append(
+                f"🚩 مؤشرات معلّقة "
+                f"({len(flagged)} اسماً):")
+            shown = 0
+            for name, targets in flagged:
+                for target in targets:
+                    if shown >= _DANGLE_FLAG_CAP:
+                        break
+                    lines.append(
+                        f"  • {name} → "
+                        f"{target}")
+                    shown += 1
+                if shown >= _DANGLE_FLAG_CAP:
+                    break
+            total_pairs = sum(
+                len(t) for _n, t in flagged)
+            if total_pairs > shown:
+                lines.append(
+                    f"  • … و{total_pairs - shown} "
+                    "مؤشراً إضافياً")
+        lines.append(
+            f"✅ أسماء ذات CNAME سليم "
+            f"الحلّ: {res['healthy']}")
+        lines.append(
+            f"➖ أسماء بلا CNAME: "
+            f"{res['no_cname']}")
+        lines.append(
+            f"⚠️ تعذّر فحصها: "
+            f"{res['uncheckable']} (فشل "
+            "استعلام الحلّ — لا تُحسب معلّقة "
+            "أبداً)")
+    lines.append("")
+    lines.append(
+        "الفحص بحلول DoH العامة لحظة الطلب "
+        f"بحدّ {_DANGLE_CHECK_CAP} اسماً؛ "
+        "والمؤشر لا يثبت قابلية الاستيلاء — "
+        "التحقق اليدوي على أصولك أو ضمن "
+        "نطاق برنامج مصدّق هو الخطوة "
+        "التالية. ولا يُخزَّن شيء.")
+    return "\n".join(lines)
+
 # ---------------------------------------------------------------- v12.70
 # «أرشيف الروابط وأشباحه» (bot v12.70):
 # stage T2 of the students' 100-tool table
@@ -41801,6 +42391,36 @@ def handle_message(msg):
                 "step": "relmap_await_domain"}
             send(chat_id, RELMAP_PROMPT)
         return
+    if text.startswith("/history"):
+        arg = text[len("/history"):].strip()
+        if arg:
+            send(chat_id, "🕰️ جارٍ بناء "
+                          "الخطّ الزمني العلني…")
+            try:
+                card = history_card_lookup(arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال الخطّ الزمني: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "history_await_domain"}
+            send(chat_id, HISTORY_PROMPT)
+        return
+    if text.startswith("/dangle"):
+        arg = text[len("/dangle"):].strip()
+        if arg:
+            send(chat_id, "🎣 جارٍ فحص "
+                          "أسماء التعداد واحداً واحداً…")
+            try:
+                card = dangle_card_lookup(arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال الفحص: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "dangle_await_domain"}
+            send(chat_id, DANGLE_PROMPT)
+        return
     if text.startswith("/headers"):
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
@@ -42806,6 +43426,26 @@ def handle_message(msg):
             card = relmap_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال الخريطة: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "history_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🕰️ جارٍ بناء الخطّ "
+                      "الزمني العلني…")
+        try:
+            card = history_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الخطّ الزمني: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "dangle_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🎣 جارٍ فحص أسماء "
+                      "التعداد واحداً واحداً…")
+        try:
+            card = dangle_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "exposed_await_target":
@@ -44272,6 +44912,12 @@ def handle_callback(cb):
     elif data == "relmap_card":
         STATE[chat_id] = {"step": "relmap_await_domain"}
         send(chat_id, RELMAP_PROMPT)
+    elif data == "history_card":
+        STATE[chat_id] = {"step": "history_await_domain"}
+        send(chat_id, HISTORY_PROMPT)
+    elif data == "dangle_card":
+        STATE[chat_id] = {"step": "dangle_await_domain"}
+        send(chat_id, DANGLE_PROMPT)
     elif data == "apkdiff_card":
         STATE[chat_id] = {"step": "apkdiff_await_old"}
         send(chat_id, APKDIFF_PROMPT_OLD)
