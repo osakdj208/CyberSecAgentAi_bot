@@ -199,7 +199,7 @@ class HandlerTest(unittest.TestCase):
         bot.STATE.pop(CHAT, None)
 
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.84")
+        self.assertEqual(bot.BOT_VERSION, "v12.85")
 
     def test_menu_button(self):
         flat = [b for row in bot.MAIN_KB["inline_keyboard"]
