@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.61"
+BOT_VERSION = "v12.62"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -688,6 +688,26 @@ CATALOG_NOTE = (
     "النطاق بصوت عالٍ قبل استبدال اللقطة. "
     "حدّان معلنان: 5 ملفات لكل طالب ونص حتى "
     "24000 حرف. وكل طالب يرى ملفاته وحده. "
+    "(56) مدقق جاهزية التقرير وعقل المحكّم — "
+    "للطالب الصياد: يلصق الطالب مسودّة تقريره "
+    "قبل إرسالها فيقيّمها البوت محلياً بالكامل "
+    "(بلا أي اتصال شبكي، والمسودّة لا تُحفَظ في "
+    "أي مكان) بقواعد معلنة في البطاقة نفسها: "
+    "أصل موثّق في النطاق بملف برنامجه +20 "
+    "(مسمّى فقط +8، وخارج النطاق +0 مع تحذير "
+    "يتصدّر البطاقة)، وخطوات إعادة +25، وأثر "
+    "بتبعاته +25، ودليل +10، وإصلاح +10، "
+    "وخطورة +10 — والصنف المعلوماتي وحده "
+    "(تهيئة وترويسات وإصدار وTLS) سقفه 40 "
+    "بتحذير وأسئلة ربط لا تعليمات. ويقارن "
+    "«عقل المحكّم» صنف المسودّة بمدوّنة أنماط "
+    "يبنيها الطالب بنفسه من عناوين تقارير "
+    "برنامجه المكشوفة (حتى 200 عنوان في "
+    "اللصقة)، مصنّفة بتصنيف معلن من عشر "
+    "عائلات، فيقول له إن كان برنامجه قد دفع "
+    "على هذا الصنف وكم مرة في مدوّنته — "
+    "وغياب الذكر يُطبع كما هو: ليس دليل رفض "
+    "بل إشارة حذر. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -775,6 +795,11 @@ _PG_DDL = (
            created_ts DOUBLE PRECISION,
            updated_ts DOUBLE PRECISION,
            PRIMARY KEY (user_id, name))""",
+    """CREATE TABLE IF NOT EXISTS pattern_corpus(
+           user_id BIGINT, program TEXT, class TEXT,
+           title TEXT, added_ts DOUBLE PRECISION,
+           PRIMARY KEY (user_id, program, class,
+           title))""",
     """CREATE TABLE IF NOT EXISTS shield_reports(
            id TEXT PRIMARY KEY, reporter_id BIGINT,
            url TEXT, url_key TEXT, note TEXT,
@@ -1023,6 +1048,13 @@ def _db_sqlite():
                map_json TEXT, map_ts REAL,
                created_ts REAL, updated_ts REAL,
                PRIMARY KEY (user_id, name))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS pattern_corpus(
+               user_id INTEGER, program TEXT,
+               class TEXT, title TEXT, added_ts REAL,
+               PRIMARY KEY (user_id, program, class,
+               title))"""
     )
     conn.execute(
         """CREATE TABLE IF NOT EXISTS shield_reports(
@@ -2230,6 +2262,8 @@ MAIN_KB = kb([
     [("📡 رادار المراقبة", "watch_card")],
     [("📡 رادار أصول البرامج", "radar_card")],
     [("🗂️ ملف البرنامج", "program_card")],
+    [("📊 مدقق جاهزية التقرير", "reportqa_card"),
+     ("🧠 أنماط المحكّم", "patterns_card")],
     [("🤝 درع المجتمع", "shield_card")],
     [("🏆 لوحة الشرف", "leaderboard_card")],
     [("🏁 سباق الإصلاح", "fixrace_card")],
@@ -24039,6 +24073,778 @@ def inscope_card(user_id, name, query):
             "قبل أي خطوة.\n" + _PROG_EXTRACT_LABEL)
 
 
+
+# ---------------------------------------------------------------- v12.62
+# «مدقق جاهزية التقرير وعقل المحكّم» (bot v12.62):
+# the third stage of the student program. A student
+# pastes a draft bounty report BEFORE submitting
+# it; the bot grades its readiness against a
+# PUBLISHED rubric (weights in code, in the card
+# and in the README), warns when the draft's
+# finding class is one triagers usually close as
+# Informative, checks the named asset against the
+# student's own stored /program dossier (v12.61),
+# and compares the draft's class against the
+# classes that program has actually paid for —
+# from a disclosed-report corpus the student
+# pastes and curates himself (/patterns).
+# The analysis is PURELY LOCAL TEXT WORK: zero
+# network calls anywhere in this section (the
+# taxonomy, the rubric and the corpus comparison
+# are string rules over the pasted text), and the
+# draft itself is NEVER stored — it is analyzed
+# in memory and forgotten; the QA path performs
+# reads only (the dossier and the corpus), never
+# a write, and the card says so. The only storage
+# this stage adds is the pattern corpus itself
+# (pattern_corpus on the same adapter): public
+# disclosed titles the student collected by hand,
+# keyed by (user_id, program) — his study corpus,
+# invisible to everyone else.
+# Rubric (published; hand-computable):
+#   asset: verified in scope by the dossier +20;
+#     named only (no dossier, or unlisted in it)
+#     +8; named and OUT of scope per the dossier
+#     +0 AND a ⛔ headline; not named +0.
+#   reproduction steps: >=3 steps +25; 1–2 +10.
+#   impact: stated with consequences +25; vague
+#     (marker or consequences alone) +10.
+#   evidence referenced +10; remediation +10;
+#   severity claimed +10. Floor 0, cap 100.
+#   A draft whose best-matching class is the
+#   informational one (config/headers/version/
+#   TLS-only/rate-limit-note) is CAPPED at 40 and
+#   headlined with chaining QUESTIONS (questions,
+#   never instructions).
+# The taxonomy is a published keyword heuristic
+# (Arabic + English families below); the
+# classifier returns the class with the most
+# distinct keyword hits, ties broken by the
+# family order below (specific classes first,
+# config last), or «غير مصنّف» when nothing hits.
+
+_QA_DRAFT_CAP = 12000
+_PATTERNS_LINE_CAP = 200
+_QA_INFO_CAP = 40
+
+_QA_CLASSES = (
+    ("access", "تجاوز ضوابط الوصول والصلاحيات", (
+        "idor", "bola", "broken access control",
+        "access control", "unauthorized access",
+        "unauthorised access", "authorization bypass",
+        "privilege escalation",
+        "insecure direct object",
+        "صلاحيات", "ضوابط الوصول", "تجاوز الوصول",
+        "تصعيد الصلاحيات", "تصعيد صلاحية",
+        "وصول غير مصرح", "وصول غير مصرّح")),
+    ("auth", "المصادقة والجلسات", (
+        "authentication", "auth bypass",
+        "login bypass", "password reset",
+        "reset password", "account takeover",
+        "session fixation", "session hijacking",
+        "two-factor", "2fa", "mfa", "otp",
+        "مصادقة", "تسجيل الدخول", "كلمة المرور",
+        "إعادة تعيين كلمة", "استعادة كلمة",
+        "الجلسات", "اختطاف الجلسة",
+        "استيلاء على حساب", "التحقق بخطوتين",
+        "رمز التحقق")),
+    ("ssrf", "تزوير طلبات الخادم (SSRF)", (
+        "ssrf", "server-side request",
+        "server side request",
+        "تزوير طلبات الخادم", "طلبات جهة الخادم",
+        "طلبات من الخادم")),
+    ("xss", "حقن السكربت عبر المواقع (XSS)", (
+        "xss", "cross-site scripting",
+        "cross site scripting", "script injection",
+        "حقن سكربت", "برمجة عبر المواقع",
+        "البرمجة النصية")),
+    ("logic", "منطق الأعمال", (
+        "business logic", "race condition",
+        "price manipulation", "workflow bypass",
+        "منطق الأعمال", "منطق العمل", "شرط السباق",
+        "حالة سباق", "تلاعب بالأسعار",
+        "تلاعب بالسعر", "كوبون", "قسيمة",
+        "كمية سالبة", "رصيد سالب")),
+    ("api", "واجهات API", (
+        "graphql", "api", "rest api", "endpoint",
+        "introspection", "واجهة برمجة",
+        "واجهات برمجة", "نقطة نهاية",
+        "نقاط النهاية")),
+    ("mobile", "تطبيقات الجوال", (
+        "android", "ios", "apk", "deeplink",
+        "deep link", "أندرويد", "تطبيق جوال",
+        "الجوال", "روابط عميقة", "تطبيق أندرويد")),
+    ("info", "كشف المعلومات", (
+        "information disclosure", "info disclosure",
+        "data leak", "data exposure",
+        "sensitive data", "exposed data",
+        "directory listing", "stack trace",
+        "تسريب بيانات", "كشف معلومات",
+        "بيانات حساسة", "بيانات مكشوفة",
+        "عرض المجلدات", "تتبع المكدس")),
+    ("config", "التهيئة والترويسات", (
+        "security header", "missing header",
+        "headers", "version disclosure",
+        "server banner", "banner", "tls", "ssl",
+        "certificate", "clickjacking", "x-frame",
+        "content security policy", "csp", "hsts",
+        "cors", "rate limit", "debug mode",
+        "cookie flags", "secure flag", "httponly",
+        "ترويسة", "ترويسات", "إصدار معلن",
+        "إصدار الخادم", "شهادة", "حدّ المعدل",
+        "حد المعدل", "وضع التصحيح",
+        "أعلام الكوكيز")),
+)
+
+_QA_CLASS_LABELS = {key: label for key, label, _k
+                    in _QA_CLASSES}
+_QA_CLASS_LABELS["other"] = "غير مصنّف"
+
+_QA_INFO_QUESTIONS = (
+    "هل تستطيع إثبات وصول فعلي إلى بيانات أو "
+    "حسابات لا تملكها انطلاقاً من هذا؟",
+    "هل يفتح هذا الإعداد مساراً موثّقاً لثغرة "
+    "أخرى (جلسة، رفع ملف، دفع)؟",
+    "هل ربطته بسلوك حقيقي في التطبيق وأثبتّ "
+    "الأثر بالدليل لا بالاحتمال؟")
+
+_QA_IMPACT_KW = (
+    "impact", "الأثر", "التأثير", "أثر الثغرة",
+    "الأضرار")
+_QA_CONSEQ_KW = (
+    "users", "user data", "data", "accounts",
+    "funds", "money", "privacy", "theft",
+    "steal", "reputation", "financial", "loss",
+    "مستخدم", "بيانات", "حساب", "أموال",
+    "خصوصية", "سرقة", "سمعة", "خسارة")
+_QA_EVIDENCE_KW = (
+    "screenshot", "proof of concept", "poc",
+    "http request", "http response",
+    "attachment", "video", "لقطة شاشة", "لقطة",
+    "تسجيل مرئي", "تسجيل الشاشة", "مقطع",
+    "فيديو", "إثبات مفهوم", "مرفق", "صورة الشاشة")
+_QA_FIX_KW = (
+    "remediation", "mitigation", "fixed",
+    "fixes", "fix", "patch", "إصلاح", "الإصلاح",
+    "الحل المقترح", "توصية", "يُنصح", "ينصح",
+    "تصحيح الخلل", "ترقيع")
+_QA_SEVERITY_KW = (
+    "cvss", "severity", "critical",
+    "الخطورة", "درجة الخطورة", "حرجة")
+_QA_SEVERITY_RE = re.compile(r"\bp[1-5]\b")
+_QA_STEP_NUM_RE = re.compile(
+    r"^\s*\d{1,2}\s*[.)]\s+\S")
+_QA_STEP_WORD_RE = re.compile(
+    r"^\s*(?:خطوة|step)\b", re.IGNORECASE)
+
+_QA_NOT_STORED_LINE = (
+    "🔒 مسودّتك حُلّلت في الذاكرة ولم تُحفَظ "
+    "في أي مكان — التحليل محلي بالكامل: بلا "
+    "اتصال شبكي وبلا لمس لأي هدف.")
+
+_QA_RULES_LINE = (
+    "⚖️ القواعد المعلنة: أصل موثّق في النطاق "
+    "+20 (مسمّى فقط +8، خارج النطاق +0) • "
+    "خطوات إعادة +25 (خطوة أو خطوتان +10) • "
+    "أثر بتبعاته +25 (غامض +10) • دليل +10 • "
+    "إصلاح +10 • خطورة +10 • الصنف المعلوماتي "
+    f"وحده سقفه {_QA_INFO_CAP}.")
+
+REPORTQA_PROMPT = (
+    "📊 مدقق جاهزية التقرير: قبل أن ترسل "
+    "تقريرك إلى البرنامج، دعه يمرّ هنا.\n"
+    "أولاً: أرسل اسم البرنامج إن كان عندك له "
+    "ملف في /program (يُستخدم لتوثيق الأصل "
+    "ومقارنة عقل المحكّم)، أو أرسل «تخطي» "
+    "للتدقيق بلا ملف.\n"
+    "مسودّتك تُحلَّل محلياً ولا تُحفَظ أبداً.")
+
+PATTERNS_PROMPT = (
+    "🧠 أنماط المحكّم: أرسل اسم البرنامج، ثم "
+    "الصق عناوين تقاريره المكشوفة (المدفوعة) "
+    "التي جمعتها بيدك من صفحته العامة — عنوان "
+    "في كل سطر. أصنّفها وأحفظها مدوّنةَ دراسة "
+    "لك وحدك، ويقارن بها مدقق الجاهزية صنف "
+    "مسودّتك.\n"
+    f"الحدّ: {_PATTERNS_LINE_CAP} عنواناً في "
+    "اللصقة الواحدة.")
+
+
+def _reportqa_draft_prompt(program):
+    if program:
+        head = (f"📊 برنامج «{program}»: الصق "
+                "الآن مسودّة تقريرك كاملة (العنوان "
+                "في أول سطر، ثم المتن).")
+    else:
+        head = ("📊 الصق الآن مسودّة تقريرك "
+                "كاملة (العنوان في أول سطر، ثم "
+                "المتن).")
+    return (head + f"\nالحدّ الأقصى: "
+            f"{_QA_DRAFT_CAP} حرفاً.\n"
+            "المسودّة تُحلَّل في الذاكرة ولا "
+            "تُحفَظ في أي مكان.")
+
+
+def _patterns_titles_prompt(name):
+    return (
+        f"🧠 برنامج «{name}»: الصق الآن عناوين "
+        "التقارير المكشوفة — عنوان واحد في كل "
+        f"سطر، حتى {_PATTERNS_LINE_CAP} عنواناً "
+        "في اللصقة. العناوين بيانات عامة جمعتها "
+        "بيدك؛ تُحفظ مصنّفة في مدوّنتك وحدك.")
+
+
+def _qa_kw_hit(low, kw):
+    """One keyword hit: ASCII keywords match on
+    alphanumeric boundaries (so «api» does not
+    fire inside «rapid»); Arabic keywords match
+    as substrings."""
+    if kw.isascii():
+        return re.search(
+            r"(?<![a-z0-9])" + re.escape(kw)
+            + r"(?![a-z0-9])", low) is not None
+    return kw in low
+
+
+def _qa_keyword_hits(text):
+    """{class_key: distinct keyword hits} over
+    the taxonomy, in family order."""
+    low = (text or "").lower()
+    hits = {}
+    for key, _label, kws in _QA_CLASSES:
+        n = sum(1 for kw in kws
+                if _qa_kw_hit(low, kw))
+        if n:
+            hits[key] = n
+    return hits
+
+
+def reportqa_classify(text):
+    """The best-matching class key, or None.
+    Most distinct keyword hits wins; ties break
+    by family order (specific classes first,
+    config last)."""
+    hits = _qa_keyword_hits(text)
+    best, best_n = None, 0
+    for key, _label, _kws in _QA_CLASSES:
+        n = hits.get(key, 0)
+        if n > best_n:
+            best, best_n = key, n
+    return best
+
+
+def _qa_first_host(text):
+    """The draft's named asset host: the first
+    parseable host among the asset tokens of
+    the text (URLs by host, bare domains as
+    themselves; wildcards are not a report's
+    asset and are skipped)."""
+    for line in (text or "").splitlines():
+        for cand in _prog_line_assets(line):
+            if cand.startswith("*."):
+                continue
+            host = _prog_parse_host(cand)
+            if host:
+                return host
+    return None
+
+
+def _qa_scope_verdict(dossier, host):
+    """(verdict, matched_asset) of a host against
+    a stored dossier's lists, with the /inscope
+    precedence: explicit out > explicit in >
+    wildcard rules (out beats in) > unlisted."""
+    in_rules = [(a,) + _prog_asset_rule(a)
+                for a in dossier["in"]]
+    out_rules = [(a,) + _prog_asset_rule(a)
+                 for a in dossier["out"]]
+
+    def _hit(rules, kind):
+        for asset, k, value in rules:
+            if k != kind or not value:
+                continue
+            if kind == "exact" and host == value:
+                return asset
+            if kind == "wild" and host != value \
+                    and host.endswith("." + value):
+                return asset
+        return None
+
+    for rules, kind, verdict in (
+            (out_rules, "exact", "out"),
+            (in_rules, "exact", "in"),
+            (out_rules, "wild", "out"),
+            (in_rules, "wild", "in")):
+        hit = _hit(rules, kind)
+        if hit:
+            return verdict, hit
+    return "unlisted", None
+
+
+def _qa_count_steps(body):
+    n = 0
+    for line in (body or "").splitlines():
+        if _QA_STEP_NUM_RE.match(line) or \
+                _QA_STEP_WORD_RE.match(line):
+            n += 1
+    return n
+
+
+def _qa_any_kw(low, kws):
+    return any(_qa_kw_hit(low, kw) for kw in kws)
+
+
+def reportqa_analyze(title, body, dossier=None):
+    """The published rubric over one draft.
+    Pure string work — no I/O at all. Returns
+    the components, the checks and the total
+    (hand-computable from the rules above)."""
+    title = (title or "").strip()
+    body = body or ""
+    full = title + "\n" + body
+    low = full.lower()
+    cls = reportqa_classify(full)
+
+    host = _qa_first_host(full)
+    scope, matched = "noasset", None
+    if host and dossier:
+        scope, matched = _qa_scope_verdict(
+            dossier, host)
+    elif host:
+        scope = "nodossier"
+    if scope == "in":
+        asset_pts = 20
+    elif scope in ("unlisted", "nodossier"):
+        asset_pts = 8
+    else:
+        asset_pts = 0
+
+    steps = _qa_count_steps(body)
+    if steps >= 3:
+        steps_pts = 25
+    elif steps >= 1:
+        steps_pts = 10
+    else:
+        steps_pts = 0
+
+    has_impact = _qa_any_kw(low, _QA_IMPACT_KW)
+    has_conseq = _qa_any_kw(low, _QA_CONSEQ_KW)
+    if has_impact and has_conseq:
+        impact, impact_pts = "full", 25
+    elif has_impact or has_conseq:
+        impact, impact_pts = "vague", 10
+    else:
+        impact, impact_pts = "none", 0
+
+    evidence = _qa_any_kw(low, _QA_EVIDENCE_KW)
+    fix = _qa_any_kw(low, _QA_FIX_KW)
+    severity = _qa_any_kw(low, _QA_SEVERITY_KW) \
+        or _QA_SEVERITY_RE.search(low) is not None
+    evidence_pts = 10 if evidence else 0
+    fix_pts = 10 if fix else 0
+    severity_pts = 10 if severity else 0
+
+    title_hits = _qa_keyword_hits(title)
+    title_asset = _qa_first_host(title) is not None
+    if not title_asset and dossier:
+        low_title = title.lower()
+        for asset in dossier["in"] + dossier["out"]:
+            h = _prog_parse_host(asset)
+            if h and h in low_title:
+                title_asset = True
+                break
+    title_ok = len(title) >= 8 and title_asset \
+        and bool(title_hits)
+
+    raw = asset_pts + steps_pts + impact_pts \
+        + evidence_pts + fix_pts + severity_pts
+    capped = cls == "config"
+    total = min(raw, _QA_INFO_CAP) if capped \
+        else raw
+    total = max(0, min(100, total))
+    return {
+        "title": title, "title_ok": title_ok,
+        "class": cls, "host": host,
+        "scope": scope, "matched": matched,
+        "asset_pts": asset_pts, "steps": steps,
+        "steps_pts": steps_pts, "impact": impact,
+        "impact_pts": impact_pts,
+        "evidence": evidence,
+        "evidence_pts": evidence_pts, "fix": fix,
+        "fix_pts": fix_pts, "severity": severity,
+        "severity_pts": severity_pts,
+        "raw": raw, "capped": capped,
+        "total": total}
+
+
+def _qa_check_lines(res):
+    def mark(ok, partial=False):
+        return "✅" if ok else ("⚠️" if partial
+                                 else "❌")
+
+    lines = []
+    lines.append(
+        f"{mark(res['title_ok'])} العنوان: "
+        + ("يسمّي أصلاً وصنف ضعف بوضوح"
+           if res["title_ok"] else
+           "لا يسمّي أصلاً و/أو صنف ضعف بوضوح "
+           "(شرط عرض — بلا نقاط)"))
+    scope = res["scope"]
+    if scope == "in":
+        lines.append(
+            f"✅ الأصل والنطاق: «{res['host']}» "
+            "موثّق داخل النطاق بملف برنامجك "
+            f"(+{res['asset_pts']})")
+    elif scope == "out":
+        lines.append(
+            f"❌ الأصل والنطاق: «{res['host']}» "
+            "خارج النطاق حسب ملف برنامجك (+0)")
+    elif scope == "unlisted":
+        lines.append(
+            f"⚠️ الأصل والنطاق: «{res['host']}» "
+            "مسمّى لكنه غير مذكور في ملف "
+            f"البرنامج (+{res['asset_pts']})")
+    elif scope == "nodossier":
+        lines.append(
+            f"⚠️ الأصل والنطاق: «{res['host']}» "
+            "مسمّى بلا ملف برنامج للتوثيق "
+            f"(+{res['asset_pts']})")
+    else:
+        lines.append(
+            "❌ الأصل والنطاق: لا أصل مسمّى في "
+            "المسودّة (+0)")
+    st = res["steps"]
+    lines.append(
+        f"{mark(st >= 3, 1 <= st <= 2)} خطوات "
+        f"إعادة الإنتاج: {st} "
+        f"(+{res['steps_pts']})")
+    imp = res["impact"]
+    lines.append(
+        f"{mark(imp == 'full', imp == 'vague')} "
+        "الأثر: "
+        + ({"full": "مذكور بتبعاته",
+            "vague": "مذكور بغموض — سمِّ من يتضرر "
+                     "وبماذا",
+            "none": "غير مذكور"}[imp])
+        + f" (+{res['impact_pts']})")
+    lines.append(
+        f"{mark(res['evidence'])} الدليل المشار "
+        f"إليه (+{res['evidence_pts']})")
+    lines.append(
+        f"{mark(res['fix'])} إصلاح مقترح "
+        f"(+{res['fix_pts']})")
+    lines.append(
+        f"{mark(res['severity'])} درجة خطورة "
+        f"مذكورة (+{res['severity_pts']})")
+    return lines
+
+
+def reportqa_card(user_id, program_name, draft):
+    """The full QA card. Reads only: the
+    caller's dossier (when a program is named)
+    and his pattern corpus. The draft is
+    analyzed in memory and never stored."""
+    draft = draft or ""
+    if len(draft) > _QA_DRAFT_CAP:
+        return (f"❌ المسودّة أطول من الحدّ "
+                f"({_QA_DRAFT_CAP} حرفاً) — "
+                f"طولها {len(draft)} حرفاً. "
+                "اختصرها وأعد اللصق.")
+    lines_in = [ln for ln in
+                draft.replace("\r\n", "\n")
+                .replace("\r", "\n").split("\n")]
+    title, body = "", ""
+    for i, ln in enumerate(lines_in):
+        if ln.strip():
+            title = ln.strip()
+            body = "\n".join(lines_in[i + 1:])
+            break
+    if not title:
+        return ("❌ المسودّة فارغة — الصق عنوان "
+                "التقرير في أول سطر ومتنه بعده.")
+
+    dossier = None
+    lookup_name = None
+    if program_name:
+        dossier = program_get_dossier(
+            user_id, program_name)
+        lookup_name = dossier["name"] if dossier \
+            else program_name
+    res = reportqa_analyze(title, body,
+                           dossier=dossier)
+
+    lines = ["📊 مدقق جاهزية التقرير"]
+    if program_name and dossier:
+        lines.append(
+            f"البرنامج: «{dossier['name']}» — "
+            "ملفّه مستخدم لتوثيق الأصل والمقارنة")
+    elif program_name:
+        lines.append(
+            f"البرنامج: «{program_name}» — لم "
+            "أجد ملفاً بهذا الاسم بين ملفاتك، "
+            "أكملت التدقيق بدونه")
+    else:
+        lines.append(
+            "بلا برنامج محدد — توثيق الأصل "
+            "والمقارنة بالمدوّنة غير مفعّلين")
+    cls_label = _QA_CLASS_LABELS.get(
+        res["class"] or "other", "غير مصنّف")
+    lines.append(
+        f"صنف المسودّة بحسب نصّها: {cls_label}")
+    lines.append(
+        "الأصل المسمّى: "
+        + (f"«{res['host']}»" if res["host"]
+           else "غير محدد"))
+
+    if res["scope"] == "out":
+        lines.append(
+            f"\n⛔ الأصل «{res['host']}» خارج "
+            f"نطاق برنامجك حسب ملفّه (القاعدة: "
+            f"{res['matched']}) — إرسال تقرير "
+            "عنه مخاطرة بحسابك؛ لا ترسله.")
+    if res["capped"]:
+        lines.append(
+            "\n⚠️ صنف معلوماتي غالباً — هذا "
+            "النوع يُقفل عادة Informative ما لم "
+            "يُربط بأثر فعلي؛ سقّفنا الدرجة "
+            f"عند {_QA_INFO_CAP} لهذا السبب.")
+        lines.append("قبل أن ترسل، اسأل نفسك:")
+        for q in _QA_INFO_QUESTIONS:
+            lines.append(f"• {q}")
+
+    lines.append("\nقائمة الجاهزية:")
+    lines.extend(_qa_check_lines(res))
+    lines.append(
+        f"\n📊 درجة الجاهزية: {res['total']}/100")
+    lines.append(_QA_RULES_LINE)
+
+    if lookup_name:
+        corpus = patterns_get(user_id, lookup_name)
+        if corpus:
+            counts = {}
+            for row in corpus:
+                counts[row["class"]] = \
+                    counts.get(row["class"], 0) + 1
+            lines.append(
+                f"\n🧠 عقل المحكّم — من مدوّنتك "
+                f"({len(corpus)} عنواناً لصقتها "
+                "أنت):")
+            paid = "، ".join(
+                f"{_QA_CLASS_LABELS.get(k, k)} "
+                f"({v})"
+                for k, v in sorted(
+                    counts.items(),
+                    key=lambda kv: -kv[1]))
+            lines.append(
+                f"أصناف ظهرت في تقارير برنامجك "
+                f"المكشوفة: {paid}")
+            dcls = res["class"]
+            if dcls is None:
+                lines.append(
+                    "مسودّتك غير مصنّفة — لا "
+                    "مقارنة ممكنة مع المدوّنة.")
+            elif dcls in counts:
+                lines.append(
+                    f"هذا الصنف "
+                    f"({_QA_CLASS_LABELS[dcls]}) "
+                    f"دفعه برنامجك {counts[dcls]} "
+                    "مرة في مدوّنتك.")
+            else:
+                lines.append(
+                    "لا يوجد في مدوّنتك الملصوقة "
+                    "تقرير مدفوع من هذا الصنف — "
+                    "غياب الذكر ليس دليل رفض، "
+                    "لكنه إشارة حذر.")
+    lines.append("\n" + _QA_NOT_STORED_LINE)
+    return "\n".join(lines)
+
+
+# ------------------------------------------------- pattern corpus
+# The ONLY storage of this stage: disclosed
+# report titles the student collected by hand
+# from a program's public pages, classified by
+# the same taxonomy and kept per (user_id,
+# program). His study corpus — keyed by user_id
+# first, like every student table here.
+
+def patterns_rows_for(user_id):
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, program, class, title,"
+            " added_ts FROM pattern_corpus"
+            " WHERE user_id=? ORDER BY added_ts ASC,"
+            " title ASC", (user_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _patterns_canonical(user_id, program):
+    """The stored program name matching the
+    given one (case-insensitive on the stripped
+    name) across the caller's corpora and
+    dossiers, or the stripped name itself."""
+    target = (program or "").strip()
+    d = program_get_dossier(user_id, target)
+    if d:
+        return d["name"]
+    for row in patterns_rows_for(user_id):
+        if row["program"].strip().lower() == \
+                target.lower():
+            return row["program"]
+    return target
+
+
+def patterns_get(user_id, program):
+    target = (program or "").strip().lower()
+    return [r for r in patterns_rows_for(user_id)
+            if r["program"].strip().lower()
+            == target]
+
+
+def patterns_add(user_id, program, text, now=None):
+    """Classify and store pasted disclosed
+    titles. Returns a result dict; on a bad
+    program name returns {'error': message}."""
+    now = time.time() if now is None else now
+    name = _patterns_canonical(user_id, program)
+    if not (2 <= len(name) <= 60):
+        return {"error":
+                "❌ اسم البرنامج يجب أن يكون بين "
+                "حرفين و60 حرفاً."}
+    raw_lines = [ln.strip() for ln in
+                 (text or "").splitlines()
+                 if ln.strip()]
+    truncated = len(raw_lines) > \
+        _PATTERNS_LINE_CAP
+    lines = raw_lines[:_PATTERNS_LINE_CAP]
+    seen, unique = set(), []
+    for ln in lines:
+        key = ln.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(ln)
+    existing = {r["title"].lower()
+                for r in patterns_get(user_id, name)}
+    added_counts = {}
+    added = 0
+    with db() as c:
+        for title in unique:
+            if title.lower() in existing:
+                continue
+            cls = reportqa_classify(title) \
+                or "other"
+            c.execute(
+                "INSERT OR IGNORE INTO"
+                " pattern_corpus (user_id, program,"
+                " class, title, added_ts) VALUES"
+                " (?,?,?,?,?)",
+                (user_id, name, cls, title, now))
+            added += 1
+            added_counts[cls] = \
+                added_counts.get(cls, 0) + 1
+    total = len(patterns_get(user_id, name))
+    return {"name": name, "added": added,
+            "duplicates": len(unique) - added,
+            "processed": len(lines),
+            "truncated": truncated,
+            "added_counts": added_counts,
+            "total": total}
+
+
+def patterns_remove(user_id, program):
+    rows = patterns_get(user_id, program)
+    if not rows:
+        return 0
+    with db() as c:
+        c.execute(
+            "DELETE FROM pattern_corpus WHERE"
+            " user_id=? AND program=?",
+            (user_id, rows[0]["program"]))
+    return len(rows)
+
+
+def _patterns_counts_line(counts):
+    return "، ".join(
+        f"{_QA_CLASS_LABELS.get(k, k)} ({v})"
+        for k, v in sorted(
+            counts.items(), key=lambda kv: -kv[1]))
+
+
+def patterns_add_card(user_id, program, text,
+                      now=None):
+    res = patterns_add(user_id, program, text,
+                       now=now)
+    if "error" in res:
+        return res["error"]
+    lines = [f"🧠 مدوّنة أنماط «{res['name']}»"]
+    lines.append(
+        f"عولج {res['processed']} عنواناً: "
+        f"أُضيف {res['added']} جديداً، وتخطّيت "
+        f"{res['duplicates']} مكرّراً.")
+    if res["truncated"]:
+        lines.append(
+            f"تنبيه: اللصقة تجاوزت حدّ "
+            f"{_PATTERNS_LINE_CAP} عنواناً — "
+            "عولج أولها فقط؛ الصق الباقي في لصقة "
+            "ثانية.")
+    if res["added_counts"]:
+        lines.append(
+            "تصنيف الجديد: "
+            + _patterns_counts_line(
+                res["added_counts"]))
+    counts = {}
+    for row in patterns_get(user_id, res["name"]):
+        counts[row["class"]] = \
+            counts.get(row["class"], 0) + 1
+    lines.append(
+        f"المدوّنة الآن: {res['total']} عنواناً"
+        + ((" — " + _patterns_counts_line(counts))
+           if counts else ""))
+    lines.append(
+        "يقارن مدقق الجاهزية (/reportqa) صنف "
+        "مسودّتك بهذه المدوّنة حين تسمّي "
+        "البرنامج نفسه.")
+    return "\n".join(lines)
+
+
+def patterns_list_card(user_id):
+    rows = patterns_rows_for(user_id)
+    lines = ["🧠 مدوّنات أنماطك"]
+    if not rows:
+        lines.append(
+            "لا مدوّنات بعد. ابنِ أول مدوّنة بـ "
+            "/patterns: الصق عناوين تقارير "
+            "برنامجك المكشوفة التي جمعتها بيدك.")
+        return "\n".join(lines)
+    programs = {}
+    for row in rows:
+        programs.setdefault(row["program"], {})
+        counts = programs[row["program"]]
+        counts[row["class"]] = \
+            counts.get(row["class"], 0) + 1
+    for name in programs:
+        counts = programs[name]
+        total = sum(counts.values())
+        lines.append(
+            f"\n• «{name}» — {total} عنواناً: "
+            + _patterns_counts_line(counts))
+    lines.append(
+        "\nلحذف مدوّنة: /patternsremove اسم "
+        "البرنامج.")
+    return "\n".join(lines)
+
+
+def patterns_remove_card(user_id, program):
+    n = patterns_remove(user_id, program)
+    if not n:
+        return (f"❌ ليس لديك مدوّنة أنماط باسم "
+                f"«{(program or '').strip()}». "
+                "مدوّناتك في /patternslist.")
+    return (f"🧠 حُذفت مدوّنة أنماط "
+            f"«{(program or '').strip()}» "
+            f"({n} عنواناً) من مدوّناتك.")
+
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user = msg.get("from", {})
@@ -24243,6 +25049,68 @@ def handle_message(msg):
     if text.startswith("/shield"):
         send(chat_id, shield_list_card(user.get("id")),
              MAIN_KB)
+        return
+    if text.startswith("/reportqa"):
+        arg = text[len("/reportqa"):].strip()
+        if "\n" in arg:
+            first, rest = arg.split("\n", 1)
+            prog = first.strip()
+            if prog in ("تخطي", "-", "skip"):
+                prog = None
+            if rest.strip():
+                send_long(chat_id, reportqa_card(
+                    user.get("id"), prog, rest),
+                    MAIN_KB)
+                return
+            arg = prog or ""
+        if arg:
+            STATE[chat_id] = {
+                "step": "reportqa_await_draft",
+                "program": arg}
+            send(chat_id,
+                 _reportqa_draft_prompt(arg))
+        else:
+            STATE[chat_id] = {
+                "step": "reportqa_await_program"}
+            send(chat_id, REPORTQA_PROMPT)
+        return
+    if text.startswith("/patternslist"):
+        send(chat_id, patterns_list_card(
+            user.get("id")), MAIN_KB)
+        return
+    if text.startswith("/patternsremove"):
+        arg = text[len("/patternsremove"):].strip()
+        if arg:
+            send(chat_id, patterns_remove_card(
+                user.get("id"), arg), MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "patternsremove_await_name"}
+            send(chat_id,
+                 "🧠 حذف مدوّنة أنماط: أرسل اسم "
+                 "البرنامج كما حفظته، وستُحذف "
+                 "مدوّنته من مدوّناتك.")
+        return
+    if text.startswith("/patterns"):
+        arg = text[len("/patterns"):].strip()
+        if "\n" in arg:
+            first, rest = arg.split("\n", 1)
+            if rest.strip():
+                send_long(chat_id, patterns_add_card(
+                    user.get("id"), first.strip(),
+                    rest), MAIN_KB)
+                return
+            arg = first.strip()
+        if arg:
+            STATE[chat_id] = {
+                "step": "patterns_await_titles",
+                "program": arg}
+            send(chat_id,
+                 _patterns_titles_prompt(arg))
+        else:
+            STATE[chat_id] = {
+                "step": "patterns_await_program"}
+            send(chat_id, PATTERNS_PROMPT)
         return
     if text.startswith("/report"):
         arg = text[len("/report"):].strip()
@@ -25259,6 +26127,60 @@ def handle_message(msg):
                  f"❌ «{text.strip()}» ليس من "
                  "ملفاتك.", MAIN_KB)
         return
+    if state and state["step"] == \
+            "reportqa_await_program":
+        prog = text.strip()
+        if prog in ("تخطي", "-", "skip"):
+            prog = None
+        STATE[chat_id] = {
+            "step": "reportqa_await_draft",
+            "program": prog}
+        send(chat_id, _reportqa_draft_prompt(prog))
+        return
+    if state and state["step"] == \
+            "reportqa_await_draft":
+        if len(text) > _QA_DRAFT_CAP:
+            send(chat_id,
+                 f"❌ المسودّة أطول من الحدّ "
+                 f"({_QA_DRAFT_CAP} حرفاً) — "
+                 f"طولها {len(text)} حرفاً. "
+                 "اختصرها وأعد اللصق، أو أرسل "
+                 "/start للإلغاء.")
+            return
+        prog = state.get("program")
+        STATE.pop(chat_id, None)
+        try:
+            card = reportqa_card(
+                user.get("id"), prog, text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التدقيق: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "patterns_await_program":
+        STATE[chat_id] = {
+            "step": "patterns_await_titles",
+            "program": text.strip()}
+        send(chat_id,
+             _patterns_titles_prompt(text.strip()))
+        return
+    if state and state["step"] == \
+            "patterns_await_titles":
+        prog = state.get("program") or ""
+        STATE.pop(chat_id, None)
+        try:
+            card = patterns_add_card(
+                user.get("id"), prog, text)
+        except Exception as exc:
+            card = f"❌ تعذّر حفظ المدوّنة: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "patternsremove_await_name":
+        STATE.pop(chat_id, None)
+        send(chat_id, patterns_remove_card(
+            user.get("id"), text), MAIN_KB)
+        return
     if state and state["step"] == "forecast_await_domain":
         STATE.pop(chat_id, None)
         send(chat_id, "🔎 جارٍ جمع المواعيد الحقيقية: "
@@ -25900,6 +26822,14 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "program_await_name"}
         send(chat_id, PROGRAM_PROMPT)
+    elif data == "reportqa_card":
+        STATE[chat_id] = {
+            "step": "reportqa_await_program"}
+        send(chat_id, REPORTQA_PROMPT)
+    elif data == "patterns_card":
+        STATE[chat_id] = {
+            "step": "patterns_await_program"}
+        send(chat_id, PATTERNS_PROMPT)
     elif data == "shield_card":
         send(chat_id, shield_list_card(user.get("id")),
              MAIN_KB)
