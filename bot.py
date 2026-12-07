@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.74"
+BOT_VERSION = "v12.75"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1050,6 +1050,31 @@ CATALOG_NOTE = (
     "يُذكَر كملاحظة قراءة. وبطاقة فورية لا "
     "يُخزَّن منها شيء، والبوت لا يتصل "
     "بالهدف نفسه أبداً. "
+    "(69) نبض الأسطول — الشقيق الأقوى "
+    "لفحوص الحياة وDNS لمضيف واحد: أسطول "
+    "أصول كامل (من ملف برنامج الطالب: جذوره "
+    "داخل النطاق وأسماء تعداد شهاداته "
+    "المحفوظة من خريطته وتوأمه، أو قائمة "
+    "مضيفين يدوية — حتى 3 أساطيل و30 أصلاً "
+    "لكل أسطول) يُقاس نبضه مرة واحدة خطَّ "
+    "أساس: حيّ أو خابٍ من زيارة HTTPS مهذّبة "
+    "واحدة، وإجابات DNS العامة (مجموعتا A "
+    "وAAAA عبر DoH)، ثم يُعاد النبض كسولاً "
+    "كل 24 ساعة ولا يُنبَّه الطالب إلا عند "
+    "تغيّر فعلي: أصل خبا، أو أصل عاد، أو "
+    "إجابات DNS تحرّكت (ترحيل أو اسم منسيّ "
+    "استُولي عليه أو إيقاف). صدق خط الأساس "
+    "منضبط كالرادارين: اللقطة الأولى أساس "
+    "لا تغيّر أبداً، والأصل الذي لا ينتج "
+    "فحصُه أي مشاهدة على الساقين معاً بلا "
+    "خط أساس يُبنى عند أول نجاح لاحق بصمت، "
+    "وإخفاق النقل حكمُ خفوت فقط لأصل شوهد "
+    "نبضه من قبل — لغير المشهود لا يثبت "
+    "شيئاً ويبقى غير مقيس، والساق الفاشلة "
+    "عند الفحص تُسمّى في بطاقة الفحص اليدوي "
+    "وتترك المحفوظ كما هو بلا حكم من غياب. "
+    "والقوائم من التخزين وحده، وبيانات كل "
+    "طالب له وحده. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -1160,6 +1185,19 @@ _PG_DDL = (
            stack_json TEXT,
            stack_ts DOUBLE PRECISION,
            PRIMARY KEY (user_id, watch, asset))""",
+    """CREATE TABLE IF NOT EXISTS fleets(
+           user_id BIGINT, name TEXT, source TEXT,
+           created_ts DOUBLE PRECISION,
+           last_check_ts DOUBLE PRECISION,
+           PRIMARY KEY (user_id, name))""",
+    """CREATE TABLE IF NOT EXISTS fleet_assets(
+           user_id BIGINT, fleet TEXT, asset TEXT,
+           has_baseline INTEGER DEFAULT 0,
+           alive INTEGER, status INTEGER,
+           fail_class TEXT, a_json TEXT,
+           aaaa_json TEXT,
+           check_ts DOUBLE PRECISION,
+           PRIMARY KEY (user_id, fleet, asset))""",
     """CREATE TABLE IF NOT EXISTS honor_results(
            id TEXT PRIMARY KEY, user_id BIGINT,
            program TEXT, outcome TEXT,
@@ -1448,6 +1486,24 @@ def _db_sqlite():
                baseline_ok INTEGER DEFAULT 0,
                stack_json TEXT, stack_ts REAL,
                PRIMARY KEY (user_id, watch, asset))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS fleets(
+               user_id INTEGER, name TEXT,
+               source TEXT, created_ts REAL,
+               last_check_ts REAL,
+               PRIMARY KEY (user_id, name))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS fleet_assets(
+               user_id INTEGER, fleet TEXT,
+               asset TEXT,
+               has_baseline INTEGER DEFAULT 0,
+               alive INTEGER, status INTEGER,
+               fail_class TEXT, a_json TEXT,
+               aaaa_json TEXT, check_ts REAL,
+               PRIMARY KEY (user_id, fleet,
+               asset))"""
     )
     conn.execute(
         """CREATE TABLE IF NOT EXISTS honor_results(
@@ -2673,6 +2729,7 @@ MAIN_KB = kb([
     [("🗂️ ملف البرنامج", "program_card"),
      ("👥 توأم الهدف", "twin_card")],
     [("🔭 رادار تغيير التكنولوجيا", "techwatch_card")],
+    [("💓 نبض الأسطول", "fleet_card")],
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
@@ -29930,6 +29987,889 @@ def techwatch_lazy_tick(now=None):
 
 
 
+# ---------------------------------------------------------------- v12.75
+# «نبض الأسطول» (bot v12.75): the stronger
+# sibling of the single-host liveness/DNS checks
+# (httpx/dnsx class) — instead of one host's
+# pulse taken once, a whole FLEET's pulse kept
+# over time. A student registers a fleet (a
+# program's assets from his own dossier map /
+# twin census, or a manual host list); the bot
+# baselines each asset's liveness (one polite
+# HTTPS GET via the /tech fetcher discipline)
+# and its public DNS answers (DoH A + AAAA
+# answer SETS), re-checks lazily on the
+# radar/techwatch pattern, and alerts ONLY when
+# the pulse changes: an asset went dark, an
+# asset came back, or its DNS answers moved (a
+# migration, a forgotten name taken over, a
+# decommission).
+# Baseline honesty (the v12.60/v12.65 doctrine,
+# test-asserted):
+# * A first snapshot is a baseline, never a
+#   change; a late-built baseline is declared
+#   as built, never reported as a change.
+# * An asset whose baseline probe produces NO
+#   observation on either leg has NO baseline;
+#   one leg answering is a PARTIAL baseline,
+#   declared per asset — and completing a
+#   partial baseline later is silent, never an
+#   alert.
+# * A transport failure is a DOWN observation
+#   only for an asset whose liveness was
+#   observed before; for a never-observed asset
+#   a failed GET proves nothing (our own egress
+#   may be at fault) and stays unobserved.
+# * A leg that fails at check time leaves the
+#   stored state untouched and is named in the
+#   manual card — no verdict from missing data.
+# Storage is two new tables on the same adapter
+# (fleets / fleet_assets). Access: a student
+# sees only his own fleets — every query is
+# keyed by the caller's user_id.
+
+_FL_MAX_FLEETS = 3
+_FL_MAX_ASSETS = 30
+_FL_ALERT_CAP = 30
+_FL_SET_CAP = 4
+_FL_INTERVAL_H = _WATCH_DEFAULT_INTERVAL_H
+
+_FL_HONEST_LINE = (
+    "نبض الأسطول يقيس الحياة من الخارج فقط: "
+    "زيارة HTTPS مهذّبة واحدة وإجابات DNS "
+    "العامة لكل أصل — لا يفحص ولا يخترق؛ خفوت "
+    "أصل أو عودة نبضه أو تحرّك إجابات DNS "
+    "إشارة تستحق فهمك اليدوي داخل قواعد "
+    "برنامجك.")
+
+_FL_SOURCE_LABELS = {
+    "dossier": "ملف البرنامج",
+    "manual": "قائمة يدوية"}
+
+FLEET_PROMPT = (
+    "💓 نبض الأسطول: سجّل أسطول أصول (برنامجاً "
+    "أو قائمة مضيفين)، وسآخذ نبض كل أصل الآن — "
+    "حيّ أو خابٍ من زيارة HTTPS مهذّبة واحدة، "
+    "وإجابات DNS العامة (A وAAAA) — ثم أعيد "
+    "النبض دورياً ولا أُنبّهك إلا عند تغيّر "
+    "فعلي: أصل خبا، أو أصل عاد، أو إجابات DNS "
+    "تحرّكت (ترحيل، أو اسم منسيّ استُولي "
+    "عليه، أو إيقاف خدمة).\n"
+    "الصيغتان:\n"
+    "١) اسم برنامج له ملف عندك (/program) "
+    "وحده في رسالتك — تُؤخذ جذوره داخل النطاق "
+    "وأسماء تعداد شهاداته المحفوظة (من خريطة "
+    "الملف وتوأم الهدف إن وُجد) أصولاً.\n"
+    "٢) أو: السطر الأول اسم من عندك للأسطول، "
+    "ثم مضيف واحد في كل سطر (أو مفصولة "
+    "بفواصل).\n"
+    "مثال:\n"
+    "أسطولي\n"
+    "example.com\n"
+    "example.org\n"
+    f"الحدود: {_FL_MAX_FLEETS} أساطيل لكل "
+    f"طالب، و{_FL_MAX_ASSETS} أصلاً لكل "
+    "أسطول.\n"
+    + _FL_HONEST_LINE)
+
+FLEETCHECK_PROMPT = (
+    "💓 فحص نبض فوري: أرسل اسم الأسطول كما "
+    "سجّلته، وسأعيد أخذ نبض أصوله الآن وأقارنه "
+    "بخطوط أساسها — التغيّر وحده يُبلَّغ، "
+    "والصمت في الفحص التلقائي يعني لا تغيير.")
+
+FLEETREMOVE_PROMPT = (
+    "💓 إزالة أسطول من نبض الأسطول: أرسل اسم "
+    "الأسطول كما سجّلته بالضبط، وسيُحذف مع "
+    "أصوله ونبضه المحفوظ.")
+
+
+def _fl_norm_answers(values):
+    """A DoH answer list -> the stored answer
+    SET: stripped, dot-trimmed, lowercased,
+    deduplicated, sorted. The resolver's answer
+    is compared as a set — order and duplicates
+    in the wire answer are not drift."""
+    out = set()
+    for v in values or []:
+        s = str(v).strip().rstrip(".").lower()
+        if s:
+            out.add(s)
+    return sorted(out)
+
+
+def _fl_probe(asset, tech_fetch, doh_query):
+    """One pulse probe of one asset: the polite
+    GET (answered + HTTP status, or a transport
+    failure class) and the two DoH answer sets
+    (None per type when that query itself
+    failed). Pure measurement — no state is
+    read or written here."""
+    answered, status, fail = False, None, None
+    try:
+        fetched = tech_fetch(f"https://{asset}")
+        answered = True
+        status = fetched.get("status")
+    except Exception as exc:
+        fail = type(exc).__name__
+    try:
+        a_raw = doh_query(asset, "A")
+    except Exception:
+        a_raw = None
+    try:
+        aaaa_raw = doh_query(asset, "AAAA")
+    except Exception:
+        aaaa_raw = None
+    return {
+        "answered": answered, "status": status,
+        "fail": fail,
+        "a": None if a_raw is None else
+        _fl_norm_answers(a_raw),
+        "aaaa": None if aaaa_raw is None else
+        _fl_norm_answers(aaaa_raw)}
+
+
+def _fl_observation(row, probe):
+    """Merge a fresh probe with the stored row
+    (None / a fresh row for a first sight) into
+    the new observation {alive, status, fail,
+    a, aaaa, observed}. A transport failure is
+    a DOWN observation ONLY when a liveness
+    state was observed before — otherwise it
+    proves nothing and the leg stays
+    unobserved. DNS types the resolver failed
+    stay unobserved (None)."""
+    if probe["answered"]:
+        alive, status, fail = 1, probe["status"], None
+    elif row is not None and \
+            row.get("alive") is not None:
+        alive, status, fail = 0, None, probe["fail"]
+    else:
+        alive, status, fail = None, None, None
+    observed = (alive is not None
+                or probe["a"] is not None
+                or probe["aaaa"] is not None)
+    return {"alive": alive, "status": status,
+            "fail": fail, "a": probe["a"],
+            "aaaa": probe["aaaa"],
+            "observed": observed}
+
+
+def fleet_diff(old, new):
+    """The pulse change set between two stored
+    states {alive, status, a, aaaa}: went-dark,
+    came-alive, DNS answer-set moves (per type,
+    only where BOTH sides were actually
+    observed — an unobserved type never
+    diffs). Pure function, no network."""
+    changes = []
+    if old.get("alive") == 1 and \
+            new.get("alive") == 0:
+        changes.append({"kind": "dark",
+                        "old_status":
+                        old.get("status")})
+    elif old.get("alive") == 0 and \
+            new.get("alive") == 1:
+        changes.append({"kind": "alive",
+                        "status": new.get("status")})
+    types = []
+    for t in ("a", "aaaa"):
+        o, n = old.get(t), new.get(t)
+        if o is not None and n is not None \
+                and o != n:
+            types.append(t)
+    if types:
+        changes.append({
+            "kind": "dns", "types": types,
+            "old": {t: old[t] for t in types},
+            "new": {t: new[t] for t in types}})
+    return changes
+
+
+def fleet_fleets_for(user_id):
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, name, source, created_ts,"
+            " last_check_ts FROM fleets"
+            " WHERE user_id=? ORDER BY created_ts ASC",
+            (user_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def fleet_get_fleet(user_id, name):
+    """The caller's own fleet by name (matched
+    case-insensitively on the stripped name), or
+    None. Another user's fleet is invisible —
+    the query is keyed by user_id first."""
+    target = (name or "").strip().lower()
+    for f in fleet_fleets_for(user_id):
+        if f["name"].strip().lower() == target:
+            return f
+    return None
+
+
+def fleet_assets_for(user_id, fleet):
+    with db() as c:
+        rows = c.execute(
+            "SELECT asset, has_baseline, alive,"
+            " status, fail_class, a_json, aaaa_json,"
+            " check_ts FROM fleet_assets"
+            " WHERE user_id=? AND fleet=?"
+            " ORDER BY asset ASC",
+            (user_id, fleet)).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        for key, col in (("a", "a_json"),
+                         ("aaaa", "aaaa_json")):
+            try:
+                val = json.loads(d.pop(col)
+                                 or "null")
+            except Exception:
+                val = None
+            d[key] = val if isinstance(
+                val, list) else None
+        out.append(d)
+    return out
+
+
+def _fl_store_asset(user_id, fleet, asset, state,
+                    now):
+    with db() as c:
+        c.execute(
+            "UPDATE fleet_assets SET"
+            " has_baseline=?, alive=?, status=?,"
+            " fail_class=?, a_json=?, aaaa_json=?,"
+            " check_ts=? WHERE user_id=?"
+            " AND fleet=? AND asset=?",
+            (1 if state["has_baseline"] else 0,
+             state["alive"], state["status"],
+             state["fail"],
+             None if state["a"] is None else
+             json.dumps(state["a"],
+                        ensure_ascii=False),
+             None if state["aaaa"] is None else
+             json.dumps(state["aaaa"],
+                        ensure_ascii=False),
+             float(now), user_id, fleet, asset))
+
+
+def _fl_merged_state(row, obs):
+    """The state to store after a check of an
+    asset WITH a baseline: legs the fresh probe
+    observed replace the stored ones; legs it
+    did not observe keep the stored values —
+    missing data never erases a measurement."""
+    state = {"has_baseline": True,
+             "alive": row["alive"],
+             "status": row["status"],
+             "fail": row["fail_class"],
+             "a": row["a"], "aaaa": row["aaaa"]}
+    if obs["alive"] is not None:
+        state["alive"] = obs["alive"]
+        state["status"] = obs["status"]
+        state["fail"] = obs["fail"]
+    if obs["a"] is not None:
+        state["a"] = obs["a"]
+    if obs["aaaa"] is not None:
+        state["aaaa"] = obs["aaaa"]
+    return state
+
+
+def fleet_parse_registration(text):
+    """(name, [hosts]) from the registration
+    message: the first non-empty line is the
+    fleet name; the rest are hosts, one per
+    line or comma/space separated. An EMPTY
+    host list is meaningful — program mode,
+    where the name must match one of the
+    caller's dossiers — and is not an error
+    here. Raises ValueError with an Arabic
+    reason on any defect."""
+    lines = [ln.strip() for ln in
+             (text or "").splitlines() if ln.strip()]
+    if not lines:
+        raise ValueError(
+            "أرسل اسم الأسطول في السطر الأول.")
+    name = lines[0]
+    if not (2 <= len(name) <= 60):
+        raise ValueError(
+            "اسم الأسطول يجب أن يكون بين حرفين "
+            "و60 حرفاً.")
+    tokens = []
+    for ln in lines[1:]:
+        tokens.extend(t.strip() for t in
+                      re.split(r"[,\s]+", ln)
+                      if t.strip())
+    if len(tokens) > _FL_MAX_ASSETS:
+        raise ValueError(
+            f"عدد الأصول {len(tokens)} يتجاوز "
+            f"الحدّ ({_FL_MAX_ASSETS} لكل أسطول).")
+    hosts = []
+    for tok in tokens:
+        raw = tok
+        if raw.startswith(("http://", "https://")):
+            raw = urllib.parse.urlparse(raw).hostname \
+                or ""
+        raw = raw.split("/")[0].rstrip(".").lower()
+        try:
+            host = validate_host(raw)
+        except ValueError:
+            raise ValueError(
+                f"«{tok}» ليس اسم مضيف صالحاً — "
+                "أرسل مضيفين مثل example.com.")
+        if host not in hosts:
+            hosts.append(host)
+    return name, hosts
+
+
+def _fl_program_assets(user_id, dossier):
+    """The fleet's assets in program mode: the
+    dossier's in-scope roots, then every stored
+    CT name from the dossier's asset map and
+    the same-name twin's CT leg — deduplicated,
+    validated, roots first then names sorted.
+    Failed census entries contribute nothing
+    (they hold no names)."""
+    roots = _prog_roots_of(dossier["in"])
+    names = set()
+    map_roots = ((dossier.get("map") or {})
+                 .get("roots") or {})
+    for root in roots:
+        info = map_roots.get(root) or {}
+        if info.get("failed"):
+            continue
+        for nm in info.get("names") or []:
+            names.add(nm)
+    twin = twin_get(user_id, dossier["name"])
+    if twin and twin.get("current"):
+        for _root, legs in (
+                (twin["current"].get("roots")
+                 or {}).items()):
+            leg = (legs or {}).get("ct") or {}
+            if leg.get("ok"):
+                for nm in leg.get("names") or []:
+                    names.add(nm)
+    assets = []
+    for cand in list(roots) + sorted(names):
+        cand = (cand or "").strip().lower() \
+            .rstrip(".")
+        if not cand or cand in assets:
+            continue
+        try:
+            validate_host(cand)
+        except ValueError:
+            continue
+        assets.append(cand)
+    return assets
+
+
+def _fl_dns_summary(a, aaaa):
+    parts = []
+    if a is not None:
+        parts.append(f"A: {len(a)}")
+    if aaaa is not None:
+        parts.append(f"AAAA: {len(aaaa)}")
+    return "، ".join(parts)
+
+
+def _fl_baseline_line(asset, state):
+    """The registration-card line for one asset's
+    fresh baseline: full, partial (named leg),
+    or none — never dressed."""
+    live = state["alive"] is not None
+    dns = state["a"] is not None or \
+        state["aaaa"] is not None
+    if not state["has_baseline"]:
+        return (f"• {asset} — بلا خط أساس: تعذّرت "
+                "الزيارة وإجابات DNS معاً الآن — "
+                "سيُبنى عند أول فحص ناجح.")
+    if live and dns:
+        return (f"• {asset} — خط الأساس: حيّ "
+                f"(HTTP {state['status']}) • "
+                "إجابات DNS: "
+                + _fl_dns_summary(state["a"],
+                                  state["aaaa"]))
+    if live:
+        return (f"• {asset} — خط أساس جزئي: حيّ "
+                f"(HTTP {state['status']}) — "
+                "تعذّرت إجابات DNS الآن.")
+    return (f"• {asset} — خط أساس جزئي: إجابات "
+            "DNS مسجّلة ("
+            + _fl_dns_summary(state["a"],
+                              state["aaaa"])
+            + ") — تعذّرت الزيارة الآن.")
+
+
+def fleet_register_card(user_id, text,
+                        tech_fetch=None, doh_query=None,
+                        now=None):
+    """Validate, bound, register, and take the
+    baseline pulse of every asset immediately.
+    Program mode (no hosts in the message): the
+    name must match one of the caller's
+    dossiers; the assets are its in-scope roots
+    plus the stored CT names of its map/twin.
+    An asset whose probe observes nothing is
+    registered WITHOUT a baseline — named as
+    such — and its baseline is built at the
+    first successful check, never faked here."""
+    if tech_fetch is None:
+        tech_fetch = _tech_fetch
+    if doh_query is None:
+        doh_query = _doh_query
+    now = time.time() if now is None else now
+    try:
+        name, hosts = fleet_parse_registration(
+            text)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    if fleet_get_fleet(user_id, name):
+        return (f"💓 أسطول «{name}» مسجّل في نبض "
+                "الأسطول أصلاً. قائمتك في "
+                "/fleetlist، ولفحص فوري: "
+                "/fleetcheck.")
+    mine = fleet_fleets_for(user_id)
+    if len(mine) >= _FL_MAX_FLEETS:
+        return (f"❌ بلغت حدّ النبض "
+                f"({_FL_MAX_FLEETS} أساطيل). "
+                "قائمتك في /fleetlist — أزل أسطولاً "
+                "بـ /fleetremove أولاً إن أردت "
+                "التبديل.")
+    skipped = []
+    if hosts:
+        source = "manual"
+        assets = hosts
+    else:
+        dossier = program_get_dossier(user_id, name)
+        if not dossier:
+            return (
+                f"❌ «{name}» ليس اسم ملف برنامج "
+                "عندك، ولم تُرسل قائمة مضيفين. "
+                "إما أنشئ ملف البرنامج أولاً بـ "
+                "/program ثم سجّل باسمه، أو أرسل "
+                "الاسم في سطر ثم المضيفين تحته "
+                "سطراً لكل مضيف.")
+        name = dossier["name"]
+        all_assets = _fl_program_assets(
+            user_id, dossier)
+        assets = all_assets[:_FL_MAX_ASSETS]
+        skipped = all_assets[_FL_MAX_ASSETS:]
+        if not assets:
+            return (
+                f"❌ ملف برنامج «{name}» بلا جذور "
+                "داخل النطاق ولا أسماء تعداد "
+                "محفوظة يمكن أخذ نبضها — لا أسطول "
+                "بلا أصول. حدّث ملف برنامجك أولاً "
+                "بـ /program.")
+        source = "dossier"
+    with db() as c:
+        c.execute(
+            "INSERT INTO fleets"
+            " (user_id, name, source, created_ts,"
+            " last_check_ts) VALUES (?,?,?,?,?)",
+            (user_id, name, source, now, None))
+        for asset in assets:
+            c.execute(
+                "INSERT INTO fleet_assets"
+                " (user_id, fleet, asset,"
+                " has_baseline) VALUES (?,?,?,?)",
+                (user_id, name, asset, 0))
+    lines = [f"💓 سُجّل أسطول «{name}» في نبض "
+             "الأسطول.",
+             f"المصدر: "
+             f"{_FL_SOURCE_LABELS[source]} — "
+             f"{len(assets)} أصلاً."]
+    any_ok = False
+    fresh = {a["asset"]: a for a in
+             fleet_assets_for(user_id, name)}
+    for asset in assets:
+        probe = _fl_probe(asset, tech_fetch,
+                          doh_query)
+        obs = _fl_observation(fresh[asset], probe)
+        state = {"has_baseline": obs["observed"],
+                 "alive": obs["alive"],
+                 "status": obs["status"],
+                 "fail": obs["fail"],
+                 "a": obs["a"], "aaaa": obs["aaaa"]}
+        if obs["observed"]:
+            _fl_store_asset(user_id, name, asset,
+                            state, now)
+            any_ok = True
+        lines.append(_fl_baseline_line(asset,
+                                       state))
+    if skipped:
+        shown = "، ".join(skipped[:10])
+        extra = len(skipped) - 10
+        if extra > 0:
+            shown += f"…و{extra} اسماً آخر"
+        lines.append(
+            "⚠️ أصول فوق حدّ الأسطول "
+            f"({_FL_MAX_ASSETS}) لم تُسجَّل: "
+            + shown + ".")
+    if any_ok:
+        with db() as c:
+            c.execute(
+                "UPDATE fleets SET last_check_ts=?"
+                " WHERE user_id=? AND name=?",
+                (now, user_id, name))
+    lines.append(
+        "هذه لقطة أساس: لا «تغيّر» قبلها، وكل "
+        "فحص لاحق يُقارن بها.")
+    lines.append(
+        "الفحص التلقائي يجري عند نشاط الخدمة "
+        f"كل {int(_FL_INTERVAL_H)} ساعة "
+        "تقريباً؛ والفحص اليدوي بـ /fleetcheck "
+        "فوري دائماً. وأي تغيّر حقيقي يجده "
+        "الفحص التلقائي يصلك تنبيهاً هنا — "
+        "الصمت يعني لا تغيير.")
+    lines.append(_FL_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def fleet_run_check(user_id, fleet,
+                    tech_fetch=None, doh_query=None,
+                    now=None):
+    """One pulse check of one of the caller's
+    fleets: re-probe every asset, diff against
+    the stored baseline, and store the new
+    state on observation. An asset with no
+    baseline yet builds it from this probe (its
+    pulse is a baseline, NOT a change); a
+    partial baseline's missing leg completes
+    silently the same way. An asset the probe
+    could not observe at all keeps its stored
+    state untouched and is reported by name.
+    Returns {fleet, changes, failed,
+    baseline_built, checked}."""
+    if tech_fetch is None:
+        tech_fetch = _tech_fetch
+    if doh_query is None:
+        doh_query = _doh_query
+    now = time.time() if now is None else now
+    name = fleet["name"]
+    changes, failed, built, checked = {}, [], [], []
+    for row in fleet_assets_for(user_id, name):
+        asset = row["asset"]
+        probe = _fl_probe(asset, tech_fetch,
+                          doh_query)
+        obs = _fl_observation(row, probe)
+        if not row["has_baseline"]:
+            if obs["observed"]:
+                _fl_store_asset(
+                    user_id, name, asset,
+                    {"has_baseline": True,
+                     "alive": obs["alive"],
+                     "status": obs["status"],
+                     "fail": obs["fail"],
+                     "a": obs["a"],
+                     "aaaa": obs["aaaa"]}, now)
+                built.append(asset)
+                checked.append(asset)
+            else:
+                failed.append(asset)
+            continue
+        if not obs["observed"]:
+            failed.append(asset)
+            continue
+        old = {"alive": row["alive"],
+               "status": row["status"],
+               "a": row["a"], "aaaa": row["aaaa"]}
+        state = _fl_merged_state(row, obs)
+        new = {"alive": state["alive"],
+               "status": state["status"],
+               "a": state["a"],
+               "aaaa": state["aaaa"]}
+        diffs = fleet_diff(old, new)
+        _fl_store_asset(user_id, name, asset,
+                        state, now)
+        checked.append(asset)
+        if diffs:
+            changes[asset] = diffs
+    if checked:
+        with db() as c:
+            c.execute(
+                "UPDATE fleets SET last_check_ts=?"
+                " WHERE user_id=? AND name=?",
+                (now, user_id, name))
+    return {"fleet": name, "changes": changes,
+            "failed": failed,
+            "baseline_built": built,
+            "checked": checked}
+
+
+def _fl_set_text(values):
+    shown = "، ".join(values[:_FL_SET_CAP])
+    extra = len(values) - _FL_SET_CAP
+    if extra > 0:
+        shown += f"…و{extra} أخرى"
+    return shown or "—"
+
+
+def _fl_change_lines(asset, diffs):
+    lines = []
+    for d in diffs:
+        if d["kind"] == "dark":
+            lines.append(
+                f"🔴 {asset} خبا — كان يجيب "
+                f"(HTTP {d['old_status']}) والآن "
+                "لا يجيب.")
+        elif d["kind"] == "alive":
+            lines.append(
+                f"🟢 {asset} عاد — صار يجيب "
+                f"(HTTP {d['status']}).")
+        elif d["kind"] == "dns":
+            lines.append(
+                f"🔀 {asset} تغيّرت إجابات DNS:")
+            for t in d["types"]:
+                label = "A" if t == "a" else "AAAA"
+                lines.append(
+                    f"  {label}: كانت "
+                    f"{_fl_set_text(d['old'][t])} "
+                    f"فصارت "
+                    f"{_fl_set_text(d['new'][t])}")
+    return lines
+
+
+def fleet_changes_card(name, changes, alert=False):
+    """The change listing shared by the lazy
+    alert and the manual check card: per-asset
+    went-dark / came-alive / DNS-moved lines,
+    the detail list capped with the overflow
+    counted."""
+    head = ("💓 تنبيه نبض الأسطول"
+            if alert else "💓 فحص نبض الأسطول")
+    lines = [f"{head} — أسطول «{name}»",
+             f"تغيّرات نبض في {len(changes)} "
+             "أصلاً:"]
+    blocks = {a: _fl_change_lines(a, changes[a])
+              for a in changes}
+    shown = 0
+    for asset in sorted(changes):
+        room = _FL_ALERT_CAP - shown
+        if room <= 0:
+            break
+        for ln in blocks[asset][:room]:
+            lines.append(ln)
+            shown += 1
+    extra = sum(len(b) for b in
+                blocks.values()) - shown
+    if extra > 0:
+        lines.append(
+            f"…و{extra} سطر تغيّر آخر فوق حدّ "
+            "العرض — الحالات الجديدة محفوظة "
+            "وستُقارَن بها الفحوص القادمة.")
+    lines.append("\n" + _FL_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def fleet_check_card(user_id, name,
+                     tech_fetch=None, doh_query=None,
+                     now=None):
+    """The /fleetcheck card for ONE of the
+    caller's fleets: the changes card when a
+    pulse moved, else an honest «لا تغيير» —
+    with baselines built and failures named in
+    both cases."""
+    fleet = fleet_get_fleet(user_id, name)
+    if not fleet:
+        return (f"❌ «{(name or '').strip()}» ليس "
+                "من أساطيل نبضك. قائمتك في "
+                "/fleetlist.")
+    res = fleet_run_check(
+        user_id, fleet, tech_fetch=tech_fetch,
+        doh_query=doh_query, now=now)
+    tail = []
+    if res["baseline_built"]:
+        tail.append(
+            "بُني خط الأساس الآن لأصول: "
+            + "، ".join(res["baseline_built"])
+            + " — نبضها أساس لا «تغيّر».")
+    if res["failed"]:
+        tail.append(
+            "⚠️ تعذّر قياس أصول الآن: "
+            + "، ".join(res["failed"])
+            + " — بقيت حالتها المحفوظة كما هي، "
+            "بلا حكم.")
+    if res["changes"]:
+        card = fleet_changes_card(
+            fleet["name"], res["changes"],
+            alert=False)
+        if tail:
+            card += "\n" + "\n".join(tail)
+        return card
+    lines = [f"💓 «{fleet['name']}»: لا تغيير "
+             "في نبض الأصول منذ خط الأساس."]
+    lines.extend(tail)
+    lines.append(_FL_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def fleet_list_card(user_id, now=None):
+    """The /fleetlist card: the caller's fleets
+    with their stated source, per-fleet asset
+    counts (alive / dark / unmeasured) and the
+    last check — all from storage, no
+    network."""
+    mine = fleet_fleets_for(user_id)
+    lines = ["💓 نبض الأسطول — أساطيلك"]
+    if not mine:
+        lines.append("لا أساطيل مسجّلة بعد. "
+                     "سجّل أول أسطول بـ /fleet.")
+        return "\n".join(lines)
+    for f in mine:
+        assets = fleet_assets_for(user_id,
+                                  f["name"])
+        alive_n = sum(1 for a in assets
+                      if a["alive"] == 1)
+        down = [a["asset"] for a in assets
+                if a["alive"] == 0]
+        nobase = sum(1 for a in assets
+                     if not a["has_baseline"])
+        partial = sum(
+            1 for a in assets
+            if a["has_baseline"] and (
+                a["alive"] is None
+                or (a["a"] is None
+                    and a["aaaa"] is None)))
+        lines.append(
+            f"\n• أسطول «{f['name']}» — المصدر: "
+            f"{_FL_SOURCE_LABELS.get(f['source'], f['source'])}"
+            f" — آخر فحص: "
+            f"{_watch_fmt_ts(f['last_check_ts'])}")
+        lines.append(
+            f"  أصول: {len(assets)} (حيّ: "
+            f"{alive_n}، خابٍ: {len(down)}، بلا "
+            f"خط أساس: {nobase}، بخط جزئي: "
+            f"{partial})")
+        if down:
+            shown = "، ".join(down[:10])
+            extra = len(down) - 10
+            if extra > 0:
+                shown += f"…و{extra} آخر"
+            lines.append(
+                f"  الخابية الآن: {shown}")
+    lines.append(
+        "\nالفحص التلقائي يجري عند نشاط "
+        "الخدمة؛ والفحص اليدوي بـ /fleetcheck "
+        "فوري دائماً.")
+    lines.append("لإزالة أسطول: /fleetremove "
+                 "ثم أرسل اسمه.")
+    lines.append(_FL_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def fleet_remove(user_id, name):
+    """Delete one of the caller's own fleets
+    with its assets and stored pulses. Another
+    user's fleet of the same name is untouched
+    — every delete is keyed by user_id."""
+    fleet = fleet_get_fleet(user_id, name)
+    if not fleet:
+        return False
+    with db() as c:
+        c.execute(
+            "DELETE FROM fleet_assets WHERE"
+            " user_id=? AND fleet=?",
+            (user_id, fleet["name"]))
+        c.execute(
+            "DELETE FROM fleets WHERE"
+            " user_id=? AND name=?",
+            (user_id, fleet["name"]))
+    return True
+
+
+def fleet_due(now=None):
+    """(user_id, fleet name) pairs whose last
+    check (or registration, when never checked)
+    is older than the fleet interval."""
+    now = time.time() if now is None else now
+    due = []
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, name, created_ts,"
+            " last_check_ts FROM fleets"
+        ).fetchall()
+    for r in rows:
+        base = r["last_check_ts"]
+        if base is None:
+            base = r["created_ts"]
+        if now - float(base) >= \
+                _FL_INTERVAL_H * 3600:
+            due.append((r["user_id"], r["name"]))
+    return due
+
+
+def fleet_run_due(due, tech_fetch=None,
+                  doh_query=None, now=None,
+                  notify=None):
+    """Run due fleet checks; alert each owner
+    on REAL PULSE CHANGES ONLY (silence means
+    no change, exactly as the registration
+    card promised — baselines built and
+    failures stay silent here and surface in
+    /fleetlist). Returns {(user_id, fleet):
+    result}."""
+    notify = notify or send
+    results = {}
+    for user_id, name in due:
+        fleet = fleet_get_fleet(user_id, name)
+        if not fleet:
+            continue
+        try:
+            res = fleet_run_check(
+                user_id, fleet,
+                tech_fetch=tech_fetch,
+                doh_query=doh_query, now=now)
+        except Exception as exc:
+            print(f"fleet check failed for "
+                  f"{name}: {exc}")
+            continue
+        results[(user_id, name)] = res
+        if res["changes"]:
+            try:
+                notify(user_id,
+                       fleet_changes_card(
+                           name, res["changes"],
+                           alert=True))
+            except Exception:
+                pass
+    return results
+
+
+_FL_LAZY_LOCK = threading.Lock()
+_FL_LAZY_RUNNING = {"on": False}
+
+
+def fleet_lazy_tick(now=None):
+    """The fleet pulse's lazy scheduler — same
+    honesty as /watch, the asset radar and the
+    tech radar: if any fleet is due and no lazy
+    run is in flight, run the due checks in a
+    background daemon thread. Cheap no-op
+    otherwise. Called on boot and on handled
+    updates, alongside techwatch_lazy_tick."""
+    try:
+        due = fleet_due(now)
+    except Exception:
+        return False
+    if not due:
+        return False
+    with _FL_LAZY_LOCK:
+        if _FL_LAZY_RUNNING["on"]:
+            return False
+        _FL_LAZY_RUNNING["on"] = True
+
+    def _run():
+        try:
+            fleet_run_due(due, now=now)
+        finally:
+            with _FL_LAZY_LOCK:
+                _FL_LAZY_RUNNING["on"] = False
+
+    threading.Thread(target=_run, daemon=True).start()
+    return True
+
 # ---------------------------------------------------------------- v12.70
 # «أرشيف الروابط وأشباحه» (bot v12.70):
 # stage T2 of the students' 100-tool table
@@ -35388,6 +36328,65 @@ def handle_message(msg):
                 "step": "techwatch_await_registration"}
             send(chat_id, TECHWATCH_PROMPT)
         return
+    if text.startswith("/fleetlist"):
+        send(chat_id, fleet_list_card(
+            user.get("id")), MAIN_KB)
+        return
+    if text.startswith("/fleetcheck"):
+        arg = text[len("/fleetcheck"):].strip()
+        if arg:
+            send(chat_id, "💓 جارٍ إعادة أخذ نبض "
+                          "أصول الأسطول ومقارنته "
+                          "بخطوط أساسها…")
+            try:
+                card = fleet_check_card(
+                    user.get("id"), arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال الفحص: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "fleetcheck_await_name"}
+            send(chat_id, FLEETCHECK_PROMPT)
+        return
+    if text.startswith("/fleetremove"):
+        arg = text[len("/fleetremove"):].strip()
+        if arg:
+            fleet = fleet_get_fleet(
+                user.get("id"), arg)
+            if fleet and fleet_remove(
+                    user.get("id"), fleet["name"]):
+                send(chat_id,
+                     f"💓 أُزيل أسطول "
+                     f"«{fleet['name']}» من نبض "
+                     "الأسطول، مع أصوله ونبضه "
+                     "المحفوظ.", MAIN_KB)
+            else:
+                send(chat_id,
+                     f"❌ «{arg}» ليس من "
+                     "أساطيلك.", MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "fleetremove_await_name"}
+            send(chat_id, FLEETREMOVE_PROMPT)
+        return
+    if text.startswith("/fleet"):
+        arg = text[len("/fleet"):].strip()
+        if arg:
+            send(chat_id, "💓 جارٍ تسجيل الأسطول "
+                          "وأخذ نبض الأساس "
+                          "لأصوله…")
+            try:
+                card = fleet_register_card(
+                    user.get("id"), arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال التسجيل: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "fleet_await_registration"}
+            send(chat_id, FLEET_PROMPT)
+        return
     if text.startswith("/tech"):
         STATE[chat_id] = {"step": "tech_await_target"}
         send(chat_id, TECH_PROMPT)
@@ -36897,6 +37896,48 @@ def handle_message(msg):
                  "مراقباتك.", MAIN_KB)
         return
     if state and state["step"] == \
+            "fleet_await_registration":
+        STATE.pop(chat_id, None)
+        send(chat_id, "💓 جارٍ تسجيل الأسطول "
+                      "وأخذ نبض الأساس لأصوله…")
+        try:
+            card = fleet_register_card(
+                user.get("id"), text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التسجيل: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "fleetcheck_await_name":
+        STATE.pop(chat_id, None)
+        send(chat_id, "💓 جارٍ إعادة أخذ نبض "
+                      "أصول الأسطول ومقارنته "
+                      "بخطوط أساسها…")
+        try:
+            card = fleet_check_card(
+                user.get("id"), text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "fleetremove_await_name":
+        STATE.pop(chat_id, None)
+        fleet = fleet_get_fleet(
+            user.get("id"), text)
+        if fleet and fleet_remove(
+                user.get("id"), fleet["name"]):
+            send(chat_id,
+                 f"💓 أُزيل أسطول "
+                 f"«{fleet['name']}» من نبض "
+                 "الأسطول، مع أصوله ونبضه "
+                 "المحفوظ.", MAIN_KB)
+        else:
+            send(chat_id,
+                 f"❌ «{text.strip()}» ليس من "
+                 "أساطيلك.", MAIN_KB)
+        return
+    if state and state["step"] == \
             "reportqa_await_program":
         prog = text.strip()
         if prog in ("تخطي", "-", "skip"):
@@ -37833,6 +38874,10 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "techwatch_await_registration"}
         send(chat_id, TECHWATCH_PROMPT)
+    elif data == "fleet_card":
+        STATE[chat_id] = {
+            "step": "fleet_await_registration"}
+        send(chat_id, FLEET_PROMPT)
     elif data == "reportqa_card":
         STATE[chat_id] = {
             "step": "reportqa_await_program"}
@@ -38436,6 +39481,7 @@ def process_update(update):
     watch_lazy_tick()
     radar_lazy_tick()
     techwatch_lazy_tick()
+    fleet_lazy_tick()
     if "message" in update:
         handle_message(update["message"])
     elif "callback_query" in update:
@@ -38520,6 +39566,7 @@ def main():
     watch_lazy_tick()
     radar_lazy_tick()
     techwatch_lazy_tick()
+    fleet_lazy_tick()
     if not TOKEN and not HELPER:
         raise SystemExit("Set TELEGRAM_BOT_TOKEN or TELEGRAM_API_HELPER (see .env.example)")
     if not ADMIN_ID:
