@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.67"
+BOT_VERSION = "v12.68"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -869,6 +869,40 @@ CATALOG_NOTE = (
     "أي نتيجة. ولوحة الشرف التعليمية "
     "/leaderboard تبقى بنقاط تعلّمها "
     "منفصلة تماماً لا تندمج مع هذه. "
+    "(62) مكتبة الأنماط العربية — للطالب "
+    "الصياد: مكتبة بطاقات أنماط عامة "
+    "مُقطّرة من تقارير مكشوفة علنية (/plib)، "
+    "في أصناف التصنيف العشرة نفسها: لكل "
+    "بطاقة «الآلية» على مستوى الفهم، "
+    "و«ما أقنع المحكّم» (شكل الدليل الذي "
+    "جعل تقارير هذا النمط تُقبل)، "
+    "و«الإصلاح» من جهة المدافع — بلا نصوص "
+    "تقارير منسوخة وبلا بيانات غير علنية. "
+    "تنطلق المكتبة بـ12 بطاقة مؤسِّسة (من "
+    "تجاوز صلاحية الكائن وارتباك نطاق "
+    "مفاتيح API بين المستأجرين إلى تسميم "
+    "ترويسة المضيف في الاستعادة وتكديس "
+    "القسائم وانعكاس CORS المعتمَد)، "
+    "وتُتصفَّح بالأصناف أو بالبحث في "
+    "العناوين والآليات، وكل بطاقة بعدّادها "
+    "داخل صنفها وسطر تدرّب يوجّه إلى "
+    "/reportqa. والطلاب يساهمون ببطاقاتهم "
+    "(/plibadd: صنف من الأزرار ثم عنوان "
+    "وآلية ودليل وإصلاح بحدود حروف معلنة) "
+    "فتهبط معلّقة ولا تدخل المكتبة إلا "
+    "باعتماد الأدمن وحده بنمط /report ثم "
+    "/shield نفسه، ويظهر اعتمادها باسم "
+    "«طالب #» مجهّل كهاش لوحة الشرف، "
+    "ويرى كل طالب مقترحاته وحالاتها في "
+    "«📝 مقترحاتي» وحده، وقائمة المعلّقة "
+    "(/plibpending) لا يراها ولا يقرّر "
+    "فيها غير الأدمن. وحارس محتوى "
+    "الأكاديمية نفسه (لا أوامر أدوات "
+    "هجوم ولا حمولات) يعمل على كل بطاقة "
+    "— مؤسِّسة كانت أو مساهمة — والمقترح "
+    "المخالف يُرفض تلقائياً عند الإرسال "
+    "مع سبب مطبوع ولا يصل قائمة الانتظار "
+    "أصلاً. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -982,6 +1016,12 @@ _PG_DDL = (
     """CREATE TABLE IF NOT EXISTS honor_results(
            id TEXT PRIMARY KEY, user_id BIGINT,
            program TEXT, outcome TEXT,
+           ts DOUBLE PRECISION)""",
+    """CREATE TABLE IF NOT EXISTS pattern_cards(
+           id TEXT PRIMARY KEY, class TEXT,
+           title TEXT, mechanism TEXT,
+           evidence TEXT, fix TEXT, source TEXT,
+           status TEXT, contributor BIGINT,
            ts DOUBLE PRECISION)""",
     """CREATE TABLE IF NOT EXISTS shield_reports(
            id TEXT PRIMARY KEY, reporter_id BIGINT,
@@ -1266,6 +1306,14 @@ def _db_sqlite():
         """CREATE TABLE IF NOT EXISTS honor_results(
                id TEXT PRIMARY KEY, user_id INTEGER,
                program TEXT, outcome TEXT,
+               ts REAL)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS pattern_cards(
+               id TEXT PRIMARY KEY, class TEXT,
+               title TEXT, mechanism TEXT,
+               evidence TEXT, fix TEXT, source TEXT,
+               status TEXT, contributor INTEGER,
                ts REAL)"""
     )
     conn.execute(
@@ -2479,6 +2527,7 @@ MAIN_KB = kb([
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
+    [("📚 مكتبة الأنماط", "plib_card")],
     [("🤝 درع المجتمع", "shield_card")],
     [("🏆 لوحة الشرف", "leaderboard_card")],
     [("🏅 لوحة الشرف المقلوبة", "honorboard_card"),
@@ -30086,6 +30135,1151 @@ def honorboard_card(viewer_id=None):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.68
+# «مكتبة الأنماط العربية» (bot v12.68): the ninth
+# and LAST stage of the student program. A
+# browsable Arabic library of vulnerability
+# PATTERN cards — the recurring shapes behind
+# reports that actually got paid — studied
+# BEFORE hunting. Every card is a GENERIC
+# pattern distilled from public disclosed
+# reports: a class (the v12.62 ten-family
+# taxonomy), an Arabic title, «الآلية» (the
+# mechanism, at understanding level), «ما أقنع
+# المحكّم» (the evidence shape that made
+# reports of this pattern credible), and
+# «الإصلاح» (the defender's fix), plus the
+# fixed source note «نمط عام من تقارير مكشوفة
+# علنية». No copied report text, no non-public
+# data, ever. The library opens with twelve
+# seeded system cards (contributor = the
+# system) and grows by student contribution:
+# /plibadd walks a student through class ->
+# title -> mechanism -> evidence -> fix (caps
+# printed at every step) and the card lands
+# PENDING; it enters the public library only
+# by the ADMIN's own decision, on the exact
+# /report -> /shield pattern (the admin gets a
+# review card with decision buttons at submit
+# time, and /plibpending lists what still
+# waits). An approved contribution is credited
+# anonymized — «طالب #» + the leaderboard hash
+# tag, never a name or a raw id — and every
+# student reads his own proposals' statuses in
+# «📝 مقترحاتي»; the pending queue is the
+# admin's alone (a non-admin sees neither the
+# queue nor other students' pending cards).
+# The academy's content guard (no attack-tool
+# run commands, no payloads) is re-applied to
+# EVERY card: the seeds are test-verified
+# against it, and a student proposal carrying a
+# forbidden string is rejected at submission
+# with a printed reason — it never reaches the
+# pending queue. Browsing is /plib (the
+# Training Corner's /library is the defensive
+# command library and keeps its own flow —
+# the two never shadow each other): browse by
+# class, or keyword-search titles + mechanisms.
+# One new table (pattern_cards) on the same
+# adapter; every read is keyed so pending and
+# rejected cards are visible only to their
+# contributor and the admin.
+
+_PLIB_TITLE_CAP = 120
+_PLIB_FIELD_CAP = 1500
+_PLIB_LIST_CAP = 20
+_PLIB_SEARCH_CAP = 10
+_PLIB_SOURCE_NOTE = "نمط عام من تقارير مكشوفة علنية"
+_PLIB_SYSTEM = 0
+
+# The academy's forbidden lists (test_bot_v127.py),
+# carried verbatim: the same strings that may
+# never appear in a lesson may never appear in
+# a pattern card — seed or contributed.
+_PLIB_FORBIDDEN = [
+    "hydra ", "hashcat", "john --", "msfconsole",
+    "use exploit", "mimikatz", "sekurlsa",
+    "sqlmap", "setoolkit", "evilginx",
+    "responder -I", "crackmapexec",
+]
+_PLIB_FORBIDDEN_BARE = [
+    "hydra", "hashcat", "mimikatz", "sekurlsa",
+    "sqlmap", "setoolkit", "evilginx",
+    "crackmapexec", "msfconsole",
+]
+_PLIB_FORBIDDEN_PAYLOADS = [
+    "' or '1'='1", "' or 1=1", "<script>",
+    "bash -i", "nc -l", "/bin/sh",
+    "powershell -e", "../../etc/passwd",
+]
+_PLIB_SCANNER_LINE_RE = re.compile(
+    r"(?i)^(sudo\s+)?(nmap|masscan|nikto|"
+    r"gobuster|dirsearch|ffuf|feroxbuster|"
+    r"wapiti|skipfish)\s+-")
+
+
+def plib_guard_hit(*texts):
+    """The academy content guard over card text:
+    returns a short Arabic category for the
+    first forbidden hit, or None when clean.
+    Attack-tool names (bare or in command
+    context), payload-shaped strings, shell-
+    prompt lines and ready-to-run scanner lines
+    are all forbidden — in seeds and in student
+    proposals alike."""
+    blob = "\n".join(t or "" for t in texts)
+    low = blob.lower()
+    for needle in _PLIB_FORBIDDEN:
+        if needle in low:
+            return "صياغة أمر أداة هجوم"
+    for needle in _PLIB_FORBIDDEN_BARE:
+        if needle in low:
+            return "اسم أداة هجوم"
+    for needle in _PLIB_FORBIDDEN_PAYLOADS:
+        if needle in low:
+            return "حمولة هجومية"
+    for line in blob.splitlines():
+        s = line.strip()
+        if s.startswith("$ "):
+            return "سطر أوامر جاهز للتنفيذ"
+        if _PLIB_SCANNER_LINE_RE.match(s):
+            return "سطر أوامر جاهز للتنفيذ"
+    return None
+
+
+def _plib_guard_reason(hit):
+    return (
+        "❌ رُفض النص تلقائياً بحارس محتوى "
+        f"الأكاديمية: تبيّن أنه يحتوي على "
+        f"({hit}). مكتبة الأنماط تشرح الآليات "
+        "على مستوى الفهم فقط — بلا أوامر أدوات "
+        "ولا حمولات ولا أسطر جاهزة للتنفيذ. "
+        "أعد الصياغة بوصف الآلية وما يراه "
+        "المدافع والإصلاح.")
+
+
+_PLIB_SEEDS = (
+    {"id": "seed-access-1", "class": "access",
+     "title": "تجاوز صلاحية الكائن: تنزيل مستندات "
+              "الآخرين بتعديل معرّف المستند",
+     "mechanism": (
+        "يبني التطبيق روابط تنزيل تحمل معرّف "
+        "المستند — تسلسلياً أو قابلاً للاشتقاق "
+        "من معرّفات مكشوفة — ويتحقق الخادم عند "
+        "الطلب من شيئين فقط: أن الجلسة مسجّلة "
+        "وأن المستند موجود. الحلقة الغائبة هي "
+        "ربط الكائن بصاحبه: لا سؤال «هل يعود هذا "
+        "المستند لصاحب الجلسة؟». فيبقى كل طلب "
+        "«مشروعاً» في شكله — جلسة صالحة ومسار "
+        "صحيح — بينما يعبر حدّ ملكية كاملاً. "
+        "النمط يتكرر لأن الفرق تفحص المصادقة "
+        "(من أنت؟) وتنسى التفويض على مستوى "
+        "الكائن (ما الذي يحقّ لك لمسه؟)، ولأن "
+        "المعرّفات التسلسية تجعل جارك الرقمي "
+        "على بُعد رقم واحد."),
+     "evidence": (
+        "حسابان يملكهما الباحث وحده: رفع من "
+        "الأول مستنداً زرع فيه علامة نصية "
+        "يعرفها، ثم نزّل المستند نفسه من "
+        "الثاني — بلا أي علاقة بين الحسابين — "
+        "بالمعرّف ذاته. الدليل المقنع: ردّ "
+        "الخادم الكامل للمحتوى المزروع، "
+        "ولقطتان متقابلتان (المالك يرى مستنده، "
+        "والغريب ينزّله)، مع إيقاف صريح عند "
+        "مستنداته المزروعة: لا بيانات حقيقية "
+        "لأي مستخدم آخر تُلمس ولا تُعرض."),
+     "fix": (
+        "فحص ملكية على مستوى الكائن داخل كل "
+        "طلب قراءة أو تعديل أو تنزيل: يُشتق "
+        "صاحب المورد من الجلسة ويُقارن بصاحب "
+        "الكائن قبل أي إخراج. المعرّفات العشوائية "
+        "الطويلة تخفف ولا تغني عن الفحص. وتُسجَّل "
+        "محاولات الوصول المتقاطع ويُنبَّه عليها، "
+        "وتُختبَر العزلة بين حسابين في اختبارات "
+        "آلية دائمة لا عند الإطلاق فقط.")},
+    {"id": "seed-access-2", "class": "access",
+     "title": "ارتباك نطاق مفتاح API بين "
+              "المستأجرين",
+     "mechanism": (
+        "تصدر المنصّة مفاتيح API لكل مستأجر "
+        "(شركة أو مساحة عمل)، لكن طبقة التفويض "
+        "تتحقق من أن المفتاح صالح ومفعّل عموماً، "
+        "ولا تتحقق من أن المستأجر صاحب المفتاح "
+        "هو صاحب المورد المطلوب في المسار أو "
+        "الترويسة. فيقرأ مفتاح مستأجرٍ مواردَ "
+        "مستأجر آخر متى عرف معرّفها — والمعرّفات "
+        "تتسرب في روابط ولوحات ورسائل. جذره أن "
+        "«الهوية» (مفتاح صحيح) خُلطت بـ«النطاق» "
+        "(لمن يعمل هذا المفتاح؟)، وأن اختبارات "
+        "العزل بين المستأجرين غابت لأن كل فريق "
+        "اختبر مستأجره وحده."),
+     "evidence": (
+        "مستأجران وحسابان يملكهما الباحث: زرع "
+        "في الأول مورداً بعلامة يعرفها، ثم طلبه "
+        "بمفتاح الثاني فعاد إليه كاملاً. الدليل "
+        "المقنع جدول صغير: المفتاح أ على مورد أ "
+        "(طبيعي)، والمفتاح ب على مورد أ (الكسر "
+        "موثّقاً بالرد)، والمفتاح ب على مورد ب "
+        "(طبيعي) — مع التوقف عند البيانات "
+        "المزروعة وحدها وعدم فتح أي مورد حقيقي "
+        "لأي عميل."),
+     "fix": (
+        "يُربط كل مفتاح بمستأجره في طبقة "
+        "التفويض نفسها: يُشتق المستأجر العامل "
+        "من المفتاح لا من الطلب، ويُرفض أي مورد "
+        "لا يعود إليه مهما صحّت صياغة الطلب. "
+        "وتُبنى اختبارات عزل متقاطعة بين "
+        "مستأجرين وهميين تعمل مع كل نشر، "
+        "وتُدقَّق المسارات الجديدة بسؤال واحد: "
+        "من أين جاء نطاق هذا الطلب؟")},
+    {"id": "seed-auth-1", "class": "auth",
+     "title": "مطابقة البادئة في redirect_uri "
+              "تسرّب رمز التفويض",
+     "mechanism": (
+        "في تدفق OAuth يرسل مزوّد الهوية رمز "
+        "التفويض إلى عنوان العودة الذي يقدّمه "
+        "التطبيق. التهيئة الخاطئة الكلاسيكية: "
+        "التحقق أن عنوان العودة «يبدأ بـ» "
+        "النطاق المسجّل بدل مطابقته حرفياً "
+        "للقائمة المسجّلة. عندها يمرّ عنوان على "
+        "نطاق فرعي مهجور من النطاق نفسه، أو على "
+        "مسار داخل النطاق يفتح التوجيه لغيره، "
+        "فيهبط الرمز — وأحياناً الاستجابة "
+        "الكاملة — على وجهة لا يقصدها المزوّد. "
+        "النمط يعيش لأن مطابقة البادئة «تبدو» "
+        "كافية في الاختبار السريع، ولأن قوائم "
+        "العودة تُكتب مرة وتنسى."),
+     "evidence": (
+        "تطبيق اختبار مسجّل باسم الباحث عند "
+        "المزوّد نفسه، وحساب يملكه: طلب تفويض "
+        "واحد بعنوان عودة مزروع داخل ما تسمح "
+        "به البادئة، وسجلّ خادمه الاختباري "
+        "يوثّق وصول الرمز إليه. لا حسابات "
+        "غرباء ولا رموز حقيقية لآخرين — الإثبات "
+        "على رمزه هو، والتقرير يسمّي قاعدة "
+        "المطابقة الخاطئة لا «ثغرة في المزوّد» "
+        "عموماً."),
+     "fix": (
+        "مطابقة حرفية كاملة لعناوين العودة "
+        "المسجّلة — بلا بادئات وبلا بطاقات "
+        "برية وبلا مطابقة نطاقات فرعية ضمنية. "
+        "رموز قصيرة العمر أحادية الاستعمال "
+        "ومقيدة بآلية PKCE حيثما أمكن، وتدقيق "
+        "دوري لقائمة العناوين المسجّلة وحذف "
+        "ما هُجر منها، لأن كل عنوان منسي باب "
+        "مفتوح.")},
+    {"id": "seed-auth-2", "class": "auth",
+     "title": "بناء رابط الاستعادة من ترويسة "
+              "المضيف يسمّم البريد",
+     "mechanism": (
+        "حين يطلب مستخدم استعادة كلمة المرور، "
+        "يبني بعض الخوادم رابط الاستعادة "
+        "المُرسل بالبريد من ترويسة المضيف "
+        "الواصلة في طلب الاستعادة نفسه، بدل "
+        "نطاق ثابت في إعدادات الخادم. فمن يضع "
+        "مضيفاً من عنده في طلب الاستعادة يجعل "
+        "البريد الحقيقي — الموقّع من النظام "
+        "والواصل إلى صندوق الضحية — يحمل رابطاً "
+        "يشير إلى نطاقه هو، ومتى فتحه صاحب "
+        "الحساب هبط رمز الاستعادة الصالح عند "
+        "من زرع المضيف. خطورته أنه لا يكسر "
+        "البريد ولا الرمز: يكسر فقط افتراض "
+        "«الرابط في بريد النظام آمن لأنه من "
+        "النظام»."),
+     "evidence": (
+        "حساب يملكه الباحث وحده وبريده هو: طلب "
+        "استعادة واحد بترويسة مضيف مزروعة، "
+        "والبريد الواصل إليه يوثّق أن الرابط "
+        "المبني يشير إلى المضيف المزروع لا إلى "
+        "نطاق الخدمة. الدليل المقنع هو البريد "
+        "نفسه بلقطته، وإثبات أن فتح الرابط "
+        "يُظهر صفحة يتحكم بها على جهازه "
+        "الاختباري — دون إرسال أي طلب استعادة "
+        "لحساب لا يملكه."),
+     "fix": (
+        "تُبنى روابط الاستعادة من نطاق ثابت "
+        "مُهيّأ في الخادم، وتُتجاهل ترويسة "
+        "المضيف الواصلة في الطلب تجاهلاً "
+        "كاملاً في كل روابط البريد. رموز "
+        "الاستعادة قصيرة العمر أحادية "
+        "الاستعمال ومقيدة بالحساب، وتُبطَل "
+        "بمجرد استعمالها أو تغيير كلمة المرور، "
+        "وتُسجَّل طلبات الاستعادة بترويسات "
+        "شاذة للمراجعة.")},
+    {"id": "seed-ssrf-1", "class": "ssrf",
+     "title": "جلب خادمي لعنوان Webhook يضعه "
+              "المستخدم",
+     "mechanism": (
+        "ميزة الإشعارات أو التكاملات تطلب من "
+        "المستخدم عنواناً يستدعيه الخادم عند "
+        "وقوع حدث (طلب جديد، دفع، تعليق). "
+        "الخادم يجلب العنوان كما هو: بلا قائمة "
+        "سماح للمخطط والمضيف، وبلا فحص للوجهة "
+        "بعد حلّ الاسم، وبلا منع للتحويلات إلى "
+        "عناوين خاصة. فيصير الجلب صادراً من "
+        "داخل بنية الخادم — يصل إلى خدمات "
+        "داخلية ولوحات إدارة محلية وواجهات "
+        "بيانات اعتماد سحابية لا تراها الشبكة "
+        "العامة. النمط يتغذى على أن الميزة "
+        "«مجرد إشعار» فيُستخفّ بكونها قناة "
+        "طلبات كاملة من الداخل."),
+     "evidence": (
+        "أولاً عنوان تحكّم يملكه الباحث يثبت أن "
+        "الجلب صدر فعلاً من بنية الخادم (من "
+        "ترويساته وعنوان مصدره وسجلّ التوقيت)، "
+        "ثم إثبات وصول محدود إلى وجهة داخلية "
+        "غير حساسة يتوقف عند أول إشارة — ردّ "
+        "وجود لا سحب بيانات. الدليل المقنع "
+        "يربط الخطوات بسلسلة واحدة ويصرّح "
+        "بنقطة التوقف؛ المحكّمون يدفعون على "
+        "إثبات الوصول الموثّق لا على التخمين "
+        "بما كان يمكن سحبه."),
+     "fix": (
+        "قائمة سماح بالمخطط والمضيف حيثما "
+        "أمكن، وحلّ الاسم وفحص العنوان الناتج "
+        "قبل الجلب وبعده (ضد إعادة ربط DNS)، "
+        "ومنع التحويلات إلى نطاقات العناوين "
+        "الخاصة والمحلية، ومهلة وحجم ردّ "
+        "محدودان، وخروج الجلب عبر وكيل مخصص "
+        "معزول عن الشبكة الداخلية لا من قلب "
+        "الخدمة.")},
+    {"id": "seed-xss-1", "class": "xss",
+     "title": "حقل ملف حر يُعرض بلا ترميز في "
+              "لوحة الإدارة",
+     "mechanism": (
+        "حقل حر في ملف المستخدم (الاسم المعروض "
+        "أو النبذة أو رابط الموقع) يُحفظ كما "
+        "أُدخل، ثم يُعرض لاحقاً في سياق مختلف "
+        "تماماً: لوحة إدارة أو شاشة مراجعة "
+        "محتوى أو تقرير داخلي. فريق العرض "
+        "يفترض أن المحتوى «من نظامنا» فيُدرجه "
+        "في الصفحة بلا ترميز إخراج، فتتحول "
+        "القيمة المحفوظة إلى محتوى فعّال في "
+        "متصفح المشرف. جوهر النمط هو انكسار "
+        "الحدّ بين سياق الإدخال وسياق العرض: "
+        "كل حقل يُخزَّن سيسكن يوماً صفحة لم "
+        "يفكر فيها كاتبه الأول."),
+     "evidence": (
+        "حسابان يملكهما الباحث: حساب عادي يزرع "
+        "الحقل، وحساب مشرف اختباري يفتح لوحته "
+        "فيظهر الأثر الفعّال في جلسته هو. "
+        "الإثبات المقنع مرئي ومحدود: علامة "
+        "إثبات حميدة تظهر في تسجيل قصير، بلا "
+        "المساس بجلسات مشرفين حقيقيين ولا "
+        "محاولة سرقة اعتماد — والتقرير يسمّي "
+        "الحقل وسياق العرض بدقة، لأن نمط "
+        "«المخزّن في الإدارة» يُفرز بقيمته "
+        "السياقية لا بكونه سكربت مخزّناً "
+        "عموماً."),
+     "fix": (
+        "ترميز إخراج بحسب السياق عند كل عرض — "
+        "في واجهات المستخدم والإدارة والتقارير "
+        "على السواء — وتعقيم للنصوص الغنية "
+        "بقائمة سماح صارمة عند الحفظ والعرض "
+        "معاً. سياسة أمان محتوى محكمة تخفف "
+        "الأثر لكنها ليست بديلاً عن الترميز، "
+        "وتُختبَر الحقول الحرة كلها بسؤال: أين "
+        "ستُعرض هذه القيمة غداً؟")},
+    {"id": "seed-logic-1", "class": "logic",
+     "title": "كمية سالبة تقلب حساب سلة "
+              "الشراء",
+     "mechanism": (
+        "سلة الشراء تتحقق من الكمية في واجهة "
+        "المتصفح فقط؛ طلب تحديث السلة يصل "
+        "الخادم بكمية صفرية أو سالبة فيقبله "
+        "لأن طبقة الطلب لا تعيد التحقق من "
+        "النطاقات. الحساب بعدها جمع مباشر: "
+        "بنود موجبة ناقص «بنود سالبة» فينقص "
+        "الإجمالي أو ينقلب، وتتفرع عنه "
+        "الخصومات وعتبات الشحن المجاني ورصيد "
+        "المحفظة. النمط درس منطق أعمال صِرف: "
+        "لا حقن ولا تجاوز جلسات — آلة حالة "
+        "سعر لم تُرسم حدودها، وخادم وثق بعميله "
+        "في أخطر مكان: المال."),
+     "evidence": (
+        "حساب اختبار وسلة فيها منتج حقيقي "
+        "السعر ضمن برنامج يسمح بالاختبار: طلب "
+        "تحديث واحد بكمية سالبة، ولقطات "
+        "متقابلة للإجمالي قبل الطلب وبعده، "
+        "وتوثيق أن الخادم قبل القيمة وأعاد "
+        "حساب الإجمالي عليها. الإثبات المقنع "
+        "يتوقف عند إظهار الحساب المنقلب على "
+        "سلة الباحث وبمبالغ رمزية؛ لا إتمام "
+        "شراء فعلي بخسارة على المنصّة — "
+        "فالأثر المالي يُثبت بالحساب الموثّق "
+        "لا بإيقاع الضرر."),
+     "fix": (
+        "تحقق خادمي صارم من نطاقات كل قيمة "
+        "مالية: كمية موجبة ضمن حدّ معلن، وأسعار "
+        "تُعاد قراءتها من الكتالوج خادمياً لا "
+        "من طلب العميل، وإجمالي يُبنى من "
+        "البنود الموثّقة فقط. واختبارات حدود "
+        "لآلة حالة السلة (صفر، سالب، كسور، "
+        "أعداد ضخمة) تعمل دائماً، لأن أخطاء "
+        "المنطق تعود مع كل تعديل تسعير.")},
+    {"id": "seed-logic-2", "class": "logic",
+     "title": "تكديس قسيمة «أول طلب» عبر "
+              "حسابات جديدة",
+     "mechanism": (
+        "قسيمة مشروطة بكون الطلب «أول طلب "
+        "للعميل»، لكن حالة الأهلية تُفحص على "
+        "مستوى الحساب وحده: لم يطلب هذا الحساب "
+        "من قبل = عميل جديد. فمن يفتح حساباً "
+        "جديداً يولد «جديداً» من جديد، وتُعاد "
+        "الاستفادة من القسيمة بلا نهاية ما دامت "
+        "الهوية الأعمق (وسيلة الدفع، عنوان "
+        "التوصيل، الجهاز) غير مربوطة بالأهلية. "
+        "النمط لا يكسر قاعدة مكتوبة — يكشف أن "
+        "القاعدة كُتبت على الكيان الخطأ: "
+        "«العميل» في ذهن التسويق شخص، وفي "
+        "الشيفرة صفّ حساب."),
+     "evidence": (
+        "حسابات اختبار يملكها الباحث ضمن حدود "
+        "البرنامج: القسيمة نفسها تُطبَّق على "
+        "طلبين رمزيين من حسابين «جديدين» "
+        "يشتركان في وسيلة الدفع والعنوان، "
+        "وجدول يربط الشرط المعلن للقسيمة "
+        "بالسلوك الفعلي سطراً بسطر. الدليل "
+        "المقنع يُظهر قابلية التكرار بلا "
+        "مبالغة في العدد ولا استنزاف لقيمة "
+        "حقيقية؛ مرتان موثّقتان تكفيان لإثبات "
+        "عيب المنطق."),
+     "fix": (
+        "تُربط أهلية عروض «المرة الأولى» "
+        "بمعرّفات أثبت من الحساب: وسيلة الدفع "
+        "وعنوان التوصيل وبصمة الجهاز ضمن "
+        "قواعد خصوصية معلنة، مع حدّ استرداد "
+        "كلي للعرض ومراقبة لأنماط إنشاء "
+        "الحسابات المتسلسلة حول الحملات. "
+        "وتُكتب قاعدة الأهلية بجملة واحدة "
+        "يراجعها التسويق والهندسة معاً قبل "
+        "إطلاق أي عرض.")},
+    {"id": "seed-api-1", "class": "api",
+     "title": "غياب التفويض على مستوى الحقل "
+              "في GraphQL",
+     "mechanism": (
+        "مخطط GraphQL واحد يخدم الواجهات "
+        "العامة ولوحات الإدارة معاً، والتفويض "
+        "مطبّق على مستوى العملية (من يحقّ له "
+        "الاستعلام أصلاً) لا على مستوى الحقول "
+        "داخل الكائنات. فالحقول الحساسة — بريد، "
+        "هاتف، حالة داخلية، ملاحظات دعم — تجيب "
+        "أي مستعلم موثّق يطلبها بالاسم، لأن "
+        "المنفّذ لا يسأل «هل يحقّ لهذا الدور "
+        "رؤية هذا الحقل على هذا الكائن؟». "
+        "مرونة GraphQL نفسها هي الفخ: الحقل "
+        "الذي أُضيف لشاشة داخلية صار عنواناً "
+        "عاماً بمجرد وجوده في المخطط."),
+     "evidence": (
+        "حسابان يملكهما الباحث بدور عادي: "
+        "استعلام يطلب حقولاً عامة على كائنه "
+        "(يُجاب — طبيعي)، ثم الاستعلام نفسه "
+        "على كائن الحساب الثاني يطلب حقوله "
+        "الحساسة فتعود قيم مزروعة يعرفها. "
+        "الدليل المقنع مقارنة نظيفة بين "
+        "الاستعلامين والردّين، مع إخفاء أي "
+        "قيمة لا تخصّ حسابيه — فالإثبات على "
+        "بياناته المزروعة وحده، وقائمة الحقول "
+        "المكشوفة تُذكر كأسماء لا كقيم."),
+     "fix": (
+        "قواعد تفويض على مستوى الحقل والكائن "
+        "في طبقة المنفّذ: كل حقل حساس يحمل "
+        "شرط دور وملكية يُفحص عند الحلّ، "
+        "وتُبنى اختبارات مخطط آلية تستعلم "
+        "بأدوار دنيا عن كل حقل جديد قبل "
+        "النشر. الافتراضي الآمن: حقل جديد "
+        "مخفي حتى يُسمح به صراحة، لا العكس.")},
+    {"id": "seed-mobile-1", "class": "mobile",
+     "title": "ثقة الروابط العميقة بمعاملاتها "
+              "داخل التطبيق",
+     "mechanism": (
+        "يعرّض التطبيق رابطاً عميقاً — مخططاً "
+        "مخصصاً أو رابطاً تطبيقياً — يفتح "
+        "شاشة داخلية أو ينفّذ إجراءً (عرض "
+        "منتج، بدء دفع، تطبيق إعداد) بناءً "
+        "على معاملات الرابط وحده، دون تحقق من "
+        "مصدر الدعوة ولا من سلامة المعاملات. "
+        "على الجهاز نفسه تستطيع أي صفحة ويب "
+        "أو تطبيق آخر استدعاء الرابط، فيجد "
+        "المستخدم نفسه داخل شاشة «موثوقة» "
+        "بحالة زرعها غيره: سعر أو عنوان أو "
+        "وجهة دفع من اختيار المستدعي. النمط "
+        "يعيش لأن الروابط العميقة تُبنى "
+        "للتسويق والنمو، وتُنسى بوابة الثقة "
+        "بين «من دعا؟» و«ماذا نفعل؟»."),
+     "evidence": (
+        "على جهاز الباحث وحسابه وحده: صفحة "
+        "محلية بسيطة تستدعي الرابط العميق "
+        "بمعاملات مزروعة، وتسجيل يوثّق أن "
+        "التطبيق فتح الشاشة المستهدفة بتلك "
+        "الحالة دون أي تأكيد داخلي. الدليل "
+        "المقنع يفرّق بدقة بين فتح شاشة عرض "
+        "(أثر محدود) وتنفيذ إجراء مؤثر "
+        "(الأثر الكامل)، ويتوقف عند إظهار "
+        "الإجراء على حسابه هو — لا تطبيقات "
+        "غرباء ولا أجهزة غيره."),
+     "fix": (
+        "الروابط التطبيقية الموثّقة الموقعة "
+        "(روابط التطبيقات على أندرويد والروابط "
+        "العالمية على iOS) بدل المخططات "
+        "المخصصة للإجراءات المؤثرة، وعدم "
+        "تنفيذ أي إجراء حساس من دعوة خارجية "
+        "بلا تأكيد داخل التطبيق يعرض تفاصيل "
+        "ما سيحدث، والتحقق من المعاملات "
+        "كمدخلات غير موثوقة تماماً كأي مدخل "
+        "شبكي.")},
+    {"id": "seed-info-1", "class": "info",
+     "title": "سلسلة كشف: أخطاء مطوّلة ونقطة "
+              "تصحيح منسية",
+     "mechanism": (
+        "وضع تصحيح بقي مفعّلاً على الإنتاج أو "
+        "معالج أخطاء مطوّل يردّ على الطلبات "
+        "الشاذة بتتبّع مكدّس كامل ومتغيرات "
+        "بيئة ومسارات ملفات داخلية، وإلى "
+        "جانبه صفحة أو نقطة تصحيح منسية تعرض "
+        "تهيئة الخدمة ونسخ مكوّناتها. منفردةً "
+        "تُفرز هذه غالباً «معلوماتية» — لكن "
+        "قيمتها الحقيقية في السلسلة: خريطة "
+        "دقيقة (نسخ بمآخذ معروفة، أسماء مفاتيح "
+        "تهيئة، عناوين داخلية) تختصر كل خطوة "
+        "لاحقة وتحوّل التخمين إلى استهداف. "
+        "من يقرأ النمط كسلسلة لا كمفرد يفهم "
+        "لماذا تُدفع بعض تقارير الكشف وتُقفل "
+        "أخرى."),
+     "evidence": (
+        "ردود موثّقة من طلبات شاذة مشروعة "
+        "الشكل تُظهر التتبّع والتهيئة، مع "
+        "تقنيع صارم لأي قيمة حساسة ظهرت قبل "
+        "لصقها في التقرير، وربط صريح ومُثبت "
+        "بما فتحته معلومة بعينها من مسار تالٍ "
+        "سلكه الباحث فعلاً على حسابه. "
+        "الدليل المقنع هنا هو حلقة السلسلة "
+        "المغلقة: معلومة ← خطوة تحققت ← أثر — "
+        "أما عرض التتبّع وحده بلا حلقة فيبقى "
+        "كما يفرزه المحكّمون: معلومة جميلة "
+        "لا تُدفع."),
+     "fix": (
+        "إيقاف وضع التصحيح على الإنتاج "
+        "إيقافاً مُتحققاً منه بعد كل نشر، "
+        "وصفحات خطأ عامة لا تحمل إلا معرّف "
+        "تتبّع داخلياً، وحجب نقاط ومسارات "
+        "التصحيح عن الشبكة العامة، ومراجعة "
+        "ما تسرّب فعلاً: أي سرّ ظهر في ردّ "
+        "يُدوَّر كأنه اختُرق، لا يُمسح فقط.")},
+    {"id": "seed-config-1", "class": "config",
+     "title": "انعكاس أي Origin مع الاعتماد "
+              "على مسار مصادقة",
+     "mechanism": (
+        "خادم يهيّئ مشاركة الموارد عبر "
+        "الأصول (CORS) بأن يعكس قيمة Origin "
+        "الواصلة في الطلب كما هي داخل ترويسة "
+        "السماح، ويضيف «الاعتماد مسموح» — "
+        "وذلك على مسارات مصادقة وجلسة. عندها "
+        "تستطيع صفحة على أي نطاق زارها "
+        "المستخدم وهو مسجّل أن تطلب من "
+        "متصفحه — بجلسته واعتماده — ردود تلك "
+        "المسارات وتقرأها، لأن المتصفح رأى "
+        "السماح صريحاً من الخادم نفسه. النمط "
+        "لا يحتاج كسر جلسة ولا سرقة كوكيز: "
+        "التهيئة نفسها تمنح الإذن، ولهذا "
+        "يُقفل «ترويسة وحدها» ويُدفع «انعكاس "
+        "مع اعتماد على مسار جلسة» حين يُثبت "
+        "بالقراءة الفعلية."),
+     "evidence": (
+        "صفحة إثبات يملكها الباحث تُفتح في "
+        "متصفحه أثناء جلسة حسابه الاختباري، "
+        "فتقرأ ردّ مسار مصادقة/ملف مستخدم "
+        "وتعرضه، وملف الترويسات من الطرفين "
+        "يوثّق الانعكاس وبتّ الاعتماد معاً. "
+        "الدليل المقنع يفرّق بين انعكاس بلا "
+        "اعتماد (لا قراءة ممكنة — لا أثر) "
+        "وانعكاس مع اعتماد على مسار حساس "
+        "(قراءة موثّقة)؛ والتوقف عند بيانات "
+        "حسابه هو، بلا جلسات مستخدمين "
+        "حقيقيين."),
+     "fix": (
+        "قائمة سماح دقيقة وثابتة للأصول على "
+        "أي مسار يقبل الاعتماد — بلا انعكاس "
+        "وبلا بطاقات برية — وترويسة Vary على "
+        "الأصل لمنع تسميم الذواكر، وفصل "
+        "نطاقات واجهات الجلسة عن الواجهات "
+        "العامة حيثما أمكن، واختبار تهيئة "
+        "آلي يطلب بأصول غريبة ويتوقع الرفض "
+        "مع كل نشر.")},
+)
+
+
+def plib_ensure_seeds(now=None):
+    """Insert the twelve system seed cards
+    (idempotent): they exist from the first
+    read of the library, marked approved,
+    credited to «النظام»."""
+    now = time.time() if now is None else now
+    with db() as c:
+        for i, s in enumerate(_PLIB_SEEDS):
+            c.execute(
+                "INSERT OR IGNORE INTO pattern_cards"
+                " (id, class, title, mechanism,"
+                " evidence, fix, source, status,"
+                " contributor, ts) VALUES"
+                " (?,?,?,?,?,?,?,?,?,?)",
+                (s["id"], s["class"], s["title"],
+                 s["mechanism"], s["evidence"],
+                 s["fix"], _PLIB_SOURCE_NOTE,
+                 "approved", _PLIB_SYSTEM,
+                 now + i))
+
+
+def plib_get_card(cid):
+    plib_ensure_seeds()
+    with db() as c:
+        row = c.execute(
+            "SELECT id, class, title, mechanism,"
+            " evidence, fix, source, status,"
+            " contributor, ts FROM pattern_cards"
+            " WHERE id=?", (cid,)).fetchone()
+    return dict(row) if row else None
+
+
+def plib_approved_rows(cls=None):
+    """Approved cards (the public library),
+    oldest first; optionally one class only."""
+    plib_ensure_seeds()
+    sql = ("SELECT id, class, title, mechanism,"
+           " evidence, fix, source, status,"
+           " contributor, ts FROM pattern_cards"
+           " WHERE status='approved'")
+    params = []
+    if cls is not None:
+        sql += " AND class=?"
+        params.append(cls)
+    sql += " ORDER BY ts ASC, id ASC"
+    with db() as c:
+        rows = c.execute(sql, params).fetchall()
+    return [dict(r) for r in rows]
+
+
+def plib_counts():
+    """Approved-card counts per class key."""
+    counts = {k: 0 for k in _QA_CLASS_LABELS}
+    for r in plib_approved_rows():
+        if r["class"] in counts:
+            counts[r["class"]] += 1
+    return counts
+
+
+def plib_pending_rows():
+    """The admin's queue: pending proposals,
+    oldest first."""
+    with db() as c:
+        rows = c.execute(
+            "SELECT id, class, title, mechanism,"
+            " evidence, fix, source, status,"
+            " contributor, ts FROM pattern_cards"
+            " WHERE status='pending'"
+            " ORDER BY ts ASC, id ASC").fetchall()
+    return [dict(r) for r in rows]
+
+
+def plib_my_rows(user_id):
+    """The caller's own proposals, oldest
+    first — his rows only."""
+    with db() as c:
+        rows = c.execute(
+            "SELECT id, class, title, mechanism,"
+            " evidence, fix, source, status,"
+            " contributor, ts FROM pattern_cards"
+            " WHERE contributor=?"
+            " ORDER BY ts ASC, id ASC",
+            (user_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _plib_credit(card):
+    if not card["contributor"]:
+        return "النظام"
+    return _leaderboard_tag(card["contributor"])
+
+
+_PLIB_STATUS_LABELS = {
+    "pending": "⏳ بانتظار الأدمن",
+    "approved": "✅ معتمدة في المكتبة",
+    "rejected": "🚫 لم تُعتمد",
+}
+
+
+def plib_submit(user_id, cls, title, mechanism,
+                evidence, fix, now=None):
+    """Validate and store a student proposal
+    as PENDING. The academy guard is the
+    authoritative gate: a forbidden string in
+    ANY field rejects the whole proposal here
+    (nothing is stored) with the printed
+    reason. Returns {'ok': True, 'id': cid} or
+    {'error': message}."""
+    cls = (cls or "").strip()
+    if cls not in _QA_CLASS_LABELS:
+        return {"error": "❌ صنف غير معروف — "
+                         "اختر الصنف من الأزرار."}
+    fields = (("العنوان", title, _PLIB_TITLE_CAP),
+              ("الآلية", mechanism, _PLIB_FIELD_CAP),
+              ("ما أقنع المحكّم", evidence,
+               _PLIB_FIELD_CAP),
+              ("الإصلاح", fix, _PLIB_FIELD_CAP))
+    clean = {}
+    for label, value, cap in fields:
+        v = (value or "").strip()
+        if not v:
+            return {"error":
+                    f"❌ حقل «{label}» فارغ — "
+                    "أكمله وأعد المحاولة."}
+        if len(v) > cap:
+            return {"error":
+                    f"❌ حقل «{label}» أطول من "
+                    f"{cap} حرفاً — اختصره وأعد "
+                    "المحاولة."}
+        clean[label] = v
+    hit = plib_guard_hit(
+        clean["العنوان"], clean["الآلية"],
+        clean["ما أقنع المحكّم"], clean["الإصلاح"])
+    if hit:
+        return {"error": _plib_guard_reason(hit)}
+    now = time.time() if now is None else now
+    cid = uuid.uuid4().hex[:16]
+    with db() as c:
+        c.execute(
+            "INSERT INTO pattern_cards (id, class,"
+            " title, mechanism, evidence, fix,"
+            " source, status, contributor, ts)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (cid, cls, clean["العنوان"],
+             clean["الآلية"],
+             clean["ما أقنع المحكّم"],
+             clean["الإصلاح"], _PLIB_SOURCE_NOTE,
+             "pending", user_id, now))
+    return {"ok": True, "id": cid}
+
+
+def _plib_card_body(card):
+    """The card's teaching body, shared by the
+    public view and the admin's review card."""
+    return "\n".join([
+        f"📚 {card['title']}",
+        f"الصنف: "
+        f"{_QA_CLASS_LABELS.get(card['class'], card['class'])}",
+        "",
+        "🧩 الآلية",
+        card["mechanism"],
+        "",
+        "🎯 ما أقنع المحكّم",
+        card["evidence"],
+        "",
+        "🛡️ الإصلاح",
+        card["fix"],
+        "",
+        f"📌 المصدر: {card['source']} • "
+        f"المساهمة: {_plib_credit(card)} • "
+        f"أُضيفت {_watch_fmt_ts(card['ts'])}"])
+
+
+_PLIB_SYNERGY = (
+    "🎯 درّب عينك: جرّب تدقيق مسودة من هذا "
+    "النمط عبر /reportqa")
+
+
+def plib_card_view(cid, viewer_id):
+    """(text, keyboard) for one card. Public
+    cards are open to all; a pending/rejected
+    card renders only for its contributor and
+    the admin. The counter is the card's
+    position inside its class's approved
+    list («بطاقة N من M»)."""
+    card = plib_get_card(cid)
+    if card is None:
+        return ("❌ بطاقة غير موجودة.", MAIN_KB)
+    if card["status"] != "approved" \
+            and viewer_id != card["contributor"] \
+            and viewer_id != ADMIN_ID:
+        return ("❌ هذه البطاقة غير متاحة.",
+                MAIN_KB)
+    lines = []
+    if card["status"] == "approved":
+        sibs = plib_approved_rows(card["class"])
+        pos = next(
+            (i for i, s in enumerate(sibs, 1)
+             if s["id"] == cid), None)
+        if pos is not None:
+            lines.append(
+                f"بطاقة {pos} من {len(sibs)} "
+                f"في صنف "
+                f"{_QA_CLASS_LABELS.get(card['class'], card['class'])}")
+    else:
+        lines.append(
+            "حالة البطاقة: "
+            + _PLIB_STATUS_LABELS.get(
+                card["status"], card["status"]))
+    lines.append(_plib_card_body(card))
+    lines.append(_PLIB_SYNERGY)
+    mkb = kb([
+        [("↩️ بطاقات الصنف",
+          f"plib_cls:{card['class']}")],
+        [("📚 مكتبة الأنماط", "plib_card")]])
+    return "\n".join(lines), mkb
+
+
+def plib_home_text():
+    counts = plib_counts()
+    total = sum(counts.values())
+    nonzero = sum(1 for v in counts.values() if v)
+    return "\n".join([
+        "📚 مكتبة الأنماط العربية — الأنماط "
+        "التي دفعت فعلاً",
+        "بطاقات أنماط عامة مُقطّرة من تقارير "
+        "مكشوفة علنية: لكل بطاقة الآلية على "
+        "مستوى الفهم، وشكل الدليل الذي أقنع "
+        "المحكّم، وإصلاح المدافع. لا نصوص "
+        "تقارير منسوخة ولا بيانات غير علنية — "
+        "ادرس النمط قبل الصيد، لا التقرير.",
+        f"في المكتبة الآن {total} بطاقة "
+        f"معتمدة في {nonzero} أصناف.",
+        "اختر صنفاً من الأزرار للتصفّح، أو "
+        "أرسل /plib متبوعاً بكلمة للبحث في "
+        "العناوين والآليات.",
+        "وللمساهمة ببطاقة من عندك: /plibadd — "
+        "تهبط معلّقة ولا تظهر في المكتبة إلا "
+        "باعتماد الأدمن."])
+
+
+def plib_home_kb():
+    counts = plib_counts()
+    rows = []
+    keys = list(_QA_CLASS_LABELS)
+    for i in range(0, len(keys), 2):
+        row = []
+        for k in keys[i:i + 2]:
+            row.append((
+                f"{_QA_CLASS_LABELS[k]} "
+                f"({counts.get(k, 0)})",
+                f"plib_cls:{k}"))
+        rows.append(row)
+    rows.append([("📝 أضف نمطاً", "plib_new"),
+                 ("📝 مقترحاتي", "plib_mine")])
+    return kb(rows)
+
+
+def plib_class_picker_kb():
+    rows = []
+    keys = list(_QA_CLASS_LABELS)
+    for i in range(0, len(keys), 2):
+        row = []
+        for k in keys[i:i + 2]:
+            row.append((_QA_CLASS_LABELS[k],
+                        f"plib_new_cls:{k}"))
+        rows.append(row)
+    return kb(rows)
+
+
+def plib_class_text(cls):
+    if cls not in _QA_CLASS_LABELS:
+        return "❌ صنف غير معروف."
+    rows = plib_approved_rows(cls)
+    label = _QA_CLASS_LABELS[cls]
+    if not rows:
+        return (f"📚 {label}: لا بطاقات معتمدة "
+                "في هذا الصنف بعد — كن أول من "
+                "يساهم بواحدة عبر /plibadd "
+                "(تظهر بعد اعتماد الأدمن).")
+    lines = [f"📚 {label} — {len(rows)} بطاقة:"]
+    for i, r in enumerate(rows, 1):
+        lines.append(f"{i}. {r['title']}")
+    lines.append("اختر بطاقة من الأزرار "
+                 "لقراءتها كاملة.")
+    return "\n".join(lines)
+
+
+def plib_class_kb(cls):
+    rows = []
+    if cls in _QA_CLASS_LABELS:
+        for r in plib_approved_rows(cls)[
+                :_PLIB_LIST_CAP]:
+            rows.append([(r["title"][:40],
+                          f"plib_view:{r['id']}")])
+    rows.append([("📚 كل الأصناف", "plib_card")])
+    return kb(rows)
+
+
+def plib_search_card(query):
+    """Keyword search over approved titles +
+    mechanisms (substring; Arabic as-is, ASCII
+    case-insensitive). Returns (text, kb)."""
+    q = (query or "").strip()
+    if not q:
+        return ("❌ أرسل كلمة بحث بعد /plib.",
+                MAIN_KB)
+    low = q.lower()
+    hits = [r for r in plib_approved_rows()
+            if low in r["title"].lower()
+            or low in r["mechanism"].lower()]
+    if not hits:
+        return (f"🔎 لا بطاقات معتمدة تطابق "
+                f"«{q}» — جرّب كلمة أعمّ، أو "
+                "تصفّح الأصناف من /plib.",
+                plib_home_kb())
+    lines = [f"🔎 نتائج «{q}»: "
+             f"{len(hits)} بطاقة"]
+    shown = hits[:_PLIB_SEARCH_CAP]
+    for i, r in enumerate(shown, 1):
+        lines.append(
+            f"{i}. [{_QA_CLASS_LABELS.get(r['class'], r['class'])}] "
+            f"{r['title']}")
+    if len(hits) > len(shown):
+        lines.append(
+            f"…و{len(hits) - len(shown)} نتيجة "
+            "أخرى — ضيّق كلمة البحث.")
+    rows = [[(r["title"][:40],
+              f"plib_view:{r['id']}")]
+            for r in shown]
+    rows.append([("📚 مكتبة الأنماط", "plib_card")])
+    return "\n".join(lines), kb(rows)
+
+
+def plib_mine_card(user_id):
+    """«📝 مقترحاتي»: the caller's own proposals
+    and their statuses — his rows only."""
+    rows = plib_my_rows(user_id)
+    head = "📝 مقترحاتي في مكتبة الأنماط"
+    if not rows:
+        return "\n".join([
+            head,
+            "لم تقدّم أي بطاقة بعد. إن درست "
+            "نمطاً عاماً من تقارير مكشوفة وتريد "
+            "مشاركته مع زملائك، ابدأ بـ /plibadd "
+            "— بطاقتك تُراجع عند الأدمن ولا "
+            "تظهر في المكتبة إلا باعتماده."])
+    counts = {"pending": 0, "approved": 0,
+              "rejected": 0}
+    for r in rows:
+        if r["status"] in counts:
+            counts[r["status"]] += 1
+    lines = [
+        head,
+        f"مقترحاتك: {len(rows)} • معتمدة "
+        f"{counts['approved']} • معلّقة "
+        f"{counts['pending']} • لم تُعتمد "
+        f"{counts['rejected']}",
+        "البطاقة المعتمدة تظهر في المكتبة "
+        "باسمك المجهّل «طالب #» كهاش لوحة "
+        "الشرف — لا اسمك ولا معرّفك."]
+    for r in rows:
+        lines.append(
+            f"• {_PLIB_STATUS_LABELS.get(r['status'], r['status'])}"
+            f" — «{r['title']}» "
+            f"({_QA_CLASS_LABELS.get(r['class'], r['class'])})")
+    return "\n".join(lines)
+
+
+def _plib_decision_kb(cid):
+    return kb([[
+        ("✅ اعتماد في المكتبة", f"plib_ok:{cid}"),
+        ("🚫 رفض", f"plib_no:{cid}")]])
+
+
+def _plib_admin_review_text(card):
+    return "\n".join([
+        "📚 بطاقة نمط بانتظار قرارك",
+        f"من: {_plib_credit(card)}",
+        _plib_card_body(card),
+        "الاعتماد ينشر البطاقة في مكتبة "
+        "الأنماط باسم المساهم المجهّل «طالب #»."])
+
+
+def plib_submit_card(user_id, cls, title,
+                     mechanism, evidence, fix,
+                     now=None, notify=None):
+    """The contribution's final step (the
+    /report pattern): validate + store PENDING
+    via plib_submit, hand the admin his review
+    card with decision buttons, and return the
+    student's receipt text."""
+    res = plib_submit(user_id, cls, title,
+                      mechanism, evidence, fix,
+                      now=now)
+    if "error" in res:
+        return res["error"]
+    card = plib_get_card(res["id"])
+    notify = notify or send
+    try:
+        notify(ADMIN_ID,
+               _plib_admin_review_text(card),
+               _plib_decision_kb(card["id"]))
+    except Exception:
+        pass
+    return "\n".join([
+        "✅ وصلت بطاقتك وهي بانتظار مراجعة "
+        "الأدمن.",
+        f"العنوان: «{card['title']}»",
+        "إن اعتمدها الأدمن دخلت مكتبة الأنماط "
+        "باسمك المجهّل «طالب #»، وتابع حالتها "
+        "في أي وقت من «📝 مقترحاتي» في /plib."])
+
+
+def plib_pending_list_card(user_id):
+    """The admin's pending queue — titles and
+    contributors only to the admin himself;
+    anyone else gets the refusal line and
+    nothing of the queue."""
+    if user_id != ADMIN_ID:
+        return ("🚫 قائمة المقترحات المعلّقة "
+                "للأدمن فقط.")
+    rows = plib_pending_rows()
+    if not rows:
+        return ("📚 لا بطاقات معلّقة الآن — "
+                "قائمة اعتماد مكتبة الأنماط "
+                "فارغة.")
+    lines = [f"📚 بطاقات معلّقة بانتظار قرارك: "
+             f"{len(rows)}"]
+    for r in rows[:_PLIB_LIST_CAP]:
+        lines.append(
+            f"• [{_QA_CLASS_LABELS.get(r['class'], r['class'])}] "
+            f"«{r['title']}» — من "
+            f"{_plib_credit(r)}")
+    if len(rows) > _PLIB_LIST_CAP:
+        lines.append(
+            f"…و{len(rows) - _PLIB_LIST_CAP} "
+            "أخرى أقدم.")
+    lines.append("افتح أي بطاقة من الأزرار "
+                 "لقراءتها كاملة والقرار فيها.")
+    return "\n".join(lines)
+
+
+def plib_pending_list_kb(user_id):
+    if user_id != ADMIN_ID:
+        return MAIN_KB
+    rows = [[(r["title"][:40],
+              f"plib_pview:{r['id']}")]
+            for r in plib_pending_rows()[
+                :_PLIB_LIST_CAP]]
+    rows.append([("📚 مكتبة الأنماط", "plib_card")])
+    return kb(rows)
+
+
+def plib_admin_review(cid, viewer_id):
+    """(text, keyboard): the admin opens one
+    pending card in full, with decision
+    buttons. Admin-only, like the queue."""
+    if viewer_id != ADMIN_ID:
+        return ("🚫 مراجعة المقترحات للأدمن "
+                "فقط.", MAIN_KB)
+    card = plib_get_card(cid)
+    if card is None:
+        return ("❌ بطاقة غير موجودة.", MAIN_KB)
+    if card["status"] != "pending":
+        return ("هذه البطاقة لم تعد معلّقة — "
+                "حالتها: "
+                + _PLIB_STATUS_LABELS.get(
+                    card["status"], card["status"]),
+                MAIN_KB)
+    return (_plib_admin_review_text(card),
+            _plib_decision_kb(cid))
+
+
+def plib_decision_callback(chat_id, data,
+                           decider_id, notify=None):
+    """The admin's approve/reject buttons (the
+    shield pattern). Approval publishes the
+    card and tells the contributor; rejection
+    is silent — the contributor reads it in
+    «📝 مقترحاتي»."""
+    notify = notify or send
+    action, cid = data.split(":", 1)
+    if decider_id != ADMIN_ID:
+        return "🚫 هذا القرار للأدمن فقط."
+    card = plib_get_card(cid)
+    if not card or card["status"] != "pending":
+        return "هذه البطاقة لم تعد معلّقة."
+    decided = plib_decide(cid, action == "plib_ok")
+    if decided is None:
+        return "هذه البطاقة لم تعد معلّقة."
+    if action == "plib_ok":
+        try:
+            notify(card["contributor"],
+                   "📚 اعتمد الأدمن بطاقتك ودخلت "
+                   "مكتبة الأنماط باسمك المجهّل "
+                   "«طالب #»:\n" + card["title"])
+        except Exception:
+            pass
+        return (f"✅ اعتُمدت ودخلت المكتبة: "
+                f"«{card['title']}»")
+    return (f"🚫 رُفضت البطاقة: "
+            f"«{card['title']}»")
+
+
+def plib_decide(cid, approve):
+    """Admin decision on a pending card.
+    Approve -> status approved (the card is
+    public from this moment). Reject -> status
+    only. Returns the card or None."""
+    card = plib_get_card(cid)
+    if not card or card["status"] != "pending":
+        return None
+    with db() as c:
+        c.execute(
+            "UPDATE pattern_cards SET status=?"
+            " WHERE id=?",
+            ("approved" if approve else "rejected",
+             cid))
+    card["status"] = "approved" if approve \
+        else "rejected"
+    return card
+
+
+PLIBADD_PROMPT = (
+    "📚 أضف بطاقة نمط إلى مكتبة الأنماط: "
+    "اختر صنف النمط أولاً من الأزرار، ثم "
+    "سأطلب منك على الترتيب: العنوان، الآلية، "
+    "ما أقنع المحكّم، والإصلاح.\n"
+    "البطاقة نمط عام من تقارير مكشوفة علنية — "
+    "لا تقرير بعينه ولا بيانات غير علنية. "
+    "والمكتبة تشرح الآليات فقط: حارس محتوى "
+    "الأكاديمية يرفض تلقائياً أي نص يحمل "
+    "أمر أداة هجوم أو حمولة، مع سبب الرفض. "
+    "بطاقتك تهبط معلّقة ولا تظهر إلا باعتماد "
+    "الأدمن.")
+
+
+def _plib_title_prompt(cls):
+    return (
+        f"📚 الصنف: "
+        f"{_QA_CLASS_LABELS.get(cls, cls)}\n"
+        f"أرسل عنوان البطاقة (حتى "
+        f"{_PLIB_TITLE_CAP} حرفاً) — عنوان "
+        "يصف النمط نفسه لا تقريراً بعينه.")
+
+
+def _plib_mechanism_prompt():
+    return (
+        "🧩 الآن أرسل «الآلية»: كيف يعمل "
+        "النمط مرحلة بمرحلة على مستوى الفهم "
+        f"(حتى {_PLIB_FIELD_CAP} حرفاً) — "
+        "بلا أوامر تنفيذ ولا حمولات.")
+
+
+def _plib_evidence_prompt():
+    return (
+        "🎯 الآن أرسل «ما أقنع المحكّم»: "
+        "شكل الدليل الذي جعل تقارير هذا "
+        "النمط مقنعة ومقبولة (حتى "
+        f"{_PLIB_FIELD_CAP} حرفاً).")
+
+
+def _plib_fix_prompt():
+    return (
+        "🛡️ أخيراً أرسل «الإصلاح»: ما يفعله "
+        "المدافع لسدّ هذا النمط (حتى "
+        f"{_PLIB_FIELD_CAP} حرفاً).")
+
+
+
 
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
@@ -30428,6 +31622,26 @@ def handle_message(msg):
     if text.startswith("/shield"):
         send(chat_id, shield_list_card(user.get("id")),
              MAIN_KB)
+        return
+    if text.startswith("/plibpending"):
+        uid = user.get("id")
+        send(chat_id, plib_pending_list_card(uid),
+             plib_pending_list_kb(uid))
+        return
+    if text.startswith("/plibadd"):
+        STATE[chat_id] = {
+            "step": "plibadd_await_class"}
+        send(chat_id, PLIBADD_PROMPT,
+             plib_class_picker_kb())
+        return
+    if text.startswith("/plib"):
+        arg = text[len("/plib"):].strip()
+        if arg:
+            txt, mkb = plib_search_card(arg)
+            send(chat_id, txt, mkb)
+        else:
+            send(chat_id, plib_home_text(),
+                 plib_home_kb())
         return
     if text.startswith("/satmap"):
         arg = text[len("/satmap"):].strip()
@@ -31636,6 +32850,77 @@ def handle_message(msg):
             user.get("id"), text), MAIN_KB)
         return
     if state and state["step"] == \
+            "plibadd_await_class":
+        send(chat_id, PLIBADD_PROMPT,
+             plib_class_picker_kb())
+        return
+    if state and state["step"] in (
+            "plibadd_await_title",
+            "plibadd_await_mechanism",
+            "plibadd_await_evidence",
+            "plibadd_await_fix"):
+        step = state["step"]
+        caps = {
+            "plibadd_await_title":
+                ("العنوان", _PLIB_TITLE_CAP),
+            "plibadd_await_mechanism":
+                ("الآلية", _PLIB_FIELD_CAP),
+            "plibadd_await_evidence":
+                ("ما أقنع المحكّم",
+                 _PLIB_FIELD_CAP),
+            "plibadd_await_fix":
+                ("الإصلاح", _PLIB_FIELD_CAP)}
+        label, cap = caps[step]
+        value = text.strip()
+        if not value:
+            send(chat_id,
+                 f"❌ حقل «{label}» فارغ — "
+                 "أرسله نصاً.")
+            return
+        if len(value) > cap:
+            send(chat_id,
+                 f"❌ حقل «{label}» أطول من "
+                 f"{cap} حرفاً — اختصره وأعد "
+                 "الإرسال.")
+            return
+        hit = plib_guard_hit(value)
+        if hit:
+            STATE.pop(chat_id, None)
+            send(chat_id, _plib_guard_reason(hit),
+                 MAIN_KB)
+            return
+        if step == "plibadd_await_title":
+            STATE[chat_id] = {
+                "step": "plibadd_await_mechanism",
+                "cls": state.get("cls"),
+                "title": value}
+            send(chat_id, _plib_mechanism_prompt())
+        elif step == "plibadd_await_mechanism":
+            STATE[chat_id] = {
+                "step": "plibadd_await_evidence",
+                "cls": state.get("cls"),
+                "title": state.get("title"),
+                "mechanism": value}
+            send(chat_id, _plib_evidence_prompt())
+        elif step == "plibadd_await_evidence":
+            STATE[chat_id] = {
+                "step": "plibadd_await_fix",
+                "cls": state.get("cls"),
+                "title": state.get("title"),
+                "mechanism": state.get("mechanism"),
+                "evidence": value}
+            send(chat_id, _plib_fix_prompt())
+        else:
+            draft = dict(state)
+            STATE.pop(chat_id, None)
+            send(chat_id, plib_submit_card(
+                user.get("id"), draft.get("cls"),
+                draft.get("title"),
+                draft.get("mechanism"),
+                draft.get("evidence"), value),
+                MAIN_KB)
+        return
+    if state and state["step"] == \
             "logresult_await_program":
         name = text.strip()
         if not name:
@@ -32322,6 +33607,44 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "satmap_await_name"}
         send(chat_id, SATMAP_PROMPT)
+    elif data == "plib_card":
+        send(chat_id, plib_home_text(),
+             plib_home_kb())
+    elif data.startswith("plib_cls:"):
+        cls = data[len("plib_cls:"):]
+        send(chat_id, plib_class_text(cls),
+             plib_class_kb(cls))
+    elif data.startswith("plib_view:"):
+        txt, mkb = plib_card_view(
+            data[len("plib_view:"):],
+            user.get("id"))
+        send(chat_id, txt, mkb)
+    elif data == "plib_mine":
+        send(chat_id, plib_mine_card(
+            user.get("id")), MAIN_KB)
+    elif data == "plib_new":
+        STATE[chat_id] = {
+            "step": "plibadd_await_class"}
+        send(chat_id, PLIBADD_PROMPT,
+             plib_class_picker_kb())
+    elif data.startswith("plib_new_cls:"):
+        cls = data[len("plib_new_cls:"):]
+        if cls in _QA_CLASS_LABELS:
+            STATE[chat_id] = {
+                "step": "plibadd_await_title",
+                "cls": cls}
+            send(chat_id, _plib_title_prompt(cls))
+        else:
+            send(chat_id, "❌ صنف غير معروف.",
+                 plib_class_picker_kb())
+    elif data.startswith("plib_pview:"):
+        txt, mkb = plib_admin_review(
+            data[len("plib_pview:"):],
+            user.get("id"))
+        send(chat_id, txt, mkb)
+    elif data.startswith(("plib_ok:", "plib_no:")):
+        send(chat_id, plib_decision_callback(
+            chat_id, data, user.get("id")))
     elif data == "honorboard_card":
         send(chat_id, honorboard_card(user.get("id")),
              MAIN_KB)
