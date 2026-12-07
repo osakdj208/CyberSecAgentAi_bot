@@ -698,7 +698,7 @@ class CatalogAndVersionTest(unittest.TestCase):
 
     def test_version(self):
         self.assertEqual(bot.BOT_VERSION,
-                         "v12.84")
+                         "v12.85")
 
     def test_catalog_items(self):
         self.assertIn("(80) آلة زمن الأصول",
