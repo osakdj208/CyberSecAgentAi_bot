@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.85"
+BOT_VERSION = "v12.86"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1545,6 +1545,65 @@ CATALOG_NOTE = (
     "يوجّه: /twin للخريطة الكاملة، "
     "/relmap للعلاقات، /history "
     "للخط الزمني. ولا يُخزَّن شيء. "
+    "(85) محلل اتجاهات الاستغلال — "
+    "بطاقة اتجاهات من مصدرين علنيين "
+    "فقط: كتالوج CISA KEV (بقارئ "
+    "_kev_feed نفسه الذي يقرأه /cve، "
+    "مخزّناً مؤقتاً ومشتركاً) ودرجات "
+    "FIRST EPSS العامة. بصيغتين: "
+    "/trend بلا معرّف يعرض أحدث "
+    "إضافات الكتالوج بترتيب تاريخ "
+    "إضافتها نفسه (الأحدث أولاً، "
+    "وكسر التعادل بمعرّف CVE، "
+    "والحدّ 10 — بلا قطع نافذة أيام "
+    "مخترع، فالخلاصة القديمة تُدرج "
+    "بحداثتها أيضاً، والعمر يُحسب "
+    "«قبل N يوماً» على ساعة "
+    "محقونة)، وعلم ارتباط حملة "
+    "الفدية حين يحمله الإدخال؛ "
+    "وقسم «يمسّ راداراتك» يربط "
+    "الكتالوج ببصمات الطالب "
+    "المحفوظة هو وحده — أساسات "
+    "مراقبات /techwatch (مكدّساتها "
+    "المطبّعة تُعاد إلى شكل العناصر "
+    "المكتشفة بمحوّل موثّق يعيد "
+    "حتى اسم الفئة اللاتيني الذي "
+    "يُصغّره مفتاح المكدّس) وأطالس "
+    "/twin (عناصر ساق التقنية "
+    "الخام) — بمطابقة البوت الواحدة "
+    "نفسها: منتجات _cve_products "
+    "على سطح _kev_haystack "
+    "المشترك الذي تطابق به "
+    "techwatch_kev_counts؛ لا "
+    "مطابِق ثانٍ يُبنى. وKEV بلا "
+    "نطاقات إصدارات، فكل ارتباط "
+    "مطابقة اسم منتج — تُطبع كذلك "
+    "والحكم على إصدار الطالب "
+    "يبقى يدوياً. وبصمات الطالب "
+    "محلية لكن الكتالوج ليس "
+    "محلياً: عند تعذّر قراءته "
+    "يُعلِن قسما البطاقة العامة "
+    "ذلك ولا يُعرض اتجاه ولا "
+    "ارتباط من فراغ. و/trend "
+    "<CVE> ملف ثغرة واحدة: درجة "
+    "EPSS ومرتبتها المئوية كلٌّ "
+    "بسطر «ما تعنيه» مطبوع "
+    "(الدرجة احتمال الاستغلال "
+    "الإحصائي خلال 30 يوماً، "
+    "والمرتبة موضعها بين كل "
+    "المُقيَّمة)، وغياب الدرجة "
+    "يُعلَن «لا درجة EPSS منشورة "
+    "لهذا المعرّف» ولا تُخمَّن؛ "
+    "وحضور KEV بتاريخ إضافتها "
+    "وموعد معالجتها الفيدرالي "
+    "ووصفها حين توجد، وغيابها "
+    "يُطبع بسطره الحرفي: ليست في "
+    "كتالوج المستغَلّ المعروف — "
+    "لا يعني أنها آمنة. والمعرّف "
+    "يُتحقّق بنمطه وغير الصالح "
+    "يُرفض بصدق. والبطاقة تقرأ "
+    "بصمات صاحبها المحفوظة ولا "
+    "تكتب شيئاً. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -3319,6 +3378,7 @@ MAIN_KB = kb([
     [("🕰️ آلة زمن الأصول", "history_card"),
      ("🎣 مؤشرات CNAME المعلّق", "dangle_card")],
     [("🏢 بطاقة استخبارات المنظمة", "orgcard_card")],
+    [("📈 محلل اتجاهات الاستغلال", "trend_card")],
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
@@ -29950,6 +30010,22 @@ def techwatch_diff(old_stack, new_stack):
             + len(version)}
 
 
+def _kev_haystack(entry):
+    """The text one KEV entry is
+    matched against: vendorProject
+    + product, lowercased — the
+    match surface the /cve section
+    has always used, factored out
+    so techwatch_kev_counts and the
+    v12.86 trend correlation share
+    exactly one matcher."""
+    return ((entry.get(
+        "vendorProject") or "")
+        + " " +
+        (entry.get("product")
+         or "")).lower()
+
+
 def techwatch_kev_counts(detected, kev_fetch=None):
     """{product: KEV entry count} for the NEW
     stack, via the /cve section's own machinery:
@@ -29978,10 +30054,7 @@ def techwatch_kev_counts(detected, kev_fetch=None):
     for product, kws in keywords.items():
         hits = 0
         for entry in entries or []:
-            haystack = (
-                (entry.get("vendorProject") or "")
-                + " " +
-                (entry.get("product") or "")).lower()
+            haystack = _kev_haystack(entry)
             if any(kw in haystack for kw in kws):
                 hits += 1
         if hits:
@@ -37649,6 +37722,725 @@ def orgcard_card_lookup(text, **kw):
         "هي ما نشرته المنظمة بنفسها في "
         "صفحتها الرئيسية. ولا يُخزَّن شيء.")
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- v12.86
+# «📈 محلل اتجاهات الاستغلال» (bot v12.86):
+# stage E6 of the expert list — an
+# exploitation-trend analyst over TWO
+# public feeds: the CISA KEV catalog
+# (vulnerabilities CISA confirms are
+# exploited in the wild) and FIRST's
+# EPSS scores (a statistical estimate of
+# near-term exploitation probability).
+# Two forms: /trend with no argument
+# renders the trend card — the catalog's
+# newest additions plus the KEV entries
+# that touch the caller's OWN stored
+# fingerprints; /trend <CVE-ID> renders
+# one CVE's dossier (its EPSS score and
+# percentile, each with a printed
+# «what it means» line, and its KEV
+# presence with dates and description).
+#
+# DOCTRINE:
+# * PUBLIC FEEDS ONLY: the KEV catalog
+#   via the /cve section's own _kev_feed
+#   (cached, shared), EPSS via FIRST's
+#   public API (api.first.org). No key,
+#   no account, nothing else is read.
+# * THE CORRELATION REUSES THE ONE
+#   MATCHER: products come from
+#   _cve_products and entries match by
+#   the exact keyword-in-haystack rule
+#   techwatch_kev_counts performs — the
+#   haystack itself is the shared
+#   _kev_haystack, so there is no second
+#   matcher. KEV carries no version
+#   ranges, so every correlation hit is
+#   a NAME match; the card says so, and
+#   judging the caller's own version
+#   stays manual, exactly as /cve rules.
+# * STORED DATA, READ-ONLY: the
+#   correlation reads the caller's own
+#   techwatch baselines (the normalized
+#   stacks of v12.65) and twin atlases
+#   (the tech legs' raw detected items).
+#   A stored stack is NOT the raw
+#   detected list _cve_products consumes,
+#   so _trend_detected_from_stack adapts
+#   it back — including restoring the
+#   one Latin-bearing category name the
+#   stack key lowercases («مكتبة
+#   JavaScript»). The card writes
+#   nothing; reads are the feature.
+# * ABSENCE IS ABSENCE, NEVER SAFETY: a
+#   CVE outside KEV, or a fingerprint
+#   with no KEV match, prints exactly
+#   that. The catalog lists only
+#   CONFIRMED exploitation; the doctrine
+#   line «ليست في كتالوج المستغَلّ
+#   المعروف — لا يعني أنها آمنة» rides
+#   the dossier card verbatim.
+# * FEED LOCALITY, STATED: the caller's
+#   fingerprints are local, but the
+#   catalog is NOT — matching needs the
+#   feed. When the KEV feed cannot be
+#   read, BOTH overview sections declare
+#   it and no trend or correlation is
+#   rendered from thin air. The
+#   dossier's sections fail independently
+#   the same way (EPSS down never hides
+#   KEV, and vice versa).
+# * «LATEST» IS RECENCY, NOT A WINDOW:
+#   the newest additions are the feed's
+#   own dateAdded order (ties broken by
+#   CVE id for determinism), capped at
+#   10 — no invented days-window cutoff
+#   filters the catalog, so an old feed
+#   still lists by recency. Ages («قبل
+#   N يوماً») are computed against an
+#   injected clock, in whole UTC days.
+
+_TREND_LATEST_CAP = 10
+_TREND_GROUP_CAP = 8
+_TREND_GROUP_RECENT = 3
+_TREND_DESC_CAP = 300
+_TREND_EPSS_URL = "https://api.first.org/data/v1/epss"
+_TREND_CVE_RE = re.compile(
+    r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
+_TREND_OVERVIEW_WORDS = frozenset(
+    ("عام", "اتجاهات", "الكل", "overview"))
+_TREND_NOT_IN_KEV = (
+    "ليست في كتالوج المستغَلّ المعروف — "
+    "لا يعني أنها آمنة")
+_TREND_STACK_NAME_FIX = {
+    "مكتبة javascript": "مكتبة JavaScript"}
+
+TREND_PROMPT = (
+    "📈 محلل اتجاهات الاستغلال: أرسل "
+    "معرّف ثغرة بصيغة CVE-2021-44228 "
+    "لعرض ملفّها — درجة EPSS وما تعنيه "
+    "ومرتبتها المئوية، وحضورها في "
+    "كتالوج CISA KEV للمستغَلّ فعلياً — "
+    "أو أرسل كلمة «عام» لبطاقة "
+    "الاتجاهات: أحدث ما أُضيف إلى KEV، "
+    "وما يمسّ بصمات مراقباتك "
+    "(/techwatch) وتوائمك (/twin) "
+    "المحفوظة.")
+
+
+def _trend_age_days(date_str, now):
+    """Whole days between a feed date
+    (YYYY-MM-DD) and the injected clock,
+    in UTC; None when the date is
+    unparseable or lies in the future
+    (a future feed date is a feed fact,
+    never a negative age)."""
+    try:
+        added = datetime.datetime.strptime(
+            (date_str or "")[:10],
+            "%Y-%m-%d").date()
+    except Exception:
+        return None
+    today = datetime.datetime.fromtimestamp(
+        now, datetime.timezone.utc).date()
+    days = (today - added).days
+    return days if days >= 0 else None
+
+
+def _trend_age_phrase(days):
+    if days is None:
+        return ""
+    if days == 0:
+        return "، اليوم"
+    if days == 1:
+        return "، قبل يوم"
+    if days == 2:
+        return "، قبل يومين"
+    if days <= 10:
+        return f"، قبل {days} أيام"
+    return f"، قبل {days} يوماً"
+
+
+def _trend_count_phrase(total):
+    """Arabic count phrase for a KEV
+    match total on a correlation line."""
+    if total == 1:
+        return "إدخال واحد مطابق"
+    if total == 2:
+        return "إدخالان مطابقان"
+    if total <= 10:
+        return f"{total} إدخالات مطابقة"
+    return f"{total} إدخالاً مطابقاً"
+
+
+def _trend_entry_label(entry):
+    """«vendor product» for one KEV
+    entry, without doubling the vendor
+    when the product already carries
+    it."""
+    vendor = (entry.get("vendorProject")
+              or "").strip()
+    product = (entry.get("product")
+               or "").strip()
+    if vendor and product:
+        if vendor.lower() in product.lower():
+            return product
+        return f"{vendor} {product}"
+    return product or vendor or "منتج غير مسمّى"
+
+
+def _trend_entry_line(entry, now=None):
+    """One KEV entry as a card line: id,
+    label, addition date (+ age against
+    the injected clock), and the
+    ransomware-campaign flag when the
+    feed marks the entry Known."""
+    cve = (entry.get("cveID") or "؟").strip()
+    line = f"• {cve} — " \
+        f"{_trend_entry_label(entry)}"
+    added = (entry.get("dateAdded")
+             or "").strip()
+    if added:
+        age = ""
+        if now is not None:
+            age = _trend_age_phrase(
+                _trend_age_days(added, now))
+        line += f" (أُضيف {added}{age})"
+    if (entry.get(
+            "knownRansomwareCampaignUse")
+            or "").strip().lower() == "known":
+        line += ("\n   🧨 مرتبطة بحملات "
+                 "فدية معروفة")
+    return line
+
+
+def _trend_kev_latest(entries, cap=None):
+    """The catalog's newest additions:
+    the feed's own dateAdded order,
+    ties broken by CVE id (both
+    descending) so the listing is
+    deterministic. Recency only — no
+    days-window cutoff is invented."""
+    if cap is None:
+        cap = _TREND_LATEST_CAP
+    ordered = sorted(
+        entries or [],
+        key=lambda e: (
+            (e.get("dateAdded") or ""),
+            (e.get("cveID") or "")),
+        reverse=True)
+    return ordered[:cap]
+
+
+def _trend_detected_from_stack(stack):
+    """Adapt one stored techwatch stack
+    ([{key, label, version}] — the
+    normalized records of v12.65) back
+    into the detected-item shape
+    ([{name, detail}]) _cve_products
+    consumes, so the ONE product mapper
+    serves stored baselines too. The
+    Server category is rebuilt as
+    «الخادم» with product/version
+    tokens rejoined; every other
+    category takes its name from the
+    key's prefix (restoring the one
+    Latin-bearing name the key
+    lowercases) and its detail from
+    label + version."""
+    items = []
+    for rec in stack or []:
+        key = rec.get("key") or ""
+        label = rec.get("label") or ""
+        version = rec.get("version")
+        if key.startswith("server:"):
+            detail = label
+            if version:
+                detail = f"{label}/{version}"
+            items.append({"name": "الخادم",
+                          "detail": detail})
+            continue
+        name = key.split(":", 1)[0]
+        name = _TREND_STACK_NAME_FIX.get(
+            name, name)
+        detail = label
+        if version:
+            detail = f"{label} {version}"
+        items.append({"name": name,
+                      "detail": detail})
+    return items
+
+
+def _trend_user_products(user_id):
+    """[(label, origin, products)] from
+    the caller's OWN stored data: every
+    techwatch watch's baselined stacks
+    (adapted back to detected items) and
+    every twin atlas's current tech
+    legs (already detected items) —
+    each mapped by _cve_products, the
+    one product mapper. origin is
+    «techwatch» or «twin» so the card
+    names the source honestly. Another
+    user's data is invisible: every
+    query is keyed by user_id first."""
+    sources = []
+    for watch in techwatch_watches_for(user_id):
+        detected = []
+        for row in techwatch_assets_for(
+                user_id, watch["name"]):
+            if row.get("baseline_ok") and \
+                    row.get("stack"):
+                detected.extend(
+                    _trend_detected_from_stack(
+                        row["stack"]))
+        if detected:
+            sources.append((
+                watch["name"], "techwatch",
+                _cve_products(detected)))
+    for row in twin_rows_for(user_id):
+        current = _twin_json_loads(
+            row["current_json"])
+        if not current:
+            continue
+        detected = []
+        for legs in (current.get("roots")
+                     or {}).values():
+            tech = (legs or {}).get(
+                "tech") or {}
+            if tech.get("ok"):
+                detected.extend(
+                    tech.get("items") or [])
+        if detected:
+            sources.append((
+                row["program"], "twin",
+                _cve_products(detected)))
+    return sources
+
+
+def trend_correlation(user_id, kev_fetch=None):
+    """The KEV entries touching the
+    caller's own stored fingerprints:
+    {feed_ok, has_stored, has_products,
+    groups}. Matching is the /cve
+    section's exact rule — _cve_products
+    keywords against the shared
+    _kev_haystack — the same match
+    techwatch_kev_counts performs; only
+    the collection differs (entries, not
+    counts). Each group: {program,
+    origin, product, total, recent} with
+    recent = the group's newest entries
+    by the feed's own dateAdded order.
+    feed_ok is False when the catalog
+    cannot be read — the fingerprints
+    are local but the catalog is not,
+    so no correlation exists without
+    it."""
+    if kev_fetch is None:
+        kev_fetch = _kev_feed
+    sources = _trend_user_products(user_id)
+    has_stored = bool(sources)
+    merged = {}
+    for label, origin, products in sources:
+        for product in products:
+            kws = set(product.get("kev")
+                      or [])
+            if not kws:
+                continue
+            slot = merged.setdefault(
+                (label, origin,
+                 product["product"]), set())
+            slot.update(kws)
+    has_products = bool(merged)
+    if not has_products:
+        return {"feed_ok": True,
+                "has_stored": has_stored,
+                "has_products": False,
+                "groups": []}
+    try:
+        entries = kev_fetch()
+    except Exception:
+        return {"feed_ok": False,
+                "has_stored": has_stored,
+                "has_products": True,
+                "groups": []}
+    groups = []
+    for (label, origin, product), kws in \
+            merged.items():
+        hits = [e for e in entries or []
+                if any(kw in _kev_haystack(e)
+                       for kw in kws)]
+        if not hits:
+            continue
+        groups.append({
+            "program": label, "origin": origin,
+            "product": product,
+            "total": len(hits),
+            "recent": _trend_kev_latest(
+                hits, cap=_TREND_GROUP_RECENT)})
+    groups.sort(key=lambda g: (
+        -g["total"], g["program"],
+        g["product"]))
+    return {"feed_ok": True,
+            "has_stored": has_stored,
+            "has_products": True,
+            "groups": groups}
+
+
+def _trend_epss_fetch(cve):
+    """FIRST's public EPSS API for one
+    CVE id -> the decoded JSON body."""
+    url = _TREND_EPSS_URL + "?cve=" + \
+        urllib.parse.quote(cve)
+    return _bot_get_json(url, timeout=15)
+
+
+def trend_epss(cve, epss_fetch=None):
+    """{ok, epss, percentile, date} for
+    one CVE from FIRST EPSS, or
+    {ok: False} — a transport failure, an
+    unexpected body, an unparseable
+    score, and «no row for this id» all
+    land in the same honest bucket: no
+    published score is claimed."""
+    if epss_fetch is None:
+        epss_fetch = _trend_epss_fetch
+    try:
+        data = epss_fetch(cve)
+    except Exception:
+        return {"ok": False}
+    rows = (data or {}).get("data")
+    if not isinstance(rows, list) or not rows:
+        return {"ok": False}
+    row = None
+    for cand in rows:
+        if (cand.get("cve") or "").upper() \
+                == cve.upper():
+            row = cand
+            break
+    if row is None:
+        row = rows[0]
+    try:
+        epss = float(row.get("epss"))
+        percentile = float(row.get("percentile"))
+    except (TypeError, ValueError):
+        return {"ok": False}
+    return {"ok": True, "epss": epss,
+            "percentile": percentile,
+            "date": row.get("date")}
+
+
+def _trend_kev_entry(entries, cve):
+    """The catalog entry for one CVE id
+    (case-insensitive), or None — the
+    absence the doctrine line names."""
+    for entry in entries or []:
+        if (entry.get("cveID")
+                or "").upper() == cve.upper():
+            return entry
+    return None
+
+
+def _trend_recent_line(entry, now=None):
+    """One matched entry inside a
+    correlation group: id + addition
+    date (+ age), compact, with the
+    ransomware marker when Known."""
+    cve = (entry.get("cveID") or "؟").strip()
+    text = f"    - {cve}"
+    added = (entry.get("dateAdded")
+             or "").strip()
+    if added:
+        age = ""
+        if now is not None:
+            age = _trend_age_phrase(
+                _trend_age_days(added, now))
+        text += f" (أُضيف {added}{age})"
+    if (entry.get(
+            "knownRansomwareCampaignUse")
+            or "").strip().lower() == "known":
+        text += " 🧨"
+    return text
+
+
+def trend_overview_card(user_id, kev_fetch=None,
+                        now=None):
+    """The /trend card with no argument:
+    (a) the KEV catalog's newest
+    additions by its own dateAdded
+    order, and (b) «يمسّ راداراتك» —
+    the correlation over the caller's
+    own stored fingerprints. When the
+    feed cannot be read, both sections
+    declare it (the fingerprints are
+    local; the catalog is not) and
+    nothing is rendered from thin air."""
+    if kev_fetch is None:
+        kev_fetch = _kev_feed
+    now = time.time() if now is None else now
+    lines = [
+        "📈 محلل اتجاهات الاستغلال",
+        "من مصدرين علنيين: كتالوج CISA "
+        "KEV — ثغرات تؤكّد الوكالة "
+        "استغلالها فعلياً في البرية — "
+        "ودرجات FIRST EPSS الإحصائية. "
+        "لملف ثغرة واحدة: /trend "
+        "CVE-…",
+        ""]
+    try:
+        entries = kev_fetch()
+    except Exception:
+        entries = None
+    if entries is None:
+        lines.append(
+            "🔥 الأحدث إضافتاً إلى KEV:")
+        lines.append(
+            "  ⚠️ تعذّر قراءة كتالوج "
+            "CISA KEV الآن — لا اتجاه "
+            "يُعرض بدلاً منه.")
+        lines.append("")
+        lines.append("🎯 يمسّ راداراتك:")
+        lines.append(
+            "  ⚠️ بصماتك محفوظة محلياً "
+            "لكن المطابقة تجري على "
+            "الكتالوج نفسه — تعذّرت "
+            "قراءته الآن، فلا نتيجة "
+            "ارتباط تُعرض.")
+        lines.append("")
+        lines.append(
+            "أعد المحاولة بعد قليل؛ "
+            "المصدران علنيان ولا يحتاجان "
+            "مفتاحاً.")
+        return "\n".join(lines)
+    lines.append(
+        "🔥 الأحدث إضافتاً إلى كتالوج KEV:")
+    latest = _trend_kev_latest(entries)
+    if not latest:
+        lines.append(
+            "  الكتالوج فارغ في هذه "
+            "القراءة.")
+    for entry in latest:
+        lines.append("  " + _trend_entry_line(
+            entry, now=now))
+    if len(entries) > len(latest):
+        lines.append(
+            f"  (الكتالوج كله "
+            f"{len(entries)} إدخالاً — "
+            f"تُعرض أحدث {len(latest)} "
+            "بإضافتها.)")
+    lines.append("")
+    lines.append(
+        "🎯 يمسّ راداراتك — من بصماتك "
+        "المحفوظة:")
+    corr = trend_correlation(
+        user_id, kev_fetch=lambda: entries)
+    if not corr["has_stored"]:
+        lines.append(
+            "  لا بصمات منتجات محفوظة "
+            "لديك بعد — سجّل مراقبة بـ "
+            "/techwatch أو ابنِ توأماً بـ "
+            "/twin، وستظهر هنا إدخالات "
+            "KEV التي تمسّ منتجات "
+            "بصماتك.")
+    elif not corr["groups"]:
+        if corr["has_products"]:
+            lines.append(
+                "  لا إدخالات KEV تطابق "
+                "منتجات بصماتك المحفوظة "
+                "حالياً — وعدم المطابقة "
+                "ليس شهادة أمان: الكتالوج "
+                "يضم ما تأكّد استغلاله "
+                "فقط.")
+        else:
+            lines.append(
+                "  بصماتك المحفوظة لا "
+                "تتضمن منتجات يربطها "
+                "البوت بكتالوج KEV "
+                "بأسمائها — فلا مطابقة "
+                "تُحسب.")
+    else:
+        shown = corr["groups"][
+            :_TREND_GROUP_CAP]
+        for group in shown:
+            kind = ("مراقبة"
+                    if group["origin"]
+                    == "techwatch"
+                    else "برنامج")
+            lines.append(
+                f"  • {kind} "
+                f"«{group['program']}» — "
+                f"منتج {group['product']}: "
+                f"{_trend_count_phrase(group['total'])} "
+                "في KEV؛ الأحدث:")
+            for entry in group["recent"]:
+                lines.append(
+                    _trend_recent_line(
+                        entry, now=now))
+        extra = len(corr["groups"]) - len(shown)
+        if extra > 0:
+            lines.append(
+                f"  و{extra} مجموعة مطابقة "
+                "أخرى لم تُعرض (المعروض "
+                "الأعلى عدداً أولاً).")
+    lines.append("")
+    lines.append(
+        "المطابقة في «يمسّ راداراتك» "
+        "مطابقة اسم منتج بقاعدة البوت "
+        "نفسها في /cve — وKEV لا ينشر "
+        "نطاقات إصدارات، فالحكم على "
+        "إصدارك الفعلي يبقى يدوياً. "
+        "وغياب المطابقة ليس شهادة أمان. "
+        "البطاقة تقرأ بصماتك المحفوظة "
+        "ولا تكتب شيئاً.")
+    return "\n".join(lines)
+
+
+def trend_cve_card(text, kev_fetch=None,
+                   epss_fetch=None):
+    """One CVE's dossier: its EPSS score
+    and percentile (each with its
+    printed meaning line) and its KEV
+    presence (addition date, federal
+    remediation due date, description —
+    or the absence doctrine line,
+    verbatim). A malformed id is
+    refused honestly; each feed section
+    declares its own failure."""
+    raw = (text or "").strip()
+    if not _TREND_CVE_RE.match(raw):
+        shown = raw[:60]
+        if len(raw) > 60:
+            shown += "…"
+        return (
+            "📈 محلل اتجاهات الاستغلال\n"
+            f"«{shown}» ليس معرّف CVE "
+            "صالحاً — الصيغة: CVE- ثم سنة "
+            "من أربع خانات ثم رقم من أربع "
+            "خانات فأكثر، مثل "
+            "CVE-2021-44228.\n"
+            "أو أرسل /trend بلا معرّف "
+            "لبطاقة الاتجاهات العامة.")
+    cve = raw.upper()
+    if kev_fetch is None:
+        kev_fetch = _kev_feed
+    lines = [f"📈 ملف الثغرة {cve}", ""]
+    epss = trend_epss(cve, epss_fetch)
+    if epss["ok"]:
+        score = epss["epss"]
+        pct = epss["percentile"]
+        lines.append(
+            f"🎲 درجة EPSS: {score:.4f} "
+            f"— أي {score * 100:.1f}%")
+        lines.append(
+            "   ما تعنيه: التقدير "
+            "الإحصائي لاحتمال أن تُستغَلّ "
+            "هذه الثغرة فعلياً خلال "
+            "الثلاثين يوماً القادمة.")
+        lines.append(
+            "📊 المرتبة المئوية "
+            f"(Percentile): {pct * 100:.2f}%")
+        lines.append(
+            "   ما تعنيها: احتمال استغلال "
+            "هذه الثغرة أعلى من "
+            f"{pct * 100:.2f}% من كل "
+            "الثغرات المُقيَّمة في EPSS.")
+        if epss.get("date"):
+            lines.append(
+                "   (درجة محسوبة بتاريخ "
+                f"{epss['date']} — FIRST "
+                "EPSS)")
+    else:
+        lines.append(
+            "🎲 درجة EPSS: لا درجة EPSS "
+            "منشورة لهذا المعرّف — أو "
+            "تعذّر الوصول إلى خدمة FIRST "
+            "الآن؛ لا درجة تُخمَّن.")
+    lines.append("")
+    try:
+        entries = kev_fetch()
+    except Exception:
+        entries = None
+    if entries is None:
+        lines.append(
+            "🔥 كتالوج CISA KEV: ⚠️ "
+            "تعذّر قراءته الآن — حضور "
+            "الثغرة فيه غير محسوب.")
+    else:
+        entry = _trend_kev_entry(entries, cve)
+        if entry is None:
+            lines.append(
+                "🔥 كتالوج CISA KEV: "
+                + _TREND_NOT_IN_KEV + ".")
+            lines.append(
+                "   الكتالوج يضم فقط ما "
+                "تأكّدت CISA من استغلاله "
+                "فعلياً؛ وثغرة خارجه قد "
+                "تكون قابلة للاستغلال ولم "
+                "تُرصد أو لم تُسجَّل بعد.")
+        else:
+            lines.append(
+                "🔥 كتالوج CISA KEV: "
+                "موجودة — استغلالها مؤكّد "
+                "فعلياً.")
+            lines.append(
+                "   المنتج: "
+                + _trend_entry_label(entry))
+            added = (entry.get("dateAdded")
+                     or "").strip()
+            if added:
+                lines.append(
+                    "   أُضيفت إلى الكتالوج: "
+                    + added)
+            due = (entry.get("dueDate")
+                   or "").strip()
+            if due:
+                lines.append(
+                    "   موعد المعالجة المفروض "
+                    "على الوكالات الفيدرالية: "
+                    + due)
+            if (entry.get(
+                    "knownRansomwareCampaignUse")
+                    or "").strip().lower() \
+                    == "known":
+                lines.append(
+                    "   🧨 مرتبطة بحملات "
+                    "فدية معروفة")
+            desc = (entry.get(
+                "shortDescription")
+                or "").strip()
+            if desc:
+                if len(desc) > _TREND_DESC_CAP:
+                    desc = desc[
+                        :_TREND_DESC_CAP
+                    ].rstrip() + "…"
+                lines.append("   الوصف: " + desc)
+    lines.append("")
+    lines.append(
+        "المصدران علنيان: EPSS تقدير "
+        "إحصائي لا تأكيد، وKEV سجلّ "
+        "استغلال مؤكّد لا قائمة شاملة. "
+        "ولا يُخزَّن شيء.")
+    return "\n".join(lines)
+
+
+def trend_card_lookup(text, user_id=None,
+                      kev_fetch=None,
+                      epss_fetch=None, now=None):
+    """The /trend dispatcher: an empty
+    query renders the overview card; a
+    non-empty query is one CVE's
+    dossier (validated inside)."""
+    query = (text or "").strip()
+    if not query:
+        return trend_overview_card(
+            user_id, kev_fetch=kev_fetch,
+            now=now)
+    return trend_cve_card(
+        query, kev_fetch=kev_fetch,
+        epss_fetch=epss_fetch)
 
 # ---------------------------------------------------------------- v12.84
 # «🛡️ رادار الانتحال والتصيّد» (bot v12.84):
@@ -45384,6 +46176,28 @@ def handle_message(msg):
                 "step": "orgcard_await_domain"}
             send(chat_id, ORGCARD_PROMPT)
         return
+    if text.startswith("/trend"):
+        arg = text[len("/trend"):].strip()
+        if arg:
+            send(chat_id, "📈 جارٍ جلب ملف "
+                          "الثغرة من EPSS وKEV…")
+            try:
+                card = trend_card_lookup(
+                    arg, user.get("id"))
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال البطاقة: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            send(chat_id, "📈 جارٍ قراءة "
+                          "كتالوج KEV وبصماتك "
+                          "المحفوظة…")
+            try:
+                card = trend_overview_card(
+                    user.get("id"))
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال البطاقة: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        return
     if text.startswith("/headers"):
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
@@ -46419,6 +47233,26 @@ def handle_message(msg):
             card = orgcard_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال البطاقة: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "trend_await_query":
+        STATE.pop(chat_id, None)
+        if text.strip() in _TREND_OVERVIEW_WORDS:
+            send(chat_id, "📈 جارٍ قراءة "
+                          "كتالوج KEV وبصماتك "
+                          "المحفوظة…")
+            try:
+                card = trend_overview_card(
+                    user.get("id"))
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال البطاقة: {exc}"
+        else:
+            send(chat_id, "📈 جارٍ جلب ملف "
+                          "الثغرة من EPSS وKEV…")
+            try:
+                card = trend_cve_card(text)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال البطاقة: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "exposed_await_target":
@@ -47981,6 +48815,9 @@ def handle_callback(cb):
     elif data == "orgcard_card":
         STATE[chat_id] = {"step": "orgcard_await_domain"}
         send(chat_id, ORGCARD_PROMPT)
+    elif data == "trend_card":
+        STATE[chat_id] = {"step": "trend_await_query"}
+        send(chat_id, TREND_PROMPT)
     elif data == "apkdiff_card":
         STATE[chat_id] = {"step": "apkdiff_await_old"}
         send(chat_id, APKDIFF_PROMPT_OLD)
