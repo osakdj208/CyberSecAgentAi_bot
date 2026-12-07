@@ -525,7 +525,7 @@ class HandlerTests(unittest.TestCase):
             self.assertEqual(
                 bot.STATE[CHAT]["step"],
                 "pwcheck_await_password")
-        self.assertEqual(bot.BOT_VERSION, "v12.89")
+        self.assertEqual(bot.BOT_VERSION, "v12.90")
         self.assertIn("(71) مدقق الجلسات والكوكيز",
                       bot.CATALOG_NOTE)
         self.assertIn("(72) مقيّم قوة كلمات المرور",
