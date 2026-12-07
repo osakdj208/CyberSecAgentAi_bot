@@ -496,7 +496,7 @@ class TestHandlers(unittest.TestCase):
             "logresult_await_program")
 
     def test_version_catalog_keyboard(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.98")
+        self.assertEqual(bot.BOT_VERSION, "v12.99")
         self.assertIn("(61) لوحة الشرف المقلوبة",
                       bot.CATALOG_NOTE)
         flat = [btn["callback_data"] for row in
