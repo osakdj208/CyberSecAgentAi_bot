@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.83"
+BOT_VERSION = "v12.84"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1452,6 +1452,47 @@ CATALOG_NOTE = (
     "وحده. وسطر على شكل سرّ مؤشر "
     "لتحقق يدوي من مالك المستودع — "
     "فقد يكون مفتاح اختبار أو مثالاً. "
+    "(83) رادار الانتحال والتصيّد — "
+    "مراقبة دفاعية لعلامة الطالب: يسجّل "
+    "نطاقه الحقيقي، فيولّد مرشّحات مشابهة "
+    "(typosquats) بقواعد نصّية منشورة "
+    "بترتيب عائلات ثابت هو أيضاً ترتيب "
+    "الفحص وقاعدة فضّ التعادل (أول عائلة "
+    "تنتج المرشّح تحتفظ به): حذف حرف، "
+    "تكرار حرف، تبديل حرفين متجاورين، "
+    "استبدال بمجاور في لوحة مفاتيح "
+    "QWERTY (صفوف منشورة)، إدخال شرطة، "
+    "أحرف متشابهة الشكل (rn↔m و0↔o و1↔l "
+    "وvv→w وcl→d)، وتبديل لاحقة النطاق "
+    "إلى قائمة منشورة (co/net/org/io/"
+    "app/xyz/top/online — وتعمل هذه "
+    "العائلة على اللاحقة أحادية الجزء "
+    "فقط). ثم يُقاس وجود كل مرشّح "
+    "ببيانات علنية فقط: حلّ DoH لسجل A، "
+    "وسجل MX، و — للمُحلّ فقط — حضور في "
+    "سجلّات الشفافية؛ فالوجود يُقاس ولا "
+    "يُفترض، ومن فشل استعلام حلّه نفسه "
+    "يُعدّ «غير مقيس» فلا يُحسب غائباً "
+    "ولا مختفياً. يُفحص 120 مرشّحاً في "
+    "الجولة كحدّ أقصى بترتيب التوليد، "
+    "والباقي يُحتسب على البطاقة ولا "
+    "يُخفى. خط الأساس هو الموجود عند "
+    "التسجيل (لقطة أساس لا تنبيه)، "
+    "والتنبيه الدوري (كل 24 ساعة "
+    "تقريباً عند نشاط الخدمة، ويدوي "
+    "فوري بـ /brandcheck) لا يصدر إلا "
+    "على مشابه جديد ظهر أو موجود "
+    "تصاعدت إشاراته (اكتسب بريداً أو "
+    "شهادات — اكتساب الحلّ وحده لمن كان "
+    "موجوداً بإشارة أخرى ليس تنبيهاً "
+    "بالقاعدة المنشورة)، والمختفي يُعدّ "
+    "في بطاقة الفحص ولا يُنبَّه أبداً. "
+    "والحدّ 3 علامات لكل طالب، ويرى كل "
+    "طالب علاماته وحده. وسطر البطاقة "
+    "الثابت: نطاق مشابه موجود علناً — "
+    "قد يكون مشروعاً أو انتحالاً، "
+    "التحقق يدوي؛ فالوجود إشارة لا "
+    "اتهام. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -1604,6 +1645,21 @@ _PG_DDL = (
            first_seen_ts DOUBLE PRECISION,
            PRIMARY KEY (user_id, org, repo, path,
            line_hash))""",
+    """CREATE TABLE IF NOT EXISTS brand_watches(
+           user_id BIGINT, domain TEXT,
+           created_ts DOUBLE PRECISION,
+           last_check_ts DOUBLE PRECISION,
+           has_baseline INTEGER DEFAULT 0,
+           PRIMARY KEY (user_id, domain))""",
+    """CREATE TABLE IF NOT EXISTS brand_candidates(
+           user_id BIGINT, domain TEXT,
+           candidate TEXT, family TEXT,
+           resolves INTEGER DEFAULT 0,
+           has_mx INTEGER DEFAULT 0,
+           has_certs INTEGER DEFAULT 0,
+           first_seen_ts DOUBLE PRECISION,
+           PRIMARY KEY (user_id, domain,
+           candidate))""",
     """CREATE TABLE IF NOT EXISTS honor_results(
            id TEXT PRIMARY KEY, user_id BIGINT,
            program TEXT, outcome TEXT,
@@ -1951,6 +2007,25 @@ def _db_sqlite():
                first_seen_ts REAL,
                PRIMARY KEY (user_id, org, repo,
                path, line_hash))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS brand_watches(
+               user_id INTEGER, domain TEXT,
+               created_ts REAL,
+               last_check_ts REAL,
+               has_baseline INTEGER DEFAULT 0,
+               PRIMARY KEY (user_id, domain))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS brand_candidates(
+               user_id INTEGER, domain TEXT,
+               candidate TEXT, family TEXT,
+               resolves INTEGER DEFAULT 0,
+               has_mx INTEGER DEFAULT 0,
+               has_certs INTEGER DEFAULT 0,
+               first_seen_ts REAL,
+               PRIMARY KEY (user_id, domain,
+               candidate))"""
     )
     conn.execute(
         """CREATE TABLE IF NOT EXISTS honor_results(
@@ -3142,6 +3217,7 @@ MAIN_KB = kb([
     [("🔎 تسرّبات GitHub", "gh_leaks")],
     [("⛏️ منقّب الكود الموحّد", "codemine_card")],
     [("📡 رادار أسرار GitHub", "ghradar_card")],
+    [("🛡️ رادار الانتحال والتصيّد", "brandwatch_card")],
     [("🔀 مقارنة نسختي تطبيق", "apkdiff_card"),
      ("🔬 التدقيق العميق للتطبيق", "apkdeep_card")],
     [("🍏 تدقيق IPA", "ipa_card")],
@@ -36787,6 +36863,1047 @@ def dangle_card_lookup(text, **kw):
         "التالية. ولا يُخزَّن شيء.")
     return "\n".join(lines)
 
+# ---------------------------------------------------------------- v12.84
+# «🛡️ رادار الانتحال والتصيّد» (bot v12.84):
+# expert-list stage E4 — DEFENSIVE brand
+# monitoring. A student registers his
+# brand's real domain; the radar GENERATES
+# lookalike (typosquat) candidates by
+# PUBLISHED text math, MEASURES which of
+# them actually exist in public DNS/CT
+# data, baselines the existing set, and —
+# on a lazy 24h re-check — alerts only
+# when a NEW lookalike appears or an old
+# one's public signals STRENGTHEN. An
+# existing lookalike is a signal for manual
+# verification, never an accusation: it may
+# be a legitimate namesake.
+#
+# GENERATION (published rules, in this
+# family order — the order is also the
+# check order and the dedupe tie-break:
+# when two families produce the same
+# candidate, the FIRST family in this list
+# keeps it):
+#   1. omission     — delete one SLD char.
+#   2. duplication  — double one SLD char.
+#   3. swap         — swap two adjacent
+#                     SLD chars (equal chars
+#                     produce nothing).
+#   4. keyboard     — replace one SLD char
+#                     with a same-row
+#                     QWERTY neighbour
+#                     (rows: 1234567890 /
+#                     qwertyuiop /
+#                     asdfghjkl / zxcvbnm;
+#                     left neighbour first,
+#                     then right).
+#   5. hyphen       — insert «-» between
+#                     each adjacent pair.
+#   6. confusable   — ASCII lookalike
+#                     substitutions, each
+#                     applied at every
+#                     occurrence, in this
+#                     published order:
+#                     rn->m, m->rn, 0->o,
+#                     o->0, 1->l, l->1,
+#                     vv->w, cl->d.
+#   7. tld          — the unmodified SLD
+#                     under each TLD of the
+#                     published swap list
+#                     (co, net, org, io,
+#                     app, xyz, top,
+#                     online), skipping the
+#                     domain's own TLD.
+#                     This family applies
+#                     only when the suffix
+#                     is a single label —
+#                     two-label suffixes
+#                     (co.uk style) skip it,
+#                     and the README says
+#                     so.
+# The SLD is the label left of the suffix;
+# a two-label suffix is recognised when
+# the label left of a 2-letter TLD is one
+# of co/com/net/org/ac/gov. Any labels
+# left of the SLD are a fixed prefix,
+# carried unchanged into every candidate.
+# Candidates equal to the registered
+# domain itself, or with a malformed SLD,
+# are dropped. At most _BW_CHECK_CAP (120)
+# candidates are CHECKED per round, in
+# generation order; the unchecked
+# remainder is counted on every card,
+# never silently dropped.
+#
+# EXISTENCE (measured, never assumed),
+# per checked candidate, via the existing
+# machinery only: a DoH A lookup
+# (resolves?), a DoH MX lookup (has
+# mail?), and — ONLY for resolving
+# candidates — a CT presence check via
+# the existing census path (has certs?).
+# A candidate whose A lookup FAILS (the
+# resolver answered None) is UNMEASURED
+# this round: it is not stored as absent,
+# not counted as disappeared, and its
+# first later successful measurement is
+# its baseline truth. An MX or CT lookup
+# that fails reads as «unknown» and never
+# overwrites a stored signal.
+#
+# BASELINE HONESTY (the watch family's
+# standing rules): the first census is a
+# baseline, never an alert. A round where
+# NOTHING could be measured changes
+# nothing (declared; retried at the next
+# due round; /brandcheck is always
+# immediate). Alerts fire on: (a) a
+# candidate measured EXISTING (any signal)
+# that was not existing in the baseline —
+# «ظهر نطاق مشابه جديد»; (b) a candidate
+# existing in both rounds whose signals
+# STRENGTHENED — it gained MX or it
+# gained certs («تصاعدت إشاراته», the
+# gained signals named). A candidate that
+# merely gains resolution while already
+# existing via another signal is NOT an
+# alert (published). Disappearances (was
+# existing, now measured not existing)
+# are counted in the manual check card
+# only — silent in the lazy tick — and
+# the stored row follows the latest
+# measurement, so a reappearance is news
+# again. Storage is two new tables on the
+# same adapter (brand_watches /
+# brand_candidates); every stored
+# candidate row holds its family and its
+# three signals. Access: a student sees
+# only his own brands — every query is
+# keyed by the caller's user_id.
+
+_BW_MAX_BRANDS = 3
+_BW_CHECK_CAP = 120
+_BW_ALERT_CAP = 30
+_BW_INTERVAL_H = _WATCH_DEFAULT_INTERVAL_H
+
+_BW_TLD_SWAPS = ("co", "net", "org", "io",
+                 "app", "xyz", "top", "online")
+
+_BW_KEY_ROWS = ("1234567890", "qwertyuiop",
+                "asdfghjkl", "zxcvbnm")
+
+_BW_CONFUSABLES = (("rn", "m"), ("m", "rn"),
+                   ("0", "o"), ("o", "0"),
+                   ("1", "l"), ("l", "1"),
+                   ("vv", "w"), ("cl", "d"))
+
+_BW_SUFFIX2 = ("co", "com", "net", "org",
+               "ac", "gov")
+
+_BW_FAMILIES = (
+    ("omission", "حذف حرف"),
+    ("duplication", "تكرار حرف"),
+    ("swap", "تبديل حرفين متجاورين"),
+    ("keyboard", "مجاور في لوحة المفاتيح"),
+    ("hyphen", "إدخال شرطة"),
+    ("confusable", "أحرف متشابهة الشكل"),
+    ("tld", "تبديل لاحقة النطاق"))
+
+_BW_FAMILY_LABELS = dict(_BW_FAMILIES)
+
+_BW_DOCTRINE = (
+    "نطاق مشابه موجود علناً — قد يكون "
+    "مشروعاً أو انتحالاً، التحقق يدوي")
+
+_BW_HONEST_LINE = (
+    "رادار الانتحال يراقب بيانات DNS "
+    "وسجلّات الشفافية العلنية فقط، "
+    "بمرشّحات مولّدة بقواعد نصّية منشورة "
+    "لا بتخمين: الوجود يُقاس لحظة الفحص "
+    "ولا يُفترض. وظهور نطاق مشابه ليس "
+    "اتهاماً — فقد يكون مشروعاً لجهة "
+    "أخرى تحمل اسماً قريباً؛ التحقق من "
+    "هويته ومحتواه خطوة يدوية لمالك "
+    "العلامة أو ضمن نطاق برنامج مصدّق.")
+
+BRANDWATCH_PROMPT = (
+    "🛡️ رادار الانتحال والتصيّد: أرسل "
+    "نطاق علامتك الحقيقي (مثال: "
+    "example.com) — أولّد مرشّحات مشابهة "
+    "بقواعد منشورة (حذف حرف، تكرار حرف، "
+    "تبديل متجاورين، مجاور لوحة مفاتيح، "
+    "إدخال شرطة، أحرف متشابهة، تبديل "
+    "اللاحقة) وأقيس أيّها موجود فعلاً في "
+    "DNS وسجلّات الشفافية، فيكون الموجود "
+    "خطّ أساس، ثم أعيد الفحص دورياً ولا "
+    "أُنبّهك إلا على مشابه جديد ظهر أو "
+    "تصاعدت إشارات موجود.\n"
+    f"الحدّ: {_BW_MAX_BRANDS} علامات لكل "
+    f"طالب، ويُفحص {_BW_CHECK_CAP} "
+    "مرشّحاً في الجولة كحدّ أقصى.\n"
+    + _BW_HONEST_LINE)
+
+BRANDCHECK_PROMPT = (
+    "🛡️ فحص رادار الانتحال فوري: أرسل "
+    "النطاق كما سجّلته، وسأعيد قياس "
+    "مرشّحاته الآن وأقارنها بخط أساسه: "
+    "الجديد يُسرد، والمتصاعد يُعلَن، "
+    "والمختفي يُعدّ ولا يُنبَّه.")
+
+BRANDREMOVE_PROMPT = (
+    "🛡️ إزالة علامة من رادار الانتحال: "
+    "أرسل النطاق كما سجّلته بالضبط، "
+    "وستُحذف العلامة مع خط أساسها "
+    "ومرشّحاتها المحفوظة.")
+
+
+def _bw_domain(text):
+    """The registered brand domain from the
+    registration message (a bare domain or
+    a URL) -> (domain, None) or
+    (None, error card). The shared DNA
+    parser does the validation; a domain
+    with no dot is refused — there is no
+    SLD to vary."""
+    domain, error = _dna_domain_of(text)
+    if domain is None:
+        return None, error
+    if "." not in domain:
+        return None, (
+            "❌ أرسل نطاقاً بلاحقة (مثال: "
+            "example.com) — لا توليد بلا "
+            "لاحقة.")
+    return domain, None
+
+
+def _bw_split(domain):
+    """(prefix labels, SLD, suffix string)
+    for one registered domain. The suffix
+    is the final label, or the final two
+    labels when they form a known
+    two-label suffix (co.uk style: a
+    co/com/net/org/ac/gov label before a
+    2-letter TLD). The SLD is the label
+    left of the suffix; labels left of it
+    are a fixed prefix."""
+    labels = domain.split(".")
+    if len(labels) >= 3 and \
+            labels[-2] in _BW_SUFFIX2 and \
+            len(labels[-1]) == 2:
+        return labels[:-3], labels[-3], \
+            ".".join(labels[-2:])
+    return labels[:-2], labels[-2], labels[-1]
+
+
+def _bw_key_neighbours():
+    """char -> [same-row QWERTY neighbours,
+    left first then right], from the
+    published rows."""
+    out = {}
+    for row in _BW_KEY_ROWS:
+        for i, ch in enumerate(row):
+            ns = []
+            if i > 0:
+                ns.append(row[i - 1])
+            if i < len(row) - 1:
+                ns.append(row[i + 1])
+            out[ch] = ns
+    return out
+
+
+_BW_NEIGHBOURS = _bw_key_neighbours()
+
+_BW_SLD_RE = re.compile(
+    r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?")
+
+
+def _bw_variants(sld):
+    """(variant SLD, family) pairs in the
+    published family order, positions
+    ascending inside each family. Raw —
+    dedupe and validity live in
+    brandwatch_generate."""
+    out = []
+    n = len(sld)
+    for i in range(n):
+        out.append((sld[:i] + sld[i + 1:],
+                    "omission"))
+    for i in range(n):
+        out.append((sld[:i + 1] + sld[i:],
+                    "duplication"))
+    for i in range(n - 1):
+        if sld[i] != sld[i + 1]:
+            out.append((sld[:i] + sld[i + 1]
+                        + sld[i] + sld[i + 2:],
+                        "swap"))
+    for i, ch in enumerate(sld):
+        for nb in _BW_NEIGHBOURS.get(ch, ()):
+            out.append((sld[:i] + nb
+                        + sld[i + 1:], "keyboard"))
+    for i in range(1, n):
+        out.append((sld[:i] + "-" + sld[i:],
+                    "hyphen"))
+    for pat, rep in _BW_CONFUSABLES:
+        start = 0
+        while True:
+            j = sld.find(pat, start)
+            if j < 0:
+                break
+            out.append((sld[:j] + rep
+                        + sld[j + len(pat):],
+                        "confusable"))
+            start = j + 1
+    return out
+
+
+def brandwatch_generate(domain):
+    """The deduplicated candidate list for
+    one registered domain -> [{candidate,
+    family}] in published generation order
+    (SLD-variant families in their listed
+    order, then the TLD swaps). Dedupe
+    keeps the FIRST family that produced a
+    candidate (the published tie rule);
+    the registered domain itself and
+    malformed SLDs are dropped."""
+    prefix, sld, suffix = _bw_split(domain)
+    head = ".".join(prefix + [sld])
+    seen = {}
+    order = []
+
+    def add(candidate, family):
+        if candidate == domain:
+            return
+        if candidate in seen:
+            return
+        seen[candidate] = family
+        order.append({"candidate": candidate,
+                      "family": family})
+
+    for variant, family in _bw_variants(sld):
+        if not variant or \
+                not _BW_SLD_RE.fullmatch(variant):
+            continue
+        cand = ".".join(prefix + [variant]) \
+            + "." + suffix
+        add(cand, family)
+    if "." not in suffix:
+        for tld in _BW_TLD_SWAPS:
+            if tld == suffix:
+                continue
+            add(head + "." + tld, "tld")
+    return order
+
+
+def _bw_measure_one(candidate, doh,
+                    crtsh_entries):
+    """One candidate's public signals ->
+    {resolves, mx, certs} (mx/certs may be
+    None = the lookup failed, unknown), or
+    None when the A lookup itself failed
+    (the candidate is UNMEASURED this
+    round — a failure of our lookup proves
+    nothing about the name). The CT check
+    runs only for a resolving candidate,
+    per the published rule."""
+    try:
+        a = doh(candidate, "A")
+    except Exception:
+        a = None
+    if a is None:
+        return None
+    resolves = bool(a)
+    try:
+        mx_raw = doh(candidate, "MX")
+    except Exception:
+        mx_raw = None
+    mx = None if mx_raw is None else bool(mx_raw)
+    if not resolves:
+        # The certs signal is a LIVE signal,
+        # measured only for a resolving
+        # candidate (the published rule):
+        # a name that does not resolve now
+        # reports no certs signal this round
+        # — CT history alone never keeps a
+        # lookalike «existing».
+        certs = False
+    else:
+        try:
+            entries = crtsh_entries(candidate)
+        except Exception:
+            entries = None
+        certs = None if entries is None \
+            else bool(entries)
+    return {"resolves": resolves, "mx": mx,
+            "certs": certs}
+
+
+def brandwatch_census(domain, doh=None,
+                      crtsh_entries=None):
+    """One measurement round over the
+    generated candidates -> {domain,
+    generated, checked, unchecked, failed,
+    measured}. measured maps candidate ->
+    {candidate, family, resolves, mx,
+    certs} for the candidates actually
+    measured (at most _BW_CHECK_CAP, in
+    generation order); failed counts the
+    checked candidates whose A lookup
+    failed (unmeasured, never absent)."""
+    doh = doh or _doh_query
+    crtsh_entries = crtsh_entries or \
+        _crtsh_entries
+    cands = brandwatch_generate(domain)
+    checked = cands[:_BW_CHECK_CAP]
+    measured = {}
+    failed = 0
+    for item in checked:
+        sig = _bw_measure_one(
+            item["candidate"], doh,
+            crtsh_entries)
+        if sig is None:
+            failed += 1
+            continue
+        measured[item["candidate"]] = {
+            "candidate": item["candidate"],
+            "family": item["family"], **sig}
+    return {"domain": domain,
+            "generated": len(cands),
+            "checked": len(checked),
+            "unchecked": len(cands)
+            - len(checked),
+            "failed": failed,
+            "measured": measured}
+
+
+def _bw_existing(sig):
+    """A candidate EXISTS when any public
+    signal is present: it resolves, it has
+    mail, or it has certificates."""
+    return bool(sig.get("resolves")
+                or sig.get("mx")
+                or sig.get("certs"))
+
+
+def _bw_signal_text(sig):
+    """The printed signal set of one
+    candidate (only the signals actually
+    present)."""
+    parts = []
+    if sig.get("resolves"):
+        parts.append("🌐 يحلّ")
+    if sig.get("mx"):
+        parts.append("✉️ له بريد")
+    if sig.get("certs"):
+        parts.append("📜 له شهادات")
+    return "، ".join(parts)
+
+
+def brandwatch_brands_for(user_id):
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, domain,"
+            " created_ts, last_check_ts,"
+            " has_baseline FROM brand_watches"
+            " WHERE user_id=?"
+            " ORDER BY created_ts ASC",
+            (user_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def brandwatch_get_brand(user_id, name):
+    """The caller's own watched brand by
+    domain (the input may be the bare
+    domain or a URL form; matched
+    case-insensitively), or None. Another
+    user's brand is invisible — the query
+    is keyed by user_id first."""
+    raw = (name or "").strip().lower()
+    parsed, _err = _bw_domain(name)
+    targets = {raw.rstrip(".")}
+    if parsed:
+        targets.add(parsed)
+    for b in brandwatch_brands_for(user_id):
+        if b["domain"].strip().lower() \
+                in targets:
+            return b
+    return None
+
+
+def brandwatch_candidates_for(user_id,
+                              domain):
+    """{candidate: {candidate, family,
+    resolves, mx, certs}} from storage —
+    the stored baseline rows (signals
+    normalised to the census key names)."""
+    with db() as c:
+        rows = c.execute(
+            "SELECT candidate, family,"
+            " resolves, has_mx, has_certs"
+            " FROM brand_candidates"
+            " WHERE user_id=? AND domain=?"
+            " ORDER BY candidate ASC",
+            (user_id, domain)).fetchall()
+    out = {}
+    for r in rows:
+        d = dict(r)
+        out[d["candidate"]] = {
+            "candidate": d["candidate"],
+            "family": d["family"],
+            "resolves": bool(d["resolves"]),
+            "mx": bool(d["has_mx"]),
+            "certs": bool(d["has_certs"])}
+    return out
+
+
+def brandwatch_run_check(user_id, brand_row,
+                         doh=None,
+                         crtsh_entries=None,
+                         now=None):
+    """One radar round for one of the
+    caller's brands: census, diff against
+    the stored baseline, store the new
+    state. A round that measured NOTHING
+    changes nothing but the check stamp
+    (ok=False). A brand with no baseline
+    yet builds it from this round (its
+    existing candidates are a baseline,
+    NOT news). Otherwise genuinely new
+    existing candidates and strengthened
+    ones are returned; disappearances are
+    counted (existing in the baseline,
+    measured not existing now) and their
+    rows follow the latest measurement.
+    Unmeasured candidates keep their
+    stored rows untouched. Returns {ok,
+    domain, generated, checked, unchecked,
+    failed, built_baseline, existing, new,
+    strengthened, gone}."""
+    now = time.time() if now is None else now
+    domain = brand_row["domain"]
+    cen = brandwatch_census(
+        domain, doh=doh,
+        crtsh_entries=crtsh_entries)
+    measured = cen["measured"]
+    base = {"domain": domain,
+            "generated": cen["generated"],
+            "checked": cen["checked"],
+            "unchecked": cen["unchecked"],
+            "failed": cen["failed"]}
+    if not measured:
+        with db() as c:
+            c.execute(
+                "UPDATE brand_watches SET"
+                " last_check_ts=? WHERE"
+                " user_id=? AND domain=?",
+                (now, user_id, domain))
+        return {**base, "ok": False,
+                "built_baseline": False,
+                "existing": [], "new": [],
+                "strengthened": [], "gone": 0}
+    stored = brandwatch_candidates_for(
+        user_id, domain)
+    built = not brand_row["has_baseline"]
+    new = []
+    strengthened = []
+    gone = 0
+    with db() as c:
+        for cand, sig in measured.items():
+            ex = _bw_existing(sig)
+            old = stored.get(cand)
+            if old is None:
+                c.execute(
+                    "INSERT OR IGNORE INTO"
+                    " brand_candidates"
+                    " (user_id, domain,"
+                    " candidate, family,"
+                    " resolves, has_mx,"
+                    " has_certs, first_seen_ts)"
+                    " VALUES (?,?,?,?,?,?,?,?)",
+                    (user_id, domain, cand,
+                     sig["family"],
+                     1 if sig["resolves"] else 0,
+                     1 if sig["mx"] else 0,
+                     1 if sig["certs"] else 0,
+                     float(now)))
+                if ex and not built:
+                    new.append(sig)
+                continue
+            if not built:
+                old_ex = _bw_existing(old)
+                if ex and not old_ex:
+                    new.append(sig)
+                elif ex and old_ex:
+                    gained = []
+                    if not old["mx"] \
+                            and sig["mx"]:
+                        gained.append("mx")
+                    if not old["certs"] \
+                            and sig["certs"]:
+                        gained.append("certs")
+                    if gained:
+                        strengthened.append(
+                            {**sig,
+                             "gained": gained})
+                elif old_ex and not ex:
+                    gone += 1
+            c.execute(
+                "UPDATE brand_candidates SET"
+                " resolves=?, has_mx=?,"
+                " has_certs=? WHERE user_id=?"
+                " AND domain=? AND candidate=?",
+                (1 if sig["resolves"] else 0,
+                 1 if (sig["mx"] if sig["mx"]
+                       is not None
+                       else old["mx"]) else 0,
+                 1 if (sig["certs"]
+                       if sig["certs"] is not None
+                       else old["certs"]) else 0,
+                 user_id, domain, cand))
+        c.execute(
+            "UPDATE brand_watches SET"
+            " has_baseline=1, last_check_ts=?"
+            " WHERE user_id=? AND domain=?",
+            (now, user_id, domain))
+    existing = [sig for sig in
+                measured.values()
+                if _bw_existing(sig)]
+    existing.sort(key=lambda s: s["candidate"])
+    new.sort(key=lambda s: s["candidate"])
+    strengthened.sort(
+        key=lambda s: s["candidate"])
+    return {**base, "ok": True,
+            "built_baseline": built,
+            "existing": existing, "new": new,
+            "strengthened": strengthened,
+            "gone": gone}
+
+
+def _bw_candidate_lines(entries, cap):
+    """Existing-candidate lines (name +
+    family + signals), the list capped
+    with the overflow counted."""
+    lines = []
+    shown = 0
+    for sig in entries:
+        if shown >= cap:
+            break
+        fam = _BW_FAMILY_LABELS.get(
+            sig["family"], sig["family"])
+        lines.append(
+            f"  • {sig['candidate']} "
+            f"[{fam}] — "
+            f"{_bw_signal_text(sig)}")
+        shown += 1
+    extra = len(entries) - shown
+    if extra > 0:
+        lines.append(
+            f"  …و{extra} نطاقاً مشابهاً "
+            f"آخر فوق حدّ العرض ({cap}) — "
+            "محفوظة في خط الأساس وستُقارن "
+            "بها الجولات القادمة.")
+    return lines
+
+
+def _bw_round_lines(res):
+    """The round-accounting lines shared
+    by the registration and check cards:
+    generated / checked / unchecked /
+    unmeasured counts, all declared."""
+    lines = [
+        f"  وُلّد {res['generated']} "
+        "مرشّحاً مشابهاً بالقواعد "
+        "المنشورة؛ قِيس "
+        f"{res['checked']} منها في هذه "
+        "الجولة."]
+    if res["unchecked"]:
+        lines.append(
+            f"  ⚠️ {res['unchecked']} "
+            "مرشّحاً فوق حدّ الفحص "
+            f"({_BW_CHECK_CAP}) لم يُقَس — "
+            "يُحتسب ولا يُخفى، وترتيب "
+            "القياس هو ترتيب التوليد "
+            "المنشور.")
+    if res["failed"]:
+        lines.append(
+            f"  ⚠️ تعذّر قياس "
+            f"{res['failed']} مرشّحاً (فشل "
+            "استعلام الحلّ نفسه) — لم "
+            "يُحسبوا غائبين ولم يتغيّر "
+            "محفوظهم.")
+    return lines
+
+
+def _bw_gained_text(gained):
+    parts = []
+    if "mx" in gained:
+        parts.append("✉️ بريد جديد")
+    if "certs" in gained:
+        parts.append("📜 شهادات جديدة")
+    return "، ".join(parts)
+
+
+def brandwatch_register_card(user_id, text,
+                             doh=None,
+                             crtsh_entries=None,
+                             now=None):
+    """Validate, bound, register, and run
+    the baseline census immediately. A
+    round that measured nothing still
+    registers the brand — WITHOUT a
+    baseline, declared as such — and the
+    baseline is built at the first
+    successful round, never faked here."""
+    now = time.time() if now is None else now
+    domain, error = _bw_domain(text)
+    if domain is None:
+        return error
+    if brandwatch_get_brand(user_id, domain):
+        return (f"🛡️ نطاق «{domain}» مسجّل "
+                "في رادار الانتحال أصلاً. "
+                "قائمتك في /brandlist، "
+                "ولفحص فوري: /brandcheck.")
+    mine = brandwatch_brands_for(user_id)
+    if len(mine) >= _BW_MAX_BRANDS:
+        return (f"❌ بلغت حدّ الرادار "
+                f"({_BW_MAX_BRANDS} علامات). "
+                "قائمتك في /brandlist — أزل "
+                "علامة بـ /brandremove أولاً "
+                "إن أردت التبديل.")
+    with db() as c:
+        c.execute(
+            "INSERT INTO brand_watches"
+            " (user_id, domain, created_ts,"
+            " last_check_ts, has_baseline)"
+            " VALUES (?,?,?,?,?)",
+            (user_id, domain, now, None, 0))
+    row = brandwatch_get_brand(user_id,
+                               domain)
+    res = brandwatch_run_check(
+        user_id, row, doh=doh,
+        crtsh_entries=crtsh_entries, now=now)
+    lines = [f"🛡️ سُجّلت علامة «{domain}» "
+             "في رادار الانتحال والتصيّد.",
+             "  القياس (DoH عام + سجلّات "
+             "الشفافية):"]
+    lines.extend(_bw_round_lines(res))
+    if not res["ok"]:
+        lines.append(
+            "\n❌ فشلت جولة الأساس كلها — "
+            "العلامة مسجّلة لكن بلا خط أساس "
+            "بعد؛ ستُعاد المحاولة في الجولة "
+            "الدورية التالية، أو فوراً بـ "
+            "/brandcheck. لا قياس ولا "
+            "تخمين.")
+    else:
+        lines.append(
+            f"\nخط الأساس: {len(res['existing'])} "
+            "نطاقاً مشابهاً موجوداً علناً "
+            "الآن — هذه لقطة أساس: لا "
+            "«جديد» قبلها، وكل جولة لاحقة "
+            "تُقارن بها.")
+        if res["existing"]:
+            lines.append(
+                "  الموجود عند الأساس:")
+            lines.extend(_bw_candidate_lines(
+                res["existing"], _BW_ALERT_CAP))
+            lines.append(_BW_DOCTRINE)
+    lines.append(
+        "الفحص التلقائي يجري عند نشاط "
+        f"الخدمة كل {int(_BW_INTERVAL_H)} "
+        "ساعة تقريباً؛ والفحص اليدوي بـ "
+        "/brandcheck فوري دائماً. وأي مشابه "
+        "جديد يظهر أو تتصاعد إشاراته تجده "
+        "الجولة التلقائية يصلك تنبيهاً "
+        "هنا — الصمت يعني لا جديد.")
+    lines.append(_BW_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def brandwatch_check_card(user_id, name,
+                          doh=None,
+                          crtsh_entries=None,
+                          now=None):
+    """The /brandcheck card for ONE of the
+    caller's brands: a fresh measurement
+    round — new lookalikes first, then
+    strengthened ones, then the
+    disappeared count (counted, never
+    alerted), then the round accounting.
+    A round that measured nothing is
+    declared and changes nothing."""
+    row = brandwatch_get_brand(user_id, name)
+    if not row:
+        return (f"❌ «{(name or '').strip()}» "
+                "ليست من علاماتك. قائمتك في "
+                "/brandlist.")
+    now = time.time() if now is None else now
+    res = brandwatch_run_check(
+        user_id, row, doh=doh,
+        crtsh_entries=crtsh_entries, now=now)
+    lines = [f"🛡️ فحص رادار الانتحال — "
+             f"علامة «{row['domain']}»",
+             "  القياس:"]
+    lines.extend(_bw_round_lines(res))
+    if not res["ok"]:
+        lines.append(
+            "\n❌ فشلت جولة الفحص كلها — لم "
+            "يتغيّر خط الأساس، وستُعاد "
+            "المحاولة في الجولة الدورية "
+            "التالية.")
+    elif res["built_baseline"]:
+        lines.append(
+            f"\nبُني خط الأساس الآن: "
+            f"{len(res['existing'])} نطاقاً "
+            "مشابهاً موجوداً — موجودات "
+            "أساس لا «جديد».")
+        if res["existing"]:
+            lines.extend(_bw_candidate_lines(
+                res["existing"], _BW_ALERT_CAP))
+            lines.append(_BW_DOCTRINE)
+    else:
+        if res["new"]:
+            lines.append(
+                f"\n🆕 نطاقات مشابهة جديدة "
+                f"({len(res['new'])}):")
+            lines.extend(_bw_candidate_lines(
+                res["new"], _BW_ALERT_CAP))
+            lines.append(_BW_DOCTRINE)
+        if res["strengthened"]:
+            lines.append(
+                f"\n⬆️ تصاعدت إشارات "
+                f"{len(res['strengthened'])} "
+                "نطاقاً مشابهاً موجوداً:")
+            for sig in res["strengthened"]:
+                fam = _BW_FAMILY_LABELS.get(
+                    sig["family"],
+                    sig["family"])
+                lines.append(
+                    f"  • {sig['candidate']} "
+                    f"[{fam}] — تصاعدت "
+                    f"إشاراته: "
+                    f"{_bw_gained_text(sig['gained'])}")
+            lines.append(_BW_DOCTRINE)
+        if not res["new"] and \
+                not res["strengthened"]:
+            lines.append(
+                "\nلا جديد — لا مشابه جديد "
+                "ظهر ولا تصاعدت إشارات "
+                "موجود منذ آخر جولة.")
+        if res["gone"]:
+            lines.append(
+                f"➖ اختفى {res['gone']} "
+                "نطاقاً مشابهاً كان موجوداً "
+                "(قِيس الآن غير موجود) — "
+                "يُعدّ ولا يُنبَّه؛ وصفّه "
+                "حُدّث فعودته خبر جديد.")
+    lines.append(_BW_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def brandwatch_alert_card(domain, new,
+                          strengthened):
+    """The lazy-tick alert: genuinely new
+    lookalikes and strengthened ones only
+    (masked nothing — names are public
+    DNS facts — the detail list capped
+    with the overflow counted)."""
+    lines = [f"🛡️ تنبيه رادار الانتحال — "
+             f"علامة «{domain}»"]
+    if new:
+        lines.append(
+            f"نطاقات مشابهة جديدة ظهرت "
+            f"({len(new)}):")
+        lines.extend(_bw_candidate_lines(
+            new, _BW_ALERT_CAP))
+    if strengthened:
+        lines.append(
+            f"تصاعدت إشارات "
+            f"{len(strengthened)} نطاقاً "
+            "مشابهاً موجوداً:")
+        for sig in strengthened:
+            fam = _BW_FAMILY_LABELS.get(
+                sig["family"], sig["family"])
+            lines.append(
+                f"  • {sig['candidate']} "
+                f"[{fam}] — تصاعدت إشاراته: "
+                f"{_bw_gained_text(sig['gained'])}")
+    lines.append(_BW_DOCTRINE)
+    lines.append(_BW_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def brandwatch_list_card(user_id, now=None):
+    """The /brandlist card: the caller's
+    brands with their baseline state,
+    stored existing-lookalike counts and
+    last check — all from storage, no
+    network."""
+    now = time.time() if now is None else now
+    mine = brandwatch_brands_for(user_id)
+    lines = ["🛡️ رادار الانتحال والتصيّد "
+             "— علاماتك"]
+    if not mine:
+        lines.append("لا علامات مسجّلة بعد. "
+                     "سجّل أول علامة بـ "
+                     "/brandwatch.")
+        return "\n".join(lines)
+    for b in mine:
+        cands = brandwatch_candidates_for(
+            user_id, b["domain"])
+        existing = [s for s in
+                    cands.values()
+                    if _bw_existing(s)]
+        lines.append(
+            f"\n• علامة «{b['domain']}» — "
+            f"آخر فحص: "
+            f"{_watch_fmt_ts(b['last_check_ts'])}")
+        if b["has_baseline"]:
+            lines.append(
+                f"  خط الأساس: {len(existing)} "
+                "نطاقاً مشابهاً موجوداً من "
+                f"{len(cands)} مرشّحاً "
+                "محفوظاً.")
+        else:
+            lines.append(
+                "  بلا خط أساس بعد — ستُبنى "
+                "عند أول جولة ناجحة (أعد "
+                "المحاولة فوراً بـ "
+                "/brandcheck).")
+    lines.append(
+        "\nالفحص التلقائي يجري عند نشاط "
+        "الخدمة؛ والفحص اليدوي بـ "
+        "/brandcheck فوري دائماً.")
+    lines.append("لإزالة علامة: "
+                 "/brandremove ثم أرسل "
+                 "نطاقها.")
+    lines.append(_BW_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def brandwatch_remove(user_id, name):
+    """Delete one of the caller's own
+    brands with its stored candidates.
+    Another user's brand of the same
+    domain is untouched — every delete is
+    keyed by user_id."""
+    row = brandwatch_get_brand(user_id, name)
+    if not row:
+        return False
+    with db() as c:
+        c.execute(
+            "DELETE FROM brand_candidates"
+            " WHERE user_id=? AND domain=?",
+            (user_id, row["domain"]))
+        c.execute(
+            "DELETE FROM brand_watches WHERE"
+            " user_id=? AND domain=?",
+            (user_id, row["domain"]))
+    return True
+
+
+def brandwatch_due(now=None):
+    """(user_id, domain) pairs whose last
+    check (or registration, when never
+    checked) is older than the radar
+    interval."""
+    now = time.time() if now is None else now
+    due = []
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, domain,"
+            " created_ts, last_check_ts"
+            " FROM brand_watches").fetchall()
+    for r in rows:
+        base = r["last_check_ts"]
+        if base is None:
+            base = r["created_ts"]
+        if now - float(base) >= \
+                _BW_INTERVAL_H * 3600:
+            due.append((r["user_id"],
+                        r["domain"]))
+    return due
+
+
+def brandwatch_run_due(due, doh=None,
+                       crtsh_entries=None,
+                       now=None, notify=None):
+    """Run due radar rounds; alert each
+    owner on NEW LOOKALIKEES and
+    STRENGTHENED SIGNALS ONLY (silence
+    means no news, exactly as the
+    registration card promised — baselines
+    built, failed rounds and
+    disappearances stay silent here and
+    surface in /brandlist and
+    /brandcheck). Returns {(user_id,
+    domain): result}."""
+    notify = notify or send
+    results = {}
+    for user_id, domain in due:
+        row = brandwatch_get_brand(
+            user_id, domain)
+        if not row:
+            continue
+        try:
+            res = brandwatch_run_check(
+                user_id, row, doh=doh,
+                crtsh_entries=crtsh_entries,
+                now=now)
+        except Exception as exc:
+            print(f"brandwatch check failed "
+                  f"for {domain}: {exc}")
+            continue
+        results[(user_id, domain)] = res
+        if res["ok"] and (res["new"] or
+                          res["strengthened"]):
+            try:
+                notify(user_id,
+                       brandwatch_alert_card(
+                           domain, res["new"],
+                           res["strengthened"]))
+            except Exception:
+                pass
+    return results
+
+
+_BW_LAZY_LOCK = threading.Lock()
+_BW_LAZY_RUNNING = {"on": False}
+
+
+def brandwatch_lazy_tick(now=None):
+    """The brand lookalike radar's lazy
+    scheduler — same honesty as the other
+    radars: if any brand is due and no
+    lazy run is in flight, run the due
+    rounds in a background daemon thread.
+    Cheap no-op otherwise. Called on boot
+    and on handled updates, alongside
+    ghradar_lazy_tick."""
+    try:
+        due = brandwatch_due(now)
+    except Exception:
+        return False
+    if not due:
+        return False
+    with _BW_LAZY_LOCK:
+        if _BW_LAZY_RUNNING["on"]:
+            return False
+        _BW_LAZY_RUNNING["on"] = True
+
+    def _run():
+        try:
+            brandwatch_run_due(due, now=now)
+        finally:
+            with _BW_LAZY_LOCK:
+                _BW_LAZY_RUNNING["on"] = False
+
+    threading.Thread(target=_run,
+                     daemon=True).start()
+    return True
+
+
 # ---------------------------------------------------------------- v12.83
 # «📡 رادار أسرار منظمة GitHub» (bot v12.83):
 # expert-list stage E3 — a CONTINUOUS watch
@@ -43149,6 +44266,67 @@ def handle_message(msg):
                 "step": "cert_await_registration"}
             send(chat_id, CERTWATCH_PROMPT)
         return
+    if text.startswith("/brandlist"):
+        send(chat_id, brandwatch_list_card(
+            user.get("id")), MAIN_KB)
+        return
+    if text.startswith("/brandcheck"):
+        arg = text[len("/brandcheck"):].strip()
+        if arg:
+            send(chat_id, "🛡️ جارٍ إعادة قياس "
+                          "مرشّحات العلامة "
+                          "ومقارنتها بخط "
+                          "أساسها…")
+            try:
+                card = brandwatch_check_card(
+                    user.get("id"), arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال الفحص: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "brandcheck_await_domain"}
+            send(chat_id, BRANDCHECK_PROMPT)
+        return
+    if text.startswith("/brandremove"):
+        arg = text[len("/brandremove"):].strip()
+        if arg:
+            row = brandwatch_get_brand(
+                user.get("id"), arg)
+            if row and brandwatch_remove(
+                    user.get("id"), row["domain"]):
+                send(chat_id,
+                     f"🛡️ أُزيلت علامة "
+                     f"«{row['domain']}» من رادار "
+                     "الانتحال، مع خط أساسها "
+                     "ومرشّحاتها المحفوظة.",
+                     MAIN_KB)
+            else:
+                send(chat_id,
+                     f"❌ «{arg}» ليست من "
+                     "علاماتك.", MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "brandremove_await_domain"}
+            send(chat_id, BRANDREMOVE_PROMPT)
+        return
+    if text.startswith("/brandwatch"):
+        arg = text[len("/brandwatch"):].strip()
+        if arg:
+            send(chat_id, "🛡️ جارٍ تسجيل "
+                          "العلامة وقياس أساس "
+                          "مرشّحاتها المشابهة…")
+            try:
+                card = brandwatch_register_card(
+                    user.get("id"), arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال التسجيل: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "brandwatch_await_domain"}
+            send(chat_id, BRANDWATCH_PROMPT)
+        return
     if text.startswith("/ghlist"):
         send(chat_id, ghradar_list_card(
             user.get("id")), MAIN_KB)
@@ -45014,6 +46192,50 @@ def handle_message(msg):
                  "مراقباتك.", MAIN_KB)
         return
     if state and state["step"] == \
+            "brandwatch_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🛡️ جارٍ تسجيل العلامة "
+                      "وقياس أساس مرشّحاتها "
+                      "المشابهة…")
+        try:
+            card = brandwatch_register_card(
+                user.get("id"), text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التسجيل: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "brandcheck_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🛡️ جارٍ إعادة قياس "
+                      "مرشّحات العلامة "
+                      "ومقارنتها بخط أساسها…")
+        try:
+            card = brandwatch_check_card(
+                user.get("id"), text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "brandremove_await_domain":
+        STATE.pop(chat_id, None)
+        row = brandwatch_get_brand(
+            user.get("id"), text)
+        if row and brandwatch_remove(
+                user.get("id"), row["domain"]):
+            send(chat_id,
+                 f"🛡️ أُزيلت علامة "
+                 f"«{row['domain']}» من رادار "
+                 "الانتحال، مع خط أساسها "
+                 "ومرشّحاتها المحفوظة.",
+                 MAIN_KB)
+        else:
+            send(chat_id,
+                 f"❌ «{text.strip()}» ليست "
+                 "من علاماتك.", MAIN_KB)
+        return
+    if state and state["step"] == \
             "ghradar_await_org":
         STATE.pop(chat_id, None)
         send(chat_id, "📡 جارٍ تسجيل المنظمة "
@@ -46083,6 +47305,10 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "ghradar_await_org"}
         send(chat_id, GHRADAR_PROMPT)
+    elif data == "brandwatch_card":
+        STATE[chat_id] = {
+            "step": "brandwatch_await_domain"}
+        send(chat_id, BRANDWATCH_PROMPT)
     elif data == "reportqa_card":
         STATE[chat_id] = {
             "step": "reportqa_await_program"}
@@ -46689,6 +47915,7 @@ def process_update(update):
     fleet_lazy_tick()
     certwatch_lazy_tick()
     ghradar_lazy_tick()
+    brandwatch_lazy_tick()
     if "message" in update:
         handle_message(update["message"])
     elif "callback_query" in update:
@@ -46776,6 +48003,7 @@ def main():
     fleet_lazy_tick()
     certwatch_lazy_tick()
     ghradar_lazy_tick()
+    brandwatch_lazy_tick()
     if not TOKEN and not HELPER:
         raise SystemExit("Set TELEGRAM_BOT_TOKEN or TELEGRAM_API_HELPER (see .env.example)")
     if not ADMIN_ID:
