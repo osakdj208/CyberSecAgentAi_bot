@@ -143,7 +143,7 @@ class ExposureIntegrationTest(unittest.TestCase):
 
 class WiringTest(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.76")
+        self.assertEqual(bot.BOT_VERSION, "v12.77")
 
     def test_prompt_mentions_first_seen(self):
         self.assertIn("أول ظهور علني", bot.ARCHIVE_PROMPT)
