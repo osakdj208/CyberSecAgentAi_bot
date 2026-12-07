@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.60"
+BOT_VERSION = "v12.61"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -671,6 +671,23 @@ CATALOG_NOTE = (
     "لا يفحص الأصول ولا يلمسها؛ الفحص والتحقق "
     "شغل الطالب داخل قواعد برنامجه. وكل طالب "
     "يرى برامجه وحده. "
+    "(55) ملف البرنامج وحارس السياسات — للطالب "
+    "الصياد: يلصق الطالب نص سياسة برنامجه مرة "
+    "واحدة فيستخرج البوت آلياً من النص وحده: "
+    "الأصول داخل النطاق وخارجه، والممنوعات "
+    "الصريحة، وترويسة البحث المطلوبة، وإشارات "
+    "المكافآت — كل قائمة موسومة «مستخرج آلياً "
+    "من النص الذي لصقته»، وما لم يوجد يُطبع "
+    "«لم أجدها في النص» ولا يُختلق. يحفظ لقطة "
+    "النص، ويرسم خريطة أصول علنية من سجلّات "
+    "الشهادات لجذور النطاق، ويحكم بـ /inscope "
+    "على أي مضيف من القوائم المحفوظة بأسبقية "
+    "معلنة (صريح الخارج قبل صريح الداخل قبل "
+    "قواعد النجمة)، ويحرس السياسة: إعادة اللصق "
+    "تُقارن باللقطة فتُعلن الأصول التي دخلت "
+    "النطاق بصوت عالٍ قبل استبدال اللقطة. "
+    "حدّان معلنان: 5 ملفات لكل طالب ونص حتى "
+    "24000 حرف. وكل طالب يرى ملفاته وحده. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -748,6 +765,16 @@ _PG_DDL = (
            first_seen_kind TEXT, seen_ts DOUBLE PRECISION,
            baseline INTEGER DEFAULT 0,
            PRIMARY KEY (user_id, program, root, name))""",
+    """CREATE TABLE IF NOT EXISTS program_dossiers(
+           user_id BIGINT, name TEXT,
+           in_json TEXT, out_json TEXT,
+           prohibitions_json TEXT, headers_json TEXT,
+           bounty_json TEXT, snapshot TEXT,
+           snapshot_hash TEXT, map_json TEXT,
+           map_ts DOUBLE PRECISION,
+           created_ts DOUBLE PRECISION,
+           updated_ts DOUBLE PRECISION,
+           PRIMARY KEY (user_id, name))""",
     """CREATE TABLE IF NOT EXISTS shield_reports(
            id TEXT PRIMARY KEY, reporter_id BIGINT,
            url TEXT, url_key TEXT, note TEXT,
@@ -985,6 +1012,17 @@ def _db_sqlite():
                first_seen_kind TEXT, seen_ts REAL,
                baseline INTEGER DEFAULT 0,
                PRIMARY KEY (user_id, program, root, name))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS program_dossiers(
+               user_id INTEGER, name TEXT,
+               in_json TEXT, out_json TEXT,
+               prohibitions_json TEXT,
+               headers_json TEXT, bounty_json TEXT,
+               snapshot TEXT, snapshot_hash TEXT,
+               map_json TEXT, map_ts REAL,
+               created_ts REAL, updated_ts REAL,
+               PRIMARY KEY (user_id, name))"""
     )
     conn.execute(
         """CREATE TABLE IF NOT EXISTS shield_reports(
@@ -2191,6 +2229,7 @@ MAIN_KB = kb([
     [("🕶️ خدمات الظل", "shadowservices_card")],
     [("📡 رادار المراقبة", "watch_card")],
     [("📡 رادار أصول البرامج", "radar_card")],
+    [("🗂️ ملف البرنامج", "program_card")],
     [("🤝 درع المجتمع", "shield_card")],
     [("🏆 لوحة الشرف", "leaderboard_card")],
     [("🏁 سباق الإصلاح", "fixrace_card")],
@@ -23079,6 +23118,927 @@ def radar_lazy_tick(now=None):
     return True
 
 
+# ---------------------------------------------------------------- v12.61
+# «ملف البرنامج وحارس السياسات» (bot v12.61): a student
+# pastes a bug-bounty program's policy text (copied by
+# hand from the program page) ONCE; the bot turns it
+# into a working dossier — in-scope assets, out-of-
+# scope assets, prohibited-action lines, a required
+# research header and bounty hints — extracted
+# DETERMINISTICALLY from the pasted text alone (line
+# rules below; nothing is inferred, fetched or
+# invented), stores a snapshot of the text, builds
+# the program's public asset map from Certificate
+# Transparency for the in-scope roots (the radar's
+# census machinery), answers /inscope questions from
+# the stored lists with a documented precedence, and
+# — when the student pastes the policy again via
+# /programupdate — diffs the new extraction against
+# the stored snapshot so silent scope changes (above
+# all scope ADDITIONS) are headlined, then replaces
+# the snapshot (the old one is discarded, and the
+# card says so). Every card carries the label
+# «مستخرج آلياً من النص الذي لصقته — راجع الأصل قبل
+# الاعتماد», and a group that extracts nothing prints
+# «لم أجدها في النص» — an empty group is never
+# dressed up. Storage is ONE new table on the same
+# adapter (program_dossiers), keyed by
+# (user_id, name): a student sees only his own
+# dossiers. The bot's only network contact here is
+# the public CT census — it never touches a program
+# asset. Extraction rules (deterministic, in code so
+# they can be audited):
+#   * Lines are scanned in order under a section
+#     context set by scope headings (short cleaned
+#     lines that ARE or start with «in scope» /
+#     «out of scope» / «داخل النطاق» / «خارج النطاق»
+#     and their kin; out-phrases are tested first
+#     because "out of scope" contains "scope"). A
+#     line carrying an inline scope phrase sets its
+#     own context for its own assets.
+#   * Asset tokens per line, in order: URLs, then
+#     wildcard domains (*.x.com), then bare domains
+#     (emails removed first; tokens ending in a file
+#     extension are not domains). Matches are blanked
+#     out as they are taken so nothing counts twice.
+#   * Prohibited lines: any line carrying a
+#     prohibition marker (do not / must not /
+#     prohibited / not allowed / rate limit / ممنوع /
+#     لا يجوز / يحظر …), cleaned and capped.
+#   * Research header: X-* tokens kept only on lines
+#     mentioning "header" or when the token itself
+#     names research/HackerOne/bounty.
+#   * Bounty hints: currency amounts/ranges as
+#     written ($, €, £, USD/EUR/GBP), deduplicated.
+# /inscope precedence (documented, tested):
+#   explicit out-of-scope entry > explicit in-scope
+#   entry > wildcard rules (out-wildcard beats
+#   in-wildcard) > unlisted. A wildcard *.x.com
+#   covers subdomains of x.com, never x.com itself;
+#   an exact entry covers exactly its host (a URL
+#   asset matches by its host).
+
+_PROG_POLICY_CAP = 24000
+_PROG_MAX_DOSSIERS = 5
+_PROG_MAP_ROOT_CAP = 10
+_PROG_MAP_NAMES_STORE = 500
+_PROG_CARD_ASSETS_CAP = 40
+_PROG_CARD_PROHIB_CAP = 15
+_PROG_MAP_NAMES_SHOW = 40
+_PROG_PROHIB_STORE_CAP = 40
+_PROG_BOUNTY_CAP = 12
+_PROG_HEADERS_CAP = 8
+
+_PROG_EXTRACT_LABEL = (
+    "📌 مستخرج آلياً من النص الذي لصقته — "
+    "راجع الأصل قبل الاعتماد")
+_PROG_NOT_FOUND = "لم أجدها في النص"
+
+PROGRAM_PROMPT = (
+    "🗂️ ملف البرنامج: أرسل اسم البرنامج كما "
+    "تعرفه (مثال: اسم البرنامج في HackerOne)، "
+    "ثم سأطلب منك لصق نص سياسته كاملاً — نحوّله "
+    "إلى ملف عمل: داخل النطاق وخارجه والممنوعات "
+    "وخريطة أصوله العلنية، ونحرسه لك من التغييرات "
+    "الصامتة.\n"
+    f"الحدّ: {_PROG_MAX_DOSSIERS} ملفات لكل طالب.")
+
+PROGRAMUPDATE_PROMPT = (
+    "📜 حارس السياسات: أرسل اسم برنامج عندك "
+    "ملف له، ثم الصق نص سياسته الجديد كاملاً — "
+    "سأقارنه باللقطة المحفوظة وأريك ما تغيّر "
+    "بالضبط، ثم تُستبدل اللقطة القديمة بالجديدة.")
+
+PROGRAMSHOW_PROMPT = (
+    "🗂️ عرض ملف برنامج: أرسل اسم البرنامج كما "
+    "حفظته.")
+
+PROGRAMREMOVE_PROMPT = (
+    "🗂️ حذف ملف برنامج: أرسل اسم البرنامج كما "
+    "حفظته بالضبط، وسيُحذف ملفّه ولقطة سياسته "
+    "من ملفاتك.")
+
+INSCOPE_USAGE = (
+    "🎯 الصيغة: /inscope اسم البرنامج المضيف\n"
+    "مثال: /inscope برنامج مثال api.example.com\n"
+    "الجواب من قوائم ملفّك المحفوظة وحدها: "
+    "داخل النطاق / خارج النطاق / غير مذكور في "
+    "السياسة الملصوقة.")
+
+
+def _program_policy_prompt(name):
+    return (
+        f"🗂️ برنامج «{name}»: الصق الآن نص "
+        "السياسة كاملاً كما نسخته من صفحة "
+        "البرنامج (النطاق والممنوعات والمكافآت).\n"
+        f"الحدّ الأقصى للنص: {_PROG_POLICY_CAP} "
+        "حرفاً.\n"
+        "الاستخراج آلي من نصّك وحده — راجع الأصل "
+        "قبل الاعتماد على أي قائمة.")
+
+
+_PROG_OUT_PHRASES = (
+    "out of scope", "out-of-scope", "not in scope",
+    "خارج النطاق", "exclusions", "excluded")
+_PROG_IN_PHRASES = (
+    "in scope", "in-scope", "داخل النطاق",
+    "في النطاق", "eligible")
+_PROG_PROHIB_MARKERS = (
+    "do not", "don't", "must not", "shall not",
+    "prohibited", "not allowed", "not permitted",
+    "not authorized", "not authorised",
+    "no automated", "rate limit", "rate-limit",
+    "ممنوع", "لا يجوز", "يحظر", "غير مسموح",
+    "غير مصرّح", "غير مصرح")
+_PROG_FILE_EXTS = {
+    "pdf", "png", "jpg", "jpeg", "gif", "svg",
+    "webp", "json", "xml", "html", "htm", "php",
+    "asp", "aspx", "jsp", "txt", "md", "zip",
+    "tar", "gz", "csv", "yml", "yaml", "toml",
+    "ini", "conf", "js", "css"}
+
+_PROG_URL_RE = re.compile(
+    r"https?://[^\s\]\)\(\|\"'<>،]+")
+_PROG_WILD_RE = re.compile(r"\*\.[A-Za-z0-9.-]+")
+_PROG_EMAIL_RE = re.compile(
+    r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_PROG_DOMAIN_RE = re.compile(
+    r"\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+    r"\.)+[A-Za-z]{2,24}\b")
+_PROG_HEADER_RE = re.compile(
+    r"\bX-[A-Za-z][A-Za-z0-9-]{1,40}\b"
+    r"(?::\s*[^\s,;|]+)?")
+_PROG_BOUNTY_RES = (
+    re.compile(r"[\$€£]\s?\d[\d,]*"
+               r"(?:\s?[-–—]\s?[\$€£]?\s?"
+               r"\d[\d,]*)?"),
+    re.compile(r"\b\d[\d,]*\s?(?:USD|EUR|GBP)\b"))
+
+
+def _prog_clean_line(raw):
+    s = (raw or "").strip()
+    s = re.sub(r"^#{1,6}\s*", "", s)
+    s = s.replace("**", "").replace("__", "")
+    return s.strip().strip(":").strip()
+
+
+def _prog_heading_kind(raw):
+    """'in' / 'out' / None: a line sets the scope
+    context when its cleaned form is short and IS,
+    or starts with, a scope phrase (the phrase
+    followed by a space, colon or bracket) — this
+    covers markdown headings («## In Scope»),
+    plain headings («داخل النطاق:») and lead-in
+    lines («In scope assets include the
+    following:») alike. Out-phrases are checked
+    first — "out of scope" contains "scope"."""
+    cleaned = _prog_clean_line(raw)
+    if not cleaned or len(cleaned) > 90:
+        return None
+    low = cleaned.lower()
+    for phrases, kind in ((_PROG_OUT_PHRASES, "out"),
+                          (_PROG_IN_PHRASES, "in")):
+        for phrase in phrases:
+            if low == phrase:
+                return kind
+            if low.startswith(phrase) and \
+                    low[len(phrase)] in " :(-–—":
+                return kind
+    return None
+
+
+def _prog_domain_ok(tok):
+    tok = (tok or "").lower().rstrip(".")
+    parts = tok.split(".")
+    if len(parts) < 2:
+        return None
+    if parts[-1] in _PROG_FILE_EXTS:
+        return None
+    try:
+        return validate_host(tok)
+    except ValueError:
+        return None
+
+
+def _prog_line_assets(line):
+    """Asset tokens of one line, in reading order:
+    URLs, then wildcards, then bare domains — each
+    match blanked out as taken so a URL's host is
+    not counted again as a bare domain. Emails are
+    removed before the domain pass (an address is
+    not an asset)."""
+    found = []
+
+    def _blank(match):
+        return " " * (match.end() - match.start())
+
+    def _url(match):
+        raw = match.group(0).rstrip(".,;")
+        if raw:
+            found.append(raw.lower())
+        return _blank(match)
+
+    text = _PROG_URL_RE.sub(_url, line)
+
+    def _wild(match):
+        dom = _prog_domain_ok(match.group(0)[2:])
+        if dom:
+            found.append("*." + dom)
+        return _blank(match)
+
+    text = _PROG_WILD_RE.sub(_wild, text)
+    text = _PROG_EMAIL_RE.sub(_blank, text)
+    for match in _PROG_DOMAIN_RE.finditer(text):
+        dom = _prog_domain_ok(match.group(0))
+        if dom:
+            found.append(dom)
+    return found
+
+
+def _prog_clean_prohibition(line):
+    s = (line or "").strip()
+    s = re.sub(r"^#{1,6}\s*", "", s)
+    s = re.sub(r"^[-*•>]\s*", "", s)
+    s = re.sub(r"^\d+[.)]\s*", "", s)
+    s = s.replace("**", "").replace("__", "")
+    s = s.replace("|", " ")
+    s = re.sub(r"\s+", " ", s).strip()
+    return s[:300]
+
+
+def _prog_extract_headers(text):
+    out, seen = [], set()
+    for line in (text or "").splitlines():
+        low = line.lower()
+        for match in _PROG_HEADER_RE.finditer(line):
+            token = match.group(0).strip()
+            lname = token.split(":")[0].lower()
+            if "header" not in low and \
+                    "research" not in lname and \
+                    "hackerone" not in lname and \
+                    "bounty" not in lname:
+                continue
+            if lname in seen:
+                continue
+            seen.add(lname)
+            out.append(token)
+            if len(out) >= _PROG_HEADERS_CAP:
+                return out
+    return out
+
+
+def _prog_extract_bounty(text):
+    out, seen = [], set()
+    for rx in _PROG_BOUNTY_RES:
+        for match in rx.finditer(text or ""):
+            val = re.sub(r"\s+", " ",
+                         match.group(0)).strip()
+            if val and val not in seen:
+                seen.add(val)
+                out.append(val)
+    return out[:_PROG_BOUNTY_CAP]
+
+
+def program_extract_policy(text):
+    """The deterministic extraction (rules in the
+    section header): {in, out, prohibitions,
+    headers, bounty} — lists in first-seen order,
+    deduplicated, from the pasted text alone."""
+    in_assets, out_assets, prohibitions = [], [], []
+    seen_in, seen_out, seen_proh = set(), set(), set()
+    context = None
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        kind = _prog_heading_kind(line)
+        if kind:
+            context = kind
+        low = line.lower()
+        if kind:
+            line_ctx = kind
+        elif "out of scope" in low or \
+                "خارج النطاق" in line:
+            line_ctx = "out"
+        elif "in scope" in low or \
+                "داخل النطاق" in line:
+            line_ctx = "in"
+        else:
+            line_ctx = context
+        if line_ctx in ("in", "out"):
+            target = in_assets if line_ctx == "in" \
+                else out_assets
+            seen = seen_in if line_ctx == "in" \
+                else seen_out
+            for asset in _prog_line_assets(line):
+                if asset not in seen:
+                    seen.add(asset)
+                    target.append(asset)
+        if any(m in low or m in line
+               for m in _PROG_PROHIB_MARKERS):
+            cleaned = _prog_clean_prohibition(line)
+            if cleaned and cleaned not in seen_proh:
+                seen_proh.add(cleaned)
+                if len(prohibitions) < \
+                        _PROG_PROHIB_STORE_CAP:
+                    prohibitions.append(cleaned)
+    return {"in": in_assets, "out": out_assets,
+            "prohibitions": prohibitions,
+            "headers": _prog_extract_headers(text),
+            "bounty": _prog_extract_bounty(text)}
+
+
+def _prog_normalize(text):
+    lines = [(ln.rstrip()) for ln in
+             (text or "").replace("\r\n", "\n")
+             .replace("\r", "\n").split("\n")]
+    out, blank = [], False
+    for ln in lines:
+        if not ln.strip():
+            if out and not blank:
+                out.append("")
+            blank = True
+            continue
+        blank = False
+        out.append(ln)
+    while out and out[-1] == "":
+        out.pop()
+    return "\n".join(out).strip()
+
+
+def _prog_snapshot_hash(text):
+    return hashlib.sha256(
+        _prog_normalize(text).encode("utf-8")
+    ).hexdigest()
+
+
+def _prog_json_list(raw):
+    try:
+        val = json.loads(raw or "[]")
+    except Exception:
+        return []
+    return val if isinstance(val, list) else []
+
+
+def _prog_row_view(row):
+    d = dict(row)
+    d["in"] = _prog_json_list(d.pop("in_json"))
+    d["out"] = _prog_json_list(d.pop("out_json"))
+    d["prohibitions"] = _prog_json_list(
+        d.pop("prohibitions_json"))
+    d["headers"] = _prog_json_list(
+        d.pop("headers_json"))
+    d["bounty"] = _prog_json_list(d.pop("bounty_json"))
+    try:
+        m = json.loads(d.get("map_json") or "{}")
+    except Exception:
+        m = {}
+    d["map"] = m if isinstance(m, dict) else {}
+    return d
+
+
+def program_dossiers_for(user_id):
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, name, in_json, out_json,"
+            " prohibitions_json, headers_json,"
+            " bounty_json, snapshot, snapshot_hash,"
+            " map_json, map_ts, created_ts, updated_ts"
+            " FROM program_dossiers WHERE user_id=?"
+            " ORDER BY created_ts ASC",
+            (user_id,)).fetchall()
+    return [_prog_row_view(r) for r in rows]
+
+
+def program_get_dossier(user_id, name):
+    """The caller's own dossier by name (matched
+    case-insensitively on the stripped name), or
+    None. Another user's dossier is invisible —
+    the query is keyed by user_id first."""
+    target = (name or "").strip().lower()
+    for d in program_dossiers_for(user_id):
+        if d["name"].strip().lower() == target:
+            return d
+    return None
+
+
+def _prog_save_dossier(user_id, name, extracted,
+                       snapshot, map_data, now,
+                       created_ts=None):
+    with db() as c:
+        c.execute(
+            "INSERT OR REPLACE INTO program_dossiers"
+            " (user_id, name, in_json, out_json,"
+            " prohibitions_json, headers_json,"
+            " bounty_json, snapshot, snapshot_hash,"
+            " map_json, map_ts, created_ts, updated_ts)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (user_id, name,
+             json.dumps(extracted["in"],
+                        ensure_ascii=False),
+             json.dumps(extracted["out"],
+                        ensure_ascii=False),
+             json.dumps(extracted["prohibitions"],
+                        ensure_ascii=False),
+             json.dumps(extracted["headers"],
+                        ensure_ascii=False),
+             json.dumps(extracted["bounty"],
+                        ensure_ascii=False),
+             snapshot,
+             _prog_snapshot_hash(snapshot),
+             json.dumps(map_data, ensure_ascii=False),
+             (map_data or {}).get("built_ts"),
+             created_ts if created_ts is not None
+             else now,
+             now))
+
+
+def program_remove_dossier(user_id, name):
+    """Delete one of the caller's own dossiers.
+    Another user's dossier of the same name is
+    untouched — the delete is keyed by user_id."""
+    d = program_get_dossier(user_id, name)
+    if not d:
+        return False
+    with db() as c:
+        c.execute(
+            "DELETE FROM program_dossiers WHERE"
+            " user_id=? AND name=?",
+            (user_id, d["name"]))
+    return True
+
+
+def _prog_roots_of(in_assets):
+    """Census roots of the in-scope assets:
+    wildcards reduce to their root, URLs to their
+    host, bare domains stand as themselves —
+    deduplicated, first-seen order."""
+    roots = []
+    for asset in in_assets or []:
+        if asset.startswith("*."):
+            root = asset[2:]
+        elif "://" in asset:
+            root = urllib.parse.urlparse(
+                asset).hostname or ""
+        else:
+            root = asset
+        root = root.lower().rstrip(".")
+        if not root or root in roots:
+            continue
+        try:
+            validate_host(root)
+        except ValueError:
+            continue
+        roots.append(root)
+    return roots
+
+
+def program_build_map(in_assets, crtsh_entries=None,
+                      now=None):
+    """The public asset map: per in-scope root
+    (capped, extras returned as skipped) the CT
+    census name set via the radar machinery. A
+    failed census is stored as failed for that
+    root — declared, never dressed as zero."""
+    if crtsh_entries is None:
+        crtsh_entries = _crtsh_entries
+    now = time.time() if now is None else now
+    roots = _prog_roots_of(in_assets)
+    used = roots[:_PROG_MAP_ROOT_CAP]
+    data = {}
+    for root in used:
+        entries = crtsh_entries(root)
+        if entries is None:
+            data[root] = {"count": 0, "names": [],
+                          "failed": True,
+                          "truncated": False}
+            continue
+        names = sorted(radar_census(entries, root))
+        data[root] = {
+            "count": len(names),
+            "names": names[:_PROG_MAP_NAMES_STORE],
+            "failed": False,
+            "truncated": len(names) >
+            _PROG_MAP_NAMES_STORE}
+    return {"built_ts": now, "roots": data,
+            "skipped": roots[_PROG_MAP_ROOT_CAP:]}
+
+
+def _prog_group_lines(title, items, cap, bullet="•"):
+    """One extracted group: counted header, items
+    up to cap, the overflow counted — or the
+    honest «لم أجدها في النص» when empty."""
+    if not items:
+        return [f"{title}: {_PROG_NOT_FOUND}"]
+    lines = [f"{title} ({len(items)}):"]
+    for item in items[:cap]:
+        lines.append(f"{bullet} {item}")
+    extra = len(items) - cap
+    if extra > 0:
+        lines.append(f"…و{extra} بنداً آخر في "
+                     "الملف المحفوظ.")
+    return lines
+
+
+def _prog_map_lines(map_data):
+    lines = [
+        "🗺️ خريطة الأصول العلنية (من سجلّات "
+        "الشهادات العامة فقط) — بُنيت: "
+        + _watch_fmt_ts((map_data or {}).get(
+            "built_ts"))]
+    roots = (map_data or {}).get("roots") or {}
+    if not roots:
+        lines.append("لا جذور داخل النطاق لرسم "
+                     "خريطة.")
+    for root in sorted(roots):
+        info = roots[root]
+        if info.get("failed"):
+            lines.append(
+                f"– {root}: تعذّر تعداد هذا الجذر "
+                "من crt.sh عند بناء الخريطة — "
+                "أعد بناءها بـ /programmap.")
+            continue
+        lines.append(
+            f"– {root}: {info.get('count', 0)} "
+            "اسماً في الشهادات")
+        names = info.get("names") or []
+        for nm in names[:_PROG_MAP_NAMES_SHOW]:
+            lines.append(f"    • {nm}")
+        extra = len(names) - _PROG_MAP_NAMES_SHOW
+        if extra > 0:
+            lines.append(
+                f"    …و{extra} اسماً آخر محفوظاً "
+                f"(الإجمالي {info.get('count', 0)}).")
+        if info.get("truncated"):
+            lines.append(
+                "    (حُفظ أول "
+                f"{_PROG_MAP_NAMES_STORE} اسماً "
+                "بترتيب أبجدي؛ العدد الإجمالي كما "
+                "هو أعلاه.)")
+    skipped = (map_data or {}).get("skipped") or []
+    if skipped:
+        lines.append(
+            "جذور لم تُرسم لحدّ الخريطة "
+            f"({_PROG_MAP_ROOT_CAP}): "
+            + "، ".join(skipped))
+    return lines
+
+
+def program_show_card(user_id, name, now=None):
+    """The dossier card, rendered from storage
+    alone — no re-fetch. Unknown name (or another
+    user's) gets the same honest refusal."""
+    d = program_get_dossier(user_id, name)
+    if not d:
+        return (f"❌ ليس لديك ملف برنامج باسم "
+                f"«{(name or '').strip()}». ملفاتك "
+                "في /programlist، ولإنشاء ملف: "
+                "/program.")
+    lines = [f"🗂️ ملف برنامج «{d['name']}»",
+             _PROG_EXTRACT_LABEL,
+             f"أُنشئ: "
+             f"{_watch_fmt_ts(d['created_ts'])} | "
+             f"آخر تحديث: "
+             f"{_watch_fmt_ts(d['updated_ts'])}"]
+    lines.append("")
+    lines.extend(_prog_group_lines(
+        "✅ داخل النطاق", d["in"],
+        _PROG_CARD_ASSETS_CAP))
+    lines.append("")
+    lines.extend(_prog_group_lines(
+        "🚫 خارج النطاق", d["out"],
+        _PROG_CARD_ASSETS_CAP))
+    lines.append("")
+    lines.extend(_prog_group_lines(
+        "⛔ ممنوعات وتعليمات صريحة",
+        d["prohibitions"], _PROG_CARD_PROHIB_CAP))
+    if d["headers"]:
+        lines.append("")
+        lines.append("🏷️ ترويسة/تعريف مطلوب في "
+                     "البحث:")
+        for h in d["headers"]:
+            lines.append(f"• {h}")
+    lines.append("")
+    if d["bounty"]:
+        lines.append("💰 إشارات مكافآت مذكورة في "
+                     "النص: " + "، ".join(d["bounty"]))
+    else:
+        lines.append(f"💰 إشارات مكافآت: "
+                     f"{_PROG_NOT_FOUND}")
+    lines.append("")
+    lines.extend(_prog_map_lines(d["map"]))
+    if radar_get_program(user_id, d["name"]):
+        lines.append(
+            "\n📡 لهذا البرنامج رادار يعمل — "
+            "أصوله الجديدة تصلك في /radarlist.")
+    lines.append(
+        "\nالأوامر: /inscope اسم البرنامج المضيف "
+        "للحكم على أصل — /programmap اسم البرنامج "
+        "لتحديث الخريطة — /programupdate لإعادة "
+        "لصق السياسة وحراسة تغييرها.")
+    return "\n".join(lines)
+
+
+def program_create_card(user_id, name, text,
+                        crtsh_entries=None, now=None):
+    """Validate, bound, extract, map, store — the
+    /program creation. An existing dossier of the
+    same name is NOT overwritten: the student is
+    pointed at /programupdate (the policy guard),
+    so a snapshot is only ever replaced through
+    the diff flow."""
+    now = time.time() if now is None else now
+    name = (name or "").strip()
+    if not (2 <= len(name) <= 60):
+        return ("❌ اسم البرنامج يجب أن يكون بين "
+                "حرفين و60 حرفاً.")
+    if len(text or "") > _PROG_POLICY_CAP:
+        return (f"❌ نص السياسة أطول من الحدّ "
+                f"({_PROG_POLICY_CAP} حرفاً) — "
+                f"طوله {len(text or '')} حرفاً. "
+                "الصق النص كما هو دون زوائد، أو "
+                "قسّم البرنامج إلى ملفين باسمين "
+                "مختلفين.")
+    if program_get_dossier(user_id, name):
+        return (f"🗂️ عندك ملف لبرنامج «{name}» "
+                "أصلاً. لعرضه: /programshow، "
+                "ولتحديث سياسته وحراسة تغييرها: "
+                "/programupdate.")
+    mine = program_dossiers_for(user_id)
+    if len(mine) >= _PROG_MAX_DOSSIERS:
+        return (f"❌ بلغت حدّ الملفات "
+                f"({_PROG_MAX_DOSSIERS} ملفات). "
+                "ملفاتك في /programlist — احذف "
+                "ملفاً بـ /programremove أولاً إن "
+                "أردت التبديل.")
+    extracted = program_extract_policy(text)
+    map_data = program_build_map(
+        extracted["in"], crtsh_entries=crtsh_entries,
+        now=now)
+    _prog_save_dossier(user_id, name, extracted,
+                       text, map_data, now)
+    return (f"🆕 أُنشئ ملف برنامج «{name}» "
+            "وحُفظت لقطة سياسته.\n\n"
+            + program_show_card(user_id, name,
+                                now=now))
+
+
+def _prog_diff_card(name, old, new, map_rebuilt):
+    def _section(title, items):
+        if not items:
+            return []
+        out = [f"\n{title} ({len(items)}):"]
+        out.extend(f"• {i}" for i in items)
+        return out
+
+    in_added = [a for a in new["in"]
+                if a not in old["in"]]
+    in_removed = [a for a in old["in"]
+                  if a not in new["in"]]
+    out_added = [a for a in new["out"]
+                 if a not in old["out"]]
+    out_removed = [a for a in old["out"]
+                   if a not in new["out"]]
+    pro_added = [p for p in new["prohibitions"]
+                 if p not in old["prohibitions"]]
+    pro_removed = [p for p in old["prohibitions"]
+                   if p not in new["prohibitions"]]
+    lines = [f"📜 ما تغيّر في سياسة «{name}»"]
+    if in_added:
+        lines.append(
+            f"🟢 أصول جديدة دخلت النطاق: "
+            f"{len(in_added)} — أرض صيد جديدة "
+            "رسمياً.")
+    lines.extend(_section(
+        "🟢 أُضيف إلى داخل النطاق", in_added))
+    lines.extend(_section(
+        "🔴 أُزيل من داخل النطاق", in_removed))
+    lines.extend(_section(
+        "🚫 أُضيف إلى خارج النطاق", out_added))
+    lines.extend(_section(
+        "🚫 أُزيل من خارج النطاق", out_removed))
+    lines.extend(_section(
+        "⛔ ممنوعات جديدة", pro_added))
+    lines.extend(_section(
+        "⛔ ممنوعات أُزيلت", pro_removed))
+    if not (in_added or in_removed or out_added
+            or out_removed or pro_added
+            or pro_removed):
+        lines.append(
+            "تغيّر نصّ السياسة دون تغيّر في "
+            "القوائم المستخرجة (داخل/خارج/"
+            "ممنوعات).")
+    if map_rebuilt:
+        lines.append(
+            "\n🗺️ تغيّرت جذور النطاق فأُعيد بناء "
+            "خريطة الأصول من سجلّات الشهادات.")
+    lines.append(
+        "\nاستُبدلت اللقطة القديمة بالجديدة — "
+        "القديمة لا تُحفظ.")
+    lines.append(_PROG_EXTRACT_LABEL)
+    return "\n".join(lines)
+
+
+def program_update_card(user_id, name, text,
+                        crtsh_entries=None, now=None):
+    """The policy guard: re-extraction diffed
+    against the stored snapshot. Identical
+    (normalized) text → «لا تغيير» and nothing is
+    replaced. Otherwise the diff card, then the
+    snapshot and extracted fields are replaced
+    (the asset map is rebuilt only when the
+    in-scope root set changed)."""
+    now = time.time() if now is None else now
+    d = program_get_dossier(user_id, name)
+    if not d:
+        return (f"❌ ليس لديك ملف برنامج باسم "
+                f"«{(name or '').strip()}» — "
+                "الحراسة على ملف موجود. أنشئه أولاً "
+                "بـ /program.")
+    if len(text or "") > _PROG_POLICY_CAP:
+        return (f"❌ نص السياسة أطول من الحدّ "
+                f"({_PROG_POLICY_CAP} حرفاً) — "
+                f"طوله {len(text or '')} حرفاً. "
+                "اللقطة المحفوظة لم تُمسّ.")
+    if _prog_snapshot_hash(text) == \
+            d["snapshot_hash"]:
+        return (f"📜 لا تغيير — نصّ السياسة مطابق "
+                f"للقطة المحفوظة لبرنامج "
+                f"«{d['name']}».")
+    new_extracted = program_extract_policy(text)
+    old_extracted = {"in": d["in"], "out": d["out"],
+                     "prohibitions":
+                     d["prohibitions"]}
+    roots_changed = _prog_roots_of(
+        new_extracted["in"]) != _prog_roots_of(
+        d["in"])
+    if roots_changed:
+        map_data = program_build_map(
+            new_extracted["in"],
+            crtsh_entries=crtsh_entries, now=now)
+    else:
+        map_data = d["map"]
+    _prog_save_dossier(user_id, d["name"],
+                       new_extracted, text, map_data,
+                       now, created_ts=d["created_ts"])
+    return _prog_diff_card(d["name"], old_extracted,
+                           new_extracted,
+                           roots_changed)
+
+
+def program_list_card(user_id):
+    mine = program_dossiers_for(user_id)
+    lines = ["🗂️ ملفات برامجك"]
+    if not mine:
+        lines.append("لا ملفات بعد. أنشئ أول ملف "
+                     "بـ /program.")
+        return "\n".join(lines)
+    for d in mine:
+        lines.append(
+            f"\n• «{d['name']}» — داخل النطاق: "
+            f"{len(d['in'])} | خارج النطاق: "
+            f"{len(d['out'])} | ممنوعات: "
+            f"{len(d['prohibitions'])}")
+        lines.append(
+            f"  خريطة الأصول: "
+            f"{_watch_fmt_ts(d['map_ts'])} | "
+            f"آخر تحديث للملف: "
+            f"{_watch_fmt_ts(d['updated_ts'])}")
+    lines.append("\nلعرض ملف: /programshow اسم "
+                 "البرنامج.")
+    return "\n".join(lines)
+
+
+def program_map_refresh_card(user_id, name,
+                             crtsh_entries=None,
+                             now=None):
+    """The «حدّث الخريطة» action: re-run the CT
+    census for the dossier's in-scope roots and
+    store the fresh map, then re-render."""
+    now = time.time() if now is None else now
+    d = program_get_dossier(user_id, name)
+    if not d:
+        return (f"❌ ليس لديك ملف برنامج باسم "
+                f"«{(name or '').strip()}».")
+    map_data = program_build_map(
+        d["in"], crtsh_entries=crtsh_entries,
+        now=now)
+    extracted = {"in": d["in"], "out": d["out"],
+                 "prohibitions": d["prohibitions"],
+                 "headers": d["headers"],
+                 "bounty": d["bounty"]}
+    _prog_save_dossier(user_id, d["name"], extracted,
+                       d["snapshot"], map_data, now,
+                       created_ts=d["created_ts"])
+    return ("🗺️ حُدّثت خريطة الأصول من سجلّات "
+            "الشهادات.\n\n"
+            + program_show_card(user_id, d["name"],
+                                now=now))
+
+
+def _prog_asset_rule(asset):
+    """(kind, value) of a stored asset: wildcard
+    → ('wild', root); URL → ('exact', its host);
+    bare domain → ('exact', itself)."""
+    if asset.startswith("*."):
+        return ("wild", asset[2:])
+    if "://" in asset:
+        host = urllib.parse.urlparse(asset).hostname
+        return ("exact", host.lower()) if host \
+            else (None, None)
+    return ("exact", asset.lower())
+
+
+def _prog_parse_host(query):
+    q = (query or "").strip()
+    if not q:
+        return None
+    if "://" in q:
+        host = urllib.parse.urlparse(q).hostname
+        if not host:
+            return None
+        return host.lower().rstrip(".")
+    host = q.split("/")[0].split(":")[0]
+    host = host.strip().lower().rstrip(".")
+    try:
+        return validate_host(host)
+    except ValueError:
+        return None
+
+
+def program_inscope(user_id, name, query):
+    """The scope verdict from the stored lists
+    alone, with the documented precedence:
+    explicit out > explicit in > wildcard rules
+    (out-wildcard beats in-wildcard) > unlisted.
+    Returns None when the caller has no such
+    dossier; {'verdict': 'badquery'} when the
+    query is not a host at all."""
+    d = program_get_dossier(user_id, name)
+    if not d:
+        return None
+    host = _prog_parse_host(query)
+    if not host:
+        return {"verdict": "badquery",
+                "program": d["name"], "host": None,
+                "matched": None}
+    in_rules = [(a,) + _prog_asset_rule(a)
+                for a in d["in"]]
+    out_rules = [(a,) + _prog_asset_rule(a)
+                 for a in d["out"]]
+
+    def _hit(rules, kind):
+        for asset, k, value in rules:
+            if k != kind or not value:
+                continue
+            if kind == "exact" and host == value:
+                return asset
+            if kind == "wild" and host != value \
+                    and host.endswith("." + value):
+                return asset
+        return None
+
+    for rules, kind, verdict in (
+            (out_rules, "exact", "out"),
+            (in_rules, "exact", "in"),
+            (out_rules, "wild", "out"),
+            (in_rules, "wild", "in")):
+        hit = _hit(rules, kind)
+        if hit:
+            return {"verdict": verdict,
+                    "program": d["name"],
+                    "host": host, "matched": hit}
+    return {"verdict": "unlisted",
+            "program": d["name"], "host": host,
+            "matched": None}
+
+
+def inscope_card(user_id, name, query):
+    res = program_inscope(user_id, name, query)
+    if res is None:
+        return (f"❌ ليس لديك ملف برنامج باسم "
+                f"«{(name or '').strip()}» — الحكم "
+                "من ملفاتك المحفوظة وحدها.")
+    if res["verdict"] == "badquery":
+        return (f"❌ «{(query or '').strip()}» "
+                "ليس مضيفاً صالحاً. " + INSCOPE_USAGE)
+    host, prog = res["host"], res["program"]
+    if res["verdict"] == "in":
+        return (f"✅ «{host}» داخل نطاق برنامج "
+                f"«{prog}» — بقاعدة ملفّك: "
+                f"{res['matched']}\n"
+                + _PROG_EXTRACT_LABEL)
+    if res["verdict"] == "out":
+        return (f"🚫 «{host}» خارج نطاق برنامج "
+                f"«{prog}» — بقاعدة ملفّك: "
+                f"{res['matched']}\n"
+                + _PROG_EXTRACT_LABEL)
+    return (f"❔ «{host}» غير مذكور في سياسة "
+            f"برنامج «{prog}» الملصوقة — غياب "
+            "الذكر ليس إذناً؛ راجع أصل السياسة "
+            "قبل أي خطوة.\n" + _PROG_EXTRACT_LABEL)
+
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user = msg.get("from", {})
@@ -23342,6 +24302,118 @@ def handle_message(msg):
             STATE[chat_id] = {
                 "step": "radar_await_registration"}
             send(chat_id, RADAR_PROMPT)
+        return
+    if text.startswith("/programlist"):
+        send(chat_id, program_list_card(
+            user.get("id")), MAIN_KB)
+        return
+    if text.startswith("/programshow"):
+        arg = text[len("/programshow"):].strip()
+        if arg:
+            send_long(chat_id, program_show_card(
+                user.get("id"), arg), MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "programshow_await_name"}
+            send(chat_id, PROGRAMSHOW_PROMPT)
+        return
+    if text.startswith("/programmap"):
+        arg = text[len("/programmap"):].strip()
+        if arg:
+            send(chat_id, "🗺️ جارٍ إعادة تعداد "
+                          "سجلّات الشهادات لجذور "
+                          "الملف…")
+            try:
+                card = program_map_refresh_card(
+                    user.get("id"), arg)
+            except Exception as exc:
+                card = f"❌ تعذّر تحديث الخريطة: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "programmap_await_name"}
+            send(chat_id, PROGRAMSHOW_PROMPT)
+        return
+    if text.startswith("/programupdate"):
+        arg = text[len("/programupdate"):].strip()
+        if arg:
+            d = program_get_dossier(
+                user.get("id"), arg)
+            if not d:
+                send(chat_id,
+                     f"❌ ليس لديك ملف برنامج باسم "
+                     f"«{arg}».", MAIN_KB)
+            else:
+                STATE[chat_id] = {
+                    "step":
+                    "programupdate_await_policy",
+                    "name": d["name"]}
+                send(chat_id,
+                     _program_policy_prompt(d["name"]))
+        else:
+            STATE[chat_id] = {
+                "step": "programupdate_await_name"}
+            send(chat_id, PROGRAMUPDATE_PROMPT)
+        return
+    if text.startswith("/programremove"):
+        arg = text[len("/programremove"):].strip()
+        if arg:
+            d = program_get_dossier(
+                user.get("id"), arg)
+            if d and program_remove_dossier(
+                    user.get("id"), d["name"]):
+                send(chat_id,
+                     f"🗂️ حُذف ملف برنامج "
+                     f"«{d['name']}» ولقطة سياسته "
+                     "من ملفاتك.", MAIN_KB)
+            else:
+                send(chat_id,
+                     f"❌ «{arg}» ليس من ملفاتك.",
+                     MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "programremove_await_name"}
+            send(chat_id, PROGRAMREMOVE_PROMPT)
+        return
+    if text.startswith("/inscope"):
+        arg = text[len("/inscope"):].strip()
+        parts = arg.rsplit(None, 1)
+        if len(parts) == 2:
+            send(chat_id, inscope_card(
+                user.get("id"), parts[0], parts[1]),
+                MAIN_KB)
+        else:
+            send(chat_id, INSCOPE_USAGE)
+        return
+    if text.startswith("/program"):
+        arg = text[len("/program"):].strip()
+        if "\n" in arg:
+            first, rest = arg.split("\n", 1)
+            if rest.strip():
+                send(chat_id, "🗂️ جارٍ استخراج "
+                              "الملف وبناء خريطة "
+                              "الأصول من سجلّات "
+                              "الشهادات…")
+                try:
+                    card = program_create_card(
+                        user.get("id"),
+                        first.strip(), rest)
+                except Exception as exc:
+                    card = (f"❌ تعذّر إنشاء "
+                            f"الملف: {exc}")
+                send_long(chat_id, card, MAIN_KB)
+                return
+            arg = first.strip()
+        if arg:
+            STATE[chat_id] = {
+                "step": "program_await_policy",
+                "name": arg}
+            send(chat_id,
+                 _program_policy_prompt(arg))
+        else:
+            STATE[chat_id] = {
+                "step": "program_await_name"}
+            send(chat_id, PROGRAM_PROMPT)
         return
     if text.startswith("/watchlist"):
         send(chat_id, watch_list_card(user.get("id")),
@@ -24074,6 +25146,119 @@ def handle_message(msg):
                  f"❌ «{text.strip()}» ليس من برامج "
                  "رادارك.", MAIN_KB)
         return
+    if state and state["step"] == "program_await_name":
+        first, _sep, rest = text.partition("\n")
+        if rest.strip():
+            STATE.pop(chat_id, None)
+            send(chat_id, "🗂️ جارٍ استخراج الملف "
+                          "وبناء خريطة الأصول من "
+                          "سجلّات الشهادات…")
+            try:
+                card = program_create_card(
+                    user.get("id"), first.strip(),
+                    rest)
+            except Exception as exc:
+                card = f"❌ تعذّر إنشاء الملف: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+            return
+        STATE[chat_id] = {
+            "step": "program_await_policy",
+            "name": text.strip()}
+        send(chat_id,
+             _program_policy_prompt(text.strip()))
+        return
+    if state and state["step"] == \
+            "program_await_policy":
+        if len(text) > _PROG_POLICY_CAP:
+            send(chat_id,
+                 f"❌ نص السياسة أطول من الحدّ "
+                 f"({_PROG_POLICY_CAP} حرفاً) — "
+                 f"طوله {len(text)} حرفاً. أعد "
+                 "اللصق بنص أقصر، أو أرسل /start "
+                 "للإلغاء.")
+            return
+        pname = state.get("name") or ""
+        STATE.pop(chat_id, None)
+        send(chat_id, "🗂️ جارٍ استخراج الملف "
+                      "وبناء خريطة الأصول من "
+                      "سجلّات الشهادات…")
+        try:
+            card = program_create_card(
+                user.get("id"), pname, text)
+        except Exception as exc:
+            card = f"❌ تعذّر إنشاء الملف: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "programupdate_await_name":
+        d = program_get_dossier(user.get("id"), text)
+        if not d:
+            STATE.pop(chat_id, None)
+            send(chat_id,
+                 f"❌ «{text.strip()}» ليس من "
+                 "ملفاتك.", MAIN_KB)
+            return
+        STATE[chat_id] = {
+            "step": "programupdate_await_policy",
+            "name": d["name"]}
+        send(chat_id,
+             _program_policy_prompt(d["name"]))
+        return
+    if state and state["step"] == \
+            "programupdate_await_policy":
+        if len(text) > _PROG_POLICY_CAP:
+            send(chat_id,
+                 f"❌ نص السياسة أطول من الحدّ "
+                 f"({_PROG_POLICY_CAP} حرفاً) — "
+                 f"طوله {len(text)} حرفاً. اللقطة "
+                 "المحفوظة لم تُمسّ؛ أعد اللصق "
+                 "بنص أقصر.")
+            return
+        pname = state.get("name") or ""
+        STATE.pop(chat_id, None)
+        send(chat_id, "📜 جارٍ مقارنة النص الجديد "
+                      "باللقطة المحفوظة…")
+        try:
+            card = program_update_card(
+                user.get("id"), pname, text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الحراسة: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "programshow_await_name":
+        STATE.pop(chat_id, None)
+        send_long(chat_id, program_show_card(
+            user.get("id"), text), MAIN_KB)
+        return
+    if state and state["step"] == \
+            "programmap_await_name":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🗺️ جارٍ إعادة تعداد "
+                      "سجلّات الشهادات لجذور "
+                      "الملف…")
+        try:
+            card = program_map_refresh_card(
+                user.get("id"), text)
+        except Exception as exc:
+            card = f"❌ تعذّر تحديث الخريطة: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "programremove_await_name":
+        STATE.pop(chat_id, None)
+        d = program_get_dossier(user.get("id"), text)
+        if d and program_remove_dossier(
+                user.get("id"), d["name"]):
+            send(chat_id,
+                 f"🗂️ حُذف ملف برنامج "
+                 f"«{d['name']}» ولقطة سياسته من "
+                 "ملفاتك.", MAIN_KB)
+        else:
+            send(chat_id,
+                 f"❌ «{text.strip()}» ليس من "
+                 "ملفاتك.", MAIN_KB)
+        return
     if state and state["step"] == "forecast_await_domain":
         STATE.pop(chat_id, None)
         send(chat_id, "🔎 جارٍ جمع المواعيد الحقيقية: "
@@ -24711,6 +25896,10 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "radar_await_registration"}
         send(chat_id, RADAR_PROMPT)
+    elif data == "program_card":
+        STATE[chat_id] = {
+            "step": "program_await_name"}
+        send(chat_id, PROGRAM_PROMPT)
     elif data == "shield_card":
         send(chat_id, shield_list_card(user.get("id")),
              MAIN_KB)
