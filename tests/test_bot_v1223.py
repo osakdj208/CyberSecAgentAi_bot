@@ -176,7 +176,7 @@ class NoEchoTest(unittest.TestCase):
                    for b in row}
         self.assertIn(("🔑 كشف اختراق كلمات المرور",
                        "pwned_check"), buttons)
-        self.assertEqual(bot.BOT_VERSION, "v12.77")
+        self.assertEqual(bot.BOT_VERSION, "v12.78")
         self.assertIn("كشف اختراق كلمات المرور",
                       bot.CATALOG_NOTE)
 
