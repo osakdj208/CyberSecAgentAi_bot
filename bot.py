@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.77"
+BOT_VERSION = "v12.78"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1153,6 +1153,40 @@ CATALOG_NOTE = (
     "يُرسَل لا يُخزَّن ولا يُسجَّل ولا "
     "يظهر في أي ردّ إلا مقنّعاً (أول "
     "حرف + الطول). "
+    "(73) منقّب الكود الموحّد — الشقيق "
+    "الأقوى لتسرّبات GitHub: بدل أسئلة "
+    "النطاق مقروناً بكلمات سرية وحدها، "
+    "استعلام واحد (نطاق أو اسم منظمة) "
+    "في فهارس كود عامة متعددة — "
+    "Sourcegraph عبر واجهة البثّ العامة "
+    "وgrep.app عبر واجهته العامة "
+    "(قياسها من مخرج البناء: نقطة تفتيش "
+    "أمنية تردّ 429 فتُعلَن باسمها)، "
+    "وبحث GitHub الرسمي في الكود حين "
+    "يضبط المالك GITHUB_TOKEN بيده في "
+    "بيئة الخدمة (غيابه يُعلَن «غير "
+    "مهيّأة» ولا يُستعاض عنه بأي رمز "
+    "آخر أبداً) — تُطبَّع النتائج إلى "
+    "(مستودع، ملف، سطر مطابق) وتُزال "
+    "مكرّراتها بين المصادر بمفتاح "
+    "(المستودع، المسار) فيظهر الملف "
+    "مرة واحدة بمصادره كلها، مجمّعة "
+    "بالمستودع وبحدّ عرض 100 ملف "
+    "والفائض محسوب ومُعلَن. وأسطر "
+    "الكود المطابقة تُعرَض هنا بخلاف "
+    "شقيقه الأقدم — لكن بقاعدة تقنيع "
+    "معلنة: إسناد على شكل سرّ (كلمة "
+    "مفتاح أو سرّ أو رمز أو كلمة مرور "
+    "يعقبها = أو : وقيمة من 16 حرفاً "
+    "فأكثر) تُقنَّع قيمته إلى أول 4 "
+    "أحرف + ••• ويُعلَّم السطر، وسطر "
+    "كله رمز واحد عارٍ من 24 حرفاً "
+    "فأكثر يُقنَّع كله، والقيم الأقصر "
+    "لا تُقنَّع، والتقنيع يسبق القطع "
+    "عند 120 حرفاً دائماً. وكل مصدر "
+    "يُستعلَم مرة واحدة وحالته تُعلَن "
+    "باسمها: أجاب أو تعذّر أو غير "
+    "مهيّأة. ولا يُخزَّن شيء. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2808,6 +2842,7 @@ MAIN_KB = kb([
     [("🎫 محلّل JWT", "jwt_tool")],
     [("🔑 كشف تسرّب المفاتيح", "secrets_card")],
     [("🔎 تسرّبات GitHub", "gh_leaks")],
+    [("⛏️ منقّب الكود الموحّد", "codemine_card")],
     [("🧾 ملفات مكشوفة", "exposed_files")],
     [("🐛 تسرّب الأخطاء", "errors_card")],
     [("🕰️ تسرّب الأرشيف", "archive_leaks")],
@@ -32597,6 +32632,508 @@ def pwcheck_card(password, fetch=None):
     lines.append("🗑️ احذف رسالتك من "
                  "المحادثة الآن.")
     return "\n".join(lines)
+# ---------------------------------------------------------------- v12.78
+# «منقّب الكود الموحّد» (bot v12.78): stage
+# S4 of the merged queue — the stronger
+# sibling of /ghleaks (v12.9). The older
+# tool asks SIX keyword-paired questions of
+# two indexes and renders ONLY secret-
+# pattern findings, never a raw line. This
+# one asks ONE question — the target string
+# itself, a domain or an organization
+# name — of every public code index it can
+# reach, normalizes the answers to (repo,
+# file, matched line), DEDUPLICATES them
+# across sources by (repo, path) so a file
+# two eyes saw is ONE entry naming both,
+# groups by repository, and SHOWS the
+# matched line — under the published
+# masking rules below, because a miner
+# that redistributed the secrets it points
+# at would be a leak itself.
+#
+# SOURCES, as measured at build time from
+# the build egress (2026-12-07):
+# * Sourcegraph's public search STREAM API
+#   — answered live (HTTP 200, real match
+#   events); wired. (v12.9 uses their
+#   GraphQL endpoint; this sibling reads
+#   the stream.)
+# * grep.app's public API — the request was
+#   answered by a Vercel security
+#   checkpoint (HTTP 429, an HTML page, no
+#   JSON) from the build egress, twice.
+#   The fetcher is wired with the API's
+#   real documented shape (the same shape
+#   v12.9 uses) and its state is declared
+#   BY NAME on every card — answered,
+#   failed, never silently absent.
+# * GitHub's own code-search API — measured
+#   401 «Requires authentication» without a
+#   token, exactly as documented. The leg
+#   runs ONLY when the owner has pasted
+#   GITHUB_TOKEN into the service
+#   environment with his own hand (the
+#   /shodan and /censys pattern); absent,
+#   the leg is declared «غير مهيّأة» on
+#   every card. The repository-push
+#   credentials used to publish this bot
+#   are NOT the bot's and are never read
+#   here.
+#
+# MASKING RULES (published, test-pinned):
+# * an assignment-shaped secret — a
+#   key/secret/token/password word followed
+#   by = or : and a value of
+#   _CODEMINE_VALUE_MIN (16) or more
+#   token characters — renders with the
+#   value cut to its first 4 characters +
+#   «•••» and the line flagged «⚠️ سطر
+#   على شكل سرّ — القيمة مقنّعة». A shorter
+#   value is NOT masked.
+# * a line that is ENTIRELY one bare token
+#   of _CODEMINE_BARE_MIN (24) or more
+#   base64/hex characters (letters AND
+#   digits, no _ or -) is masked wholesale
+#   the same way.
+# * any other matched line renders
+#   stripped and truncated at
+#   _CODEMINE_SNIPPET_MAX (120) characters.
+# Masking runs BEFORE truncation, so a
+# secret past the cut is masked first and
+# cut second — never the reverse.
+#
+# Each source is queried exactly ONCE per
+# invocation; nothing is stored anywhere.
+
+_CODEMINE_SG_URL = "https://sourcegraph.com/.api/search/stream"
+_CODEMINE_GREPAPP_URL = "https://grep.app/api/search"
+_CODEMINE_GH_URL = "https://api.github.com/search/code"
+_CODEMINE_TIMEOUT = 30
+_CODEMINE_MAX_ENTRIES = 100
+_CODEMINE_VALUE_MIN = 16
+_CODEMINE_BARE_MIN = 24
+_CODEMINE_SNIPPET_MAX = 120
+
+CODEMINE_PROMPT = (
+    "⛏️ منقّب الكود الموحّد: أرسل اسم نطاق "
+    "(مثال: example.com) أو اسم منظمة/حساب "
+    "(مثال: my-org) وسأبحث عنه باستعلام "
+    "واحد في فهارس كود عامة — Sourcegraph "
+    "وgrep.app، وبحث GitHub في الكود إن "
+    "كان رمزه مضبوطاً في بيئة الخدمة — "
+    "وأعرض الملفات المطابقة بعد إزالة "
+    "التكرار بين المصادر (الملف الواحد "
+    "يظهر مرة واحدة بمصادره كلها)، مع "
+    "سطر الكود المطابق لكل ملف. أي سطر "
+    "على شكل سرّ تظهر قيمته مقنّعة دائماً "
+    "(أول 4 أحرف فقط)، فالأداة تشير إلى "
+    "التسرّب ولا تعيد نشره. حالة كل مصدر "
+    "تُعلَن باسمها، ولا يُخزَّن شيء.")
+
+_CODEMINE_SECRET_RE = re.compile(
+    r"(api[_-]?key|apikey|client[_-]?secret|"
+    r"access[_-]?key|private[_-]?key|"
+    r"auth[_-]?token|secret|token|password|"
+    r"passwd)"
+    r"(\s*[\"']?\s*[:=]\s*[\"']?)"
+    r"([A-Za-z0-9_\-+/=.~]{16,})",
+    re.IGNORECASE)
+_CODEMINE_BARE_RE = re.compile(
+    r"[A-Za-z0-9+/=]{24,}")
+_CODEMINE_ORG_RE = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9_-]{1,63}")
+
+
+def _codemine_mask_sub(match):
+    return (match.group(1) + match.group(2)
+            + match.group(3)[:4] + "•••")
+
+
+def codemine_mask_line(line):
+    """One matched line -> (display, secret):
+    the published masking rules above applied
+    in order — bare-token wholesale, then
+    assignment values, then the 120-char
+    display cut (masking always first)."""
+    text = (line or "").strip()
+    if not text:
+        return "", False
+    if _CODEMINE_BARE_RE.fullmatch(text) \
+            and any(c.isdigit() for c in text) \
+            and any(c.isalpha() for c in text):
+        return text[:4] + "•••", True
+    masked, n = _CODEMINE_SECRET_RE.subn(
+        _codemine_mask_sub, text)
+    if n:
+        if len(masked) > _CODEMINE_SNIPPET_MAX:
+            masked = (masked[:_CODEMINE_SNIPPET_MAX]
+                      + "…")
+        return masked, True
+    if len(text) > _CODEMINE_SNIPPET_MAX:
+        text = text[:_CODEMINE_SNIPPET_MAX] + "…"
+    return text, False
+
+
+def _codemine_query(text):
+    """The miner's target: a domain (through
+    validate_host, with its Arabic refusals)
+    or a bare organization token. Anything
+    with whitespace or query-language
+    punctuation is refused — the string goes
+    verbatim into three search languages."""
+    raw = (text or "").strip()
+    if raw.startswith(("http://", "https://")):
+        raw = raw.split("://", 1)[1]
+    raw = raw.split("/")[0].split("?")[0]
+    raw = raw.strip().rstrip(".")
+    if not raw:
+        raise ValueError(
+            "أرسل اسم نطاق (مثال: example.com) "
+            "أو اسم منظمة/حساب (مثال: my-org).")
+    if "." in raw:
+        return validate_host(raw)
+    if _CODEMINE_ORG_RE.fullmatch(raw):
+        return raw
+    raise ValueError(
+        "أرسل اسم نطاق (مثال: example.com) "
+        "أو اسم منظمة/حساب (مثال: my-org) — "
+        "بلا مسافات أو علامات ترقيم.")
+
+
+def _codemine_repo(raw):
+    """Cross-source repository normalization:
+    Sourcegraph names repos «github.com/
+    owner/repo» while grep.app and GitHub
+    say «owner/repo» — one display form, and
+    the dedupe key lowercases it (GitHub
+    repo names are case-insensitive; paths
+    are not, so paths keep their case)."""
+    repo = (raw or "?").strip()
+    if repo.lower().startswith("github.com/"):
+        repo = repo[len("github.com/"):]
+    return repo or "?"
+
+
+def _codemine_sourcegraph(query_text):
+    """One Sourcegraph public STREAM search
+    -> normalized matches [{repo, path,
+    lines: [(line_number|None, text)]}].
+    Raises on any transport/API failure
+    (honest-failure rule)."""
+    q = (f"context:global {query_text} "
+         f"count:{_CODEMINE_MAX_ENTRIES}")
+    url = (_CODEMINE_SG_URL + "?" +
+           urllib.parse.urlencode(
+               {"q": q, "v": "V3", "t": "literal"}))
+    req = urllib.request.Request(
+        url, headers={"User-Agent": _BROWSER_UA,
+                      "Accept": "text/event-stream"})
+    with urllib.request.urlopen(
+            req, timeout=_CODEMINE_TIMEOUT) as resp:
+        body = resp.read(8_000_001).decode(
+            "utf-8", "replace")
+    out = []
+    event = None
+    data_lines = []
+
+    def flush():
+        if event != "matches" or not data_lines:
+            return
+        payload = json.loads("\n".join(data_lines))
+        for item in payload or []:
+            if not isinstance(item, dict):
+                continue
+            lines = []
+            for lm in item.get("lineMatches") or []:
+                ln = lm.get("lineNumber")
+                lines.append(
+                    ((ln + 1) if isinstance(ln, int)
+                     else None,
+                     lm.get("line") or ""))
+            out.append({
+                "repo": _codemine_repo(
+                    item.get("repository")),
+                "path": item.get("path") or "?",
+                "lines": lines})
+
+    for raw_line in body.splitlines():
+        if not raw_line.strip():
+            flush()
+            event, data_lines = None, []
+        elif raw_line.startswith("event:"):
+            event = raw_line[len("event:"):].strip()
+        elif raw_line.startswith("data:"):
+            data_lines.append(
+                raw_line[len("data:"):].lstrip())
+    flush()
+    return out
+
+
+def _codemine_grepapp(query_text):
+    """One grep.app public API search ->
+    normalized matches. Raises on any
+    transport/API failure — from the build
+    egress this is the measured Vercel
+    checkpoint (HTTP 429 HTML, not JSON),
+    and the card declares it by name."""
+    url = (_CODEMINE_GREPAPP_URL + "?" +
+           urllib.parse.urlencode(
+               {"q": query_text}))
+    req = urllib.request.Request(
+        url, headers={"User-Agent": _BROWSER_UA,
+                      "Accept": "application/json"})
+    with urllib.request.urlopen(
+            req, timeout=_CODEMINE_TIMEOUT) as resp:
+        data = json.loads(resp.read().decode(
+            "utf-8", "replace"))
+    hits = ((data.get("hits") or {}).get("hits")) or []
+    out = []
+    for hit in hits[:_CODEMINE_MAX_ENTRIES]:
+        snippet = ((hit.get("content") or {})
+                   .get("snippet")) or ""
+        text = html.unescape(
+            re.sub(r"<[^>]+>", "", snippet))
+        lines = [(None, ln)
+                 for ln in text.splitlines()
+                 if ln.strip()]
+        out.append({
+            "repo": _codemine_repo(
+                (hit.get("repo") or {}).get("raw")),
+            "path": ((hit.get("path") or {})
+                     .get("raw")) or "?",
+            "lines": lines})
+    return out
+
+
+def _codemine_github(query_text, token):
+    """One GitHub code-search (the owner's
+    GITHUB_TOKEN only) -> normalized matches
+    from the documented text-match shape.
+    Raises on any transport/API failure."""
+    url = (_CODEMINE_GH_URL + "?" +
+           urllib.parse.urlencode(
+               {"q": query_text,
+                "per_page": _CODEMINE_MAX_ENTRIES}))
+    req = urllib.request.Request(
+        url, headers={
+            "User-Agent": _BROWSER_UA,
+            "Accept": ("application/vnd.github"
+                       ".text-match+json"),
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": "2022-11-28"})
+    with urllib.request.urlopen(
+            req, timeout=_CODEMINE_TIMEOUT) as resp:
+        data = json.loads(resp.read().decode(
+            "utf-8", "replace"))
+    out = []
+    for item in data.get("items") or []:
+        lines = []
+        for tm in item.get("text_matches") or []:
+            for ln in (tm.get("fragment")
+                       or "").splitlines():
+                if ln.strip():
+                    lines.append((None, ln))
+        out.append({
+            "repo": _codemine_repo(
+                (item.get("repository") or {})
+                .get("full_name")),
+            "path": item.get("path") or "?",
+            "lines": lines})
+    return out
+
+
+def _codemine_github_token():
+    """The owner's GitHub token from the
+    service environment, or None. Read at
+    call time; the value is never logged or
+    rendered anywhere, and no other
+    credential store is ever consulted."""
+    return (os.environ.get("GITHUB_TOKEN")
+            or "").strip() or None
+
+
+def _codemine_token_of(token):
+    """token=None means «read the
+    environment»; an explicit empty string
+    forces unconfigured."""
+    if token is None:
+        return _codemine_github_token()
+    return (token or "").strip() or None
+
+
+def codemine_collect(query, sg_fetch=None,
+                     grep_fetch=None, gh_fetch=None,
+                     github_token=None):
+    """One query per source -> (entries,
+    sources, total_files). Entries are
+    deduplicated by (repo, path) across
+    sources, sorted by (repo, path), and
+    capped at _CODEMINE_MAX_ENTRIES with
+    the overflow left in total_files.
+    sources maps each source name to
+    {state: ok|failed|unconfigured,
+    hits: files that source returned}."""
+    token = _codemine_token_of(github_token)
+    if gh_fetch is not None:
+        gh_leg = ("GitHub", gh_fetch)
+    elif token is None:
+        gh_leg = ("GitHub", None)
+    else:
+        gh_leg = ("GitHub",
+                  lambda q: _codemine_github(q, token))
+    legs = (("Sourcegraph",
+             sg_fetch or _codemine_sourcegraph),
+            ("grep.app",
+             grep_fetch or _codemine_grepapp),
+            gh_leg)
+    sources = {}
+    files = {}
+    for name, fetcher in legs:
+        if fetcher is None:
+            sources[name] = {"state": "unconfigured",
+                             "hits": 0}
+            continue
+        try:
+            matches = fetcher(query)
+            sources[name] = {"state": "ok",
+                             "hits": len(matches)}
+        except Exception:
+            sources[name] = {"state": "failed",
+                             "hits": 0}
+            continue
+        for match in matches:
+            key = (match["repo"].lower(),
+                   match["path"])
+            slot = files.get(key)
+            if slot is None:
+                slot = {"repo": match["repo"],
+                        "path": match["path"],
+                        "sources": [],
+                        "lines": []}
+                files[key] = slot
+            if name not in slot["sources"]:
+                slot["sources"].append(name)
+            slot["lines"].extend(match["lines"])
+    entries = []
+    order = ("Sourcegraph", "grep.app", "GitHub")
+    for slot in files.values():
+        # The displayed line: the first
+        # secret-shaped line when the file
+        # has one (masked, flagged — that is
+        # the signal), else the first
+        # matched line.
+        chosen = None
+        for line_no, line_text in slot["lines"]:
+            disp, sec = codemine_mask_line(line_text)
+            if not disp:
+                continue
+            if chosen is None:
+                chosen = (line_no, disp, sec)
+            if sec:
+                chosen = (line_no, disp, sec)
+                break
+        entries.append({
+            "repo": slot["repo"],
+            "path": slot["path"],
+            "sources": [s for s in order
+                        if s in slot["sources"]],
+            "line": chosen[0] if chosen else None,
+            "snippet": chosen[1] if chosen else "",
+            "secret": bool(chosen and chosen[2])})
+    entries.sort(key=lambda e: (e["repo"].lower(),
+                                e["path"]))
+    total = len(entries)
+    return entries[:_CODEMINE_MAX_ENTRIES], sources, total
+
+
+def codemine_card_lookup(text, sg_fetch=None,
+                         grep_fetch=None,
+                         gh_fetch=None,
+                         github_token=None):
+    """The /codemine card: one query mined
+    across the public code indexes,
+    deduplicated, secret-shaped lines
+    masked, every source's state declared
+    by name. Nothing is stored."""
+    try:
+        query = _codemine_query(text)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    entries, sources, total = codemine_collect(
+        query, sg_fetch=sg_fetch,
+        grep_fetch=grep_fetch, gh_fetch=gh_fetch,
+        github_token=github_token)
+    lines = [f"⛏️ منقّب الكود الموحّد — {query}",
+             "  المصادر (استعلام واحد لكل مصدر):"]
+    for name in ("Sourcegraph", "grep.app", "GitHub"):
+        st = sources[name]
+        if st["state"] == "ok":
+            lines.append(
+                f"  • {name}: أجاب ✓ — "
+                f"{st['hits']} ملفاً")
+        elif st["state"] == "unconfigured":
+            lines.append(
+                f"  • {name}: غير مهيّأة — تحتاج "
+                "GITHUB_TOKEN يضيفه المالك بيده "
+                "في بيئة الخدمة (Render)، ولا "
+                "يُستعاض عنه بأي رمز آخر")
+        else:
+            lines.append(
+                f"  • {name}: تعذّر الوصول ✖ — "
+                "تُعلَن حالته باسمه ولا تُخفى")
+    if not any(s["state"] == "ok"
+               for s in sources.values()):
+        lines.append(
+            "\n❌ لم يُجب أي مصدر مهيّأ الآن — "
+            "لا تنقيب ولا تخمين؛ أعد المحاولة "
+            "لاحقاً.")
+        return "\n".join(lines)
+    repos = {e["repo"] for e in entries}
+    lines.append(
+        f"  الملفات بعد إزالة التكرار: {total} "
+        f"ملفاً مميزاً في {len(repos)} مستودعاً")
+    if not entries:
+        lines.append(
+            "\n✅ لا أثر لهذا الهدف في فهارس "
+            "الكود العامة التي أجابت.")
+    else:
+        current = None
+        for entry in entries:
+            if entry["repo"] != current:
+                current = entry["repo"]
+                lines.append(f"\n  📦 {current}")
+            where = f"    • {entry['path']}"
+            if entry["line"]:
+                where += f" — السطر {entry['line']}"
+            where += (" ["
+                      + " + ".join(entry["sources"])
+                      + "]")
+            lines.append(where)
+            if entry["snippet"]:
+                lines.append(
+                    f"      {entry['snippet']}")
+            else:
+                lines.append(
+                    "      (طابَق المسار/اسم "
+                    "الملف فقط)")
+            if entry["secret"]:
+                lines.append(
+                    "      ⚠️ سطر على شكل سرّ — "
+                    "القيمة مقنّعة")
+        overflow = total - len(entries)
+        if overflow > 0:
+            lines.append(
+                f"\n  …و{overflow} ملفاً إضافياً "
+                f"فوق حدّ العرض "
+                f"({_CODEMINE_MAX_ENTRIES}) — "
+                "لم تُعرض.")
+    lines.append(
+        "\nالتنقيب يعرض مؤشرات علنية — التحقق "
+        "من أي سرّ مزعوم يكون يدوياً وعلى "
+        "أصولك أو بتصريح")
+    return "\n".join(lines)
+
 # ---------------------------------------------------------------- v12.70
 # «أرشيف الروابط وأشباحه» (bot v12.70):
 # stage T2 of the students' 100-tool table
@@ -38190,6 +38727,22 @@ def handle_message(msg):
         STATE[chat_id] = {"step": "gh_await_domain"}
         send(chat_id, GHLEAKS_PROMPT)
         return
+    if text.startswith("/codemine"):
+        arg = text[len("/codemine"):].strip()
+        if arg:
+            send(chat_id, "🔎 جارٍ التنقيب في "
+                          "فهارس الكود العامة عن "
+                          "هذا الهدف…")
+            try:
+                card = codemine_card_lookup(arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال التنقيب: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "codemine_await_query"}
+            send(chat_id, CODEMINE_PROMPT)
+        return
     if text.startswith("/exposed"):
         STATE[chat_id] = {"step": "exposed_await_target"}
         send(chat_id, EXPOSED_PROMPT)
@@ -39171,6 +39724,16 @@ def handle_message(msg):
             card = ghleaks_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال البحث: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "codemine_await_query":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ التنقيب في فهارس "
+                      "الكود العامة عن هذا الهدف…")
+        try:
+            card = codemine_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التنقيب: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "exposed_await_target":
@@ -40622,6 +41185,9 @@ def handle_callback(cb):
     elif data == "gh_leaks":
         STATE[chat_id] = {"step": "gh_await_domain"}
         send(chat_id, GHLEAKS_PROMPT)
+    elif data == "codemine_card":
+        STATE[chat_id] = {"step": "codemine_await_query"}
+        send(chat_id, CODEMINE_PROMPT)
     elif data == "exposed_files":
         STATE[chat_id] = {"step": "exposed_await_target"}
         send(chat_id, EXPOSED_PROMPT)
