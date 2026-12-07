@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.73"
+BOT_VERSION = "v12.74"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1009,6 +1009,47 @@ CATALOG_NOTE = (
     "وسياقه وترميزه فقط، بلا وسوم "
     "ولا تنفيذ، ولا جلب قبل "
     "الاعتماد. "
+    "(67) عين Censys — الشقيقة الأقوى لعين "
+    "شودان: ما يعرفه تعداد Censys العام عن "
+    "نطاق أو عنوان IP من واجهة المنصة v3: "
+    "المنظمة والنظام الذاتي والموقع، والخدمات "
+    "بمنافذها وبروتوكولاتها ومنتجاتها "
+    "ولافتاتها كما سجّلها تعدادهم، وآخر تحديث "
+    "لديهم. تعمل برمز المالك من بيئة الخدمة "
+    "وحدها (CENSYS_API_TOKEN يُلصق في لوحة "
+    "Render بيد المالك — البوت لا يطلبه في "
+    "المحادثة أبداً ولا يعرضه ولا يسجّله)، "
+    "وبينما الرمز غائب تجيب ببطاقة تهيئة "
+    "«غير مهيّأة» صادقة بلا أي بيانات "
+    "مصطنعة. استعلام واحد لكل بطاقة: النطاق "
+    "يُحلّ عبر DoH فتُعرَض عناوينه كلها "
+    "وتجري المعاينة على الأول منها ويُذكَر "
+    "ذلك في البطاقة. وأخطاء Censys تبقى "
+    "أخطاءه: 401 رمز مرفوض و403 خطة أو "
+    "صلاحية لا تشمل الاستعلام و429 حدّ "
+    "معدل، و404 «لا بيانات لدى Censys» صفر "
+    "صادق لا فشل مُلبَّس. "
+    "(68) مطابقة العيون — مثلّث العيون "
+    "الثلاث على هدف واحد: عين شودان وعين "
+    "Censys (بآليتيهما القائمتين، استعلام "
+    "واحد لكل عين على العنوان نفسه) وساق "
+    "شهادات الشفافية لأسماء النطاق (لا "
+    "تنطبق على مدخل IP وتُعلَن كذلك ولا "
+    "تُختلَق). كل ساق تُعلَن بحالتها وحدها: "
+    "غير مهيّأة تُذكَر وتُتخطّى، وتعذّر "
+    "ساق لا يهدم البطاقة — وحين تكون "
+    "العينان بلا تهيئة تُعرَض ساق الشهادات "
+    "والإعلانان معاً. المقارنة على مستوى "
+    "المنفذ بمفتاح مطابقة منشور (المنفذ + "
+    "البروتوكول): ما اتفقت عليه العينان "
+    "وما رآه شودان وحده وما رآه Censys "
+    "وحده، والعنوان الرئيسي هو الفرق نفسه "
+    "— «الفروق بين العيون هي الخبر». "
+    "واختلاف اسم المنتج على منفذ متفق "
+    "عليه ليس خدمتين بل «اختلاف تسمية» "
+    "يُذكَر كملاحظة قراءة. وبطاقة فورية لا "
+    "يُخزَّن منها شيء، والبوت لا يتصل "
+    "بالهدف نفسه أبداً. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2625,6 +2666,8 @@ MAIN_KB = kb([
     [("📋 ملف المهاجم", "dossier_card")],
     [("👁️ عين شودان", "shodan_card")],
     [("🕶️ خدمات الظل", "shadowservices_card")],
+    [("👁️ عين Censys", "censys_card"),
+     ("👁️👁️ مطابقة العيون", "eyes_card")],
     [("📡 رادار المراقبة", "watch_card")],
     [("📡 رادار أصول البرامج", "radar_card")],
     [("🗂️ ملف البرنامج", "program_card"),
@@ -34458,6 +34501,741 @@ def create_canary_request(chat_id, user,
     notify_admin(req)
 
 
+# ---------------------------------------------------------------- v12.74
+# «عين Censys + مطابقة العيون» (bot v12.74): stage
+# T6 of the merged students' queue — the Censys
+# eye the v12.50 Shodan eye always promised as
+# its stronger sibling, and the triangulation
+# card that reads the DIFFERENCES between the
+# two census eyes (plus the certificate-
+# transparency name census) as the news itself.
+#
+# /censys mirrors the /shodan honesty pattern
+# exactly: the token lives only in the service
+# environment (CENSYS_API_TOKEN), added by the
+# owner's hand in the Render dashboard; the bot
+# never asks for it in chat, never logs it, and
+# sends it only as the Bearer credential of
+# requests to api.platform.censys.io. While the
+# token is absent the card answers with an
+# honest «غير مهيّأة» setup card — no
+# placeholder data, ever. Configured: ONE lookup
+# per invocation against the Censys Platform
+# API v3 host asset endpoint; a domain is
+# resolved through the bot's DoH plumbing, ALL
+# resolved addresses are listed in the card,
+# and the lookup runs on the FIRST one (the
+# choice is printed, never hidden). Censys
+# errors stay Censys's: 401 a rejected token,
+# 403 a forbidden plan/token, 429 a rate limit,
+# and 404 «no data» is an honest zero (their
+# census never recorded the host), not a
+# failure dressed up as one.
+#
+# /eyes triangulates ONE host across three
+# independent legs, each declared on its own
+# state: the Shodan eye (the existing v12.50
+# machinery, one lookup), the Censys eye (this
+# section's collector, one lookup), and the CT
+# name census for a domain input (for an IP
+# input that leg is declared not-applicable —
+# certificate transparency is a census of
+# names, not addresses — never faked). The
+# comparison runs on the port/service plane
+# with the PUBLISHED match key (port,
+# transport): services both eyes saw, only-
+# Shodan, only-Censys. A matched key whose two
+# product labels differ is NOT two services —
+# it is one service with a «اختلاف التسمية»
+# naming-difference note. When both eyes are
+# unconfigured the card still renders — the CT
+# leg plus both declarations — never an error
+# wall. Nothing is stored anywhere; each card
+# is one lookup per eye and gone.
+
+CENSYS_API_BASE = "https://api.platform.censys.io"
+_CENSYS_MAX_SERVICES = 25
+_EYES_MAX_SET_LINES = 15
+_EYES_MAX_CT_NAMES = 12
+
+CENSYS_PROMPT = (
+    "👁️ عين Censys: أرسل نطاقاً أو عنوان IP "
+    "(مثال: example.com أو 203.0.113.10) وسأعرض "
+    "ما يعرفه تعداد Censys العام عنه: المنظمة "
+    "والنظام الذاتي والموقع، والخدمات بمنافذها "
+    "ومنتجاتها كما سجّلها Censys، وآخر مشاهدة "
+    "لديهم. إن حُلّ النطاق إلى عناوين عدة "
+    "تُعرَض كلها وتجري المعاينة على الأول منها "
+    "— ويُذكَر ذلك في البطاقة.\nالبطاقة تعمل "
+    "برمز Censys الخاص بمالك البوت من بيئة "
+    "الخدمة (CENSYS_API_TOKEN)؛ إن لم يكن "
+    "مضبوطاً بعد ستصلك بطاقة التهيئة بخطوات "
+    "ضبطه — لا ترسل أي رمز هنا أبداً.")
+
+EYES_PROMPT = (
+    "👁️👁️ مطابقة العيون: أرسل نطاقاً أو عنوان "
+    "IP وسأعرض ما تراه ثلاث عيون مستقلة عن "
+    "الهدف نفسه جنباً إلى جنب: عين شودان وعين "
+    "Censys (تعدادان عامّان مستقلان) وساق "
+    "شهادات الشفافية للنطاقات. المقارنة على "
+    "مستوى المنفذ والبروتوكول: ما اتفقت عليه "
+    "العينان، وما رآه شودان وحده، وما رآه "
+    "Censys وحده — فالفروق بين العيون هي الخبر. "
+    "كل ساق تُعلَن بحالتها: عين غير مهيّأة "
+    "تُذكَر وتُتخطّى، وساق الشهادات لا تنطبق "
+    "على عناوين IP وتُعلَن كذلك.")
+
+
+def _censys_api_token():
+    """The owner's Censys token from the service
+    environment, or None. Read at call time; the
+    value is never logged or rendered anywhere."""
+    return (os.environ.get("CENSYS_API_TOKEN")
+            or "").strip() or None
+
+
+def _censys_token_of(token):
+    """token=None means «read the environment»;
+    an explicit empty string forces
+    unconfigured."""
+    if token is None:
+        return _censys_api_token()
+    return (token or "").strip() or None
+
+
+def censys_setup_card():
+    """The unconfigured state for the Censys eye:
+    what the card will show once enabled, and the
+    exact owner steps — mirroring the v12.50
+    Shodan setup card. No fake data, no
+    placeholder results."""
+    return (
+        "👁️ عين Censys — غير مهيّأة بعد\n"
+        "هذه البطاقة تعرض ما يعرفه تعداد Censys "
+        "العام عن هدفك: المنظمة والنظام الذاتي "
+        "والموقع، والخدمات بمنافذها ومنتجاتها كما "
+        "سجّلها تعدادهم، وآخر مشاهدة لديهم. لكنها "
+        "تعمل برمز API خاص بك، ولم يُضبط بعد في "
+        "بيئة الخدمة.\n"
+        "خطوات التهيئة (بيدك أنت وحدك):\n"
+        "١) أنشئ حساباً في censys.io واحصل على "
+        "رمز وصول للمنصة (API Token).\n"
+        "٢) في Render ← خدمة البوت ← Environment "
+        "أضف متغيّراً باسم CENSYS_API_TOKEN "
+        "وقيمته الرمز، ثم احفظ ليعاد النشر.\n"
+        "⚠️ الرمز سرّك: يُلصق في لوحة Render "
+        "فقط، ولا يُرسل في هذه المحادثة أبداً — "
+        "والبوت لا يطلبه هنا ولا يعرضه في أي "
+        "بطاقة ولا يسجّله.")
+
+
+def _censys_fetch(path, token, timeout=25):
+    """One Censys Platform API GET -> (status,
+    obj): status is the HTTP status int, or None
+    on transport failure; obj is the parsed JSON
+    dict or None. The token travels ONLY in this
+    request's Authorization header to
+    api.platform.censys.io."""
+    url = f"{CENSYS_API_BASE}{path}"
+    req = urllib.request.Request(
+        url, headers={
+            "User-Agent":
+                "CyberSecurityAI-Agent/1.0",
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(
+                req, timeout=timeout) as resp:
+            body = resp.read().decode("utf-8", "replace")
+            status = resp.status
+    except urllib.error.HTTPError as exc:
+        try:
+            body = exc.read().decode("utf-8", "replace")
+        except Exception:
+            body = ""
+        status = exc.code
+    except Exception:
+        return None, None
+    try:
+        obj = json.loads(body)
+    except Exception:
+        obj = None
+    return status, obj if isinstance(obj, dict) else None
+
+
+def _censys_resource(obj):
+    """The v3 host resource out of a response
+    body: documented shape nests it at
+    result.resource; a bare resource key is
+    accepted too. Anything else -> None."""
+    if not isinstance(obj, dict):
+        return None
+    result = obj.get("result")
+    if isinstance(result, dict):
+        res = result.get("resource")
+        if isinstance(res, dict):
+            return res
+    res = obj.get("resource")
+    return res if isinstance(res, dict) else None
+
+
+def censys_eye_collect(text, fetch=None, doh=None,
+                       token=None):
+    """Structured Censys host census -> {ok, ...}
+    or {ok: False, unconfigured/text}. ONE lookup
+    per call: a domain resolves through DoH, ALL
+    its addresses are reported, and the lookup
+    runs on the first. Result states: data /
+    nodata / auth / forbidden / plan / transport
+    / other — rendered, never silently dropped."""
+    t = _censys_token_of(token)
+    if not t:
+        return {"ok": False, "unconfigured": True}
+    if fetch is None:
+        fetch = _censys_fetch
+    try:
+        kind, target = shodan_eye_parse(text)
+    except ValueError as exc:
+        return {"ok": False, "text": f"❌ {exc}"}
+    if kind == "ip":
+        addr = ipaddress.ip_address(target)
+        if any(addr in net
+               for net in _SHADOWS_PRIVATE_NETS):
+            return {"ok": True, "configured": True,
+                    "target": target, "kind": "ip",
+                    "private_ip": target,
+                    "ip": target, "all_ips": [target],
+                    "state": "private", "data": None,
+                    "error_status": None}
+        ip = target
+        all_ips = [target]
+    else:
+        all_ips, failed = _shodan_resolve_ips(
+            target, doh=doh)
+        if failed:
+            return {"ok": False,
+                    "text": "❌ تعذّر حلّ النطاق — فشل "
+                            "استعلام DNS نفسه؛ لم "
+                            "يُستعلم من Censys."}
+        if not all_ips:
+            return {"ok": False,
+                    "text": "❌ النطاق لا يُحلّ إلى أي "
+                            "عنوان IP — لا هدف لـCensys "
+                            "هنا."}
+        ip = all_ips[0]
+    status, obj = fetch(
+        f"/v3/global/asset/host/{ip}", t)
+    resource = _censys_resource(obj) \
+        if status == 200 else None
+    if status == 200 and resource is not None:
+        state, err = "data", None
+    elif status == 404:
+        state, err = "nodata", None
+    elif status == 401:
+        state, err = "auth", None
+    elif status == 403:
+        state, err = "forbidden", None
+    elif status == 429:
+        state, err = "plan", None
+    elif status is None:
+        state, err = "transport", None
+    else:
+        state, err = "other", status
+    return {"ok": True, "configured": True,
+            "target": target, "kind": kind,
+            "private_ip": None, "ip": ip,
+            "all_ips": all_ips, "state": state,
+            "error_status": err,
+            "data": resource if state == "data"
+            else None}
+
+
+def _censys_service_label(svc):
+    """Product label for one v3 service record:
+    the software list's products (product +
+    version) first, then the service name, then
+    an honest unnamed marker."""
+    parts = []
+    for sw in svc.get("software") or []:
+        if not isinstance(sw, dict):
+            continue
+        name = (sw.get("product") or "").strip()
+        version = (sw.get("version") or "").strip()
+        label = " ".join(p for p in (name, version)
+                         if p)
+        if label:
+            parts.append(label)
+    if parts:
+        return " + ".join(parts[:2])
+    name = (svc.get("service_name") or "").strip()
+    return name or "خدمة بلا اسم معلن"
+
+
+def _censys_service_line(svc):
+    port = svc.get("port")
+    transport = (svc.get("transport_protocol")
+                 or "TCP").lower()
+    line = (f"  • {port}/{transport} — "
+            f"{_censys_service_label(svc)}")
+    banner = (svc.get("banner") or "").strip()
+    if banner:
+        flat = " ".join(banner.split())
+        if len(flat) > 90:
+            flat = flat[:90] + "…"
+        line += f"\n    اللافتة: {flat}"
+    return line
+
+
+def _censys_host_block(res):
+    ip = res["ip"]
+    state = res["state"]
+    if state == "private":
+        return [f"🌐 {ip}: عنوان غير عام — تعداد "
+                "Censys العام لا يملك بيانات عن "
+                "الشبكات الخاصة، فلا استعلام يُرسل "
+                "أصلاً."]
+    if state == "nodata":
+        return [f"🌐 {ip}: لا بيانات لدى Censys عن "
+                "هذا المضيف — تعدادهم لم يسجّله "
+                "بعد؛ هذا صفر صادق، لا فشل."]
+    if state == "auth":
+        return [f"🌐 {ip}: 🔑 رمز Censys مرفوض "
+                "(401) — على المالك التحقق من قيمة "
+                "CENSYS_API_TOKEN في بيئة الخدمة؛ "
+                "البطاقة لا ترى الرمز ولا تعرضه."]
+    if state == "forbidden":
+        return [f"🌐 {ip}: 🚫 وصول ممنوع (403) — "
+                "الرمز لا يملك صلاحية هذا الاستعلام "
+                "أو الخطة لا تشمله؛ تحقق من خطة "
+                "Censys وصلاحيات الرمز."]
+    if state == "plan":
+        return [f"🌐 {ip}: ⛔ حدّ معدل Censys "
+                "(429) — تجاوز الرمز حصّته الحالية؛ "
+                "أعد المحاولة لاحقاً."]
+    if state == "transport":
+        return [f"🌐 {ip}: تعذّر الوصول إلى "
+                "api.platform.censys.io من خادم "
+                "البوت — لم يُقَس هذا العنوان."]
+    if state == "other":
+        return [f"🌐 {ip}: أجاب Censys بحالة غير "
+                f"متوقعة ({res['error_status']}) — "
+                "لا حكم لهذا العنوان."]
+    d = res["data"] or {}
+    lines = [f"🌐 {ip}"]
+    asn = d.get("autonomous_system") or {}
+    org = (asn.get("description")
+           or asn.get("name") or "").strip()
+    bits = []
+    if org:
+        bits.append(f"المنظمة: {org}")
+    if asn.get("asn"):
+        bits.append(f"النظام الذاتي: AS{asn['asn']}")
+    if bits:
+        lines.append("  " + " · ".join(bits))
+    loc = d.get("location") or {}
+    place = ", ".join(
+        p for p in ((loc.get("city") or "").strip(),
+                    (loc.get("country") or "").strip())
+        if p)
+    if place:
+        lines.append(f"  الموقع: {place}")
+    updated = (d.get("last_updated_at") or "")[:10]
+    if updated:
+        lines.append(f"  آخر تحديث لدى Censys: "
+                     f"{updated}")
+    services = sorted(
+        (s for s in (d.get("services") or [])
+         if isinstance(s, dict)),
+        key=lambda s: (s.get("port") or 0))
+    if services:
+        lines.append(f"  الخدمات المرئية "
+                     f"({len(services)}):")
+        for svc in services[:_CENSYS_MAX_SERVICES]:
+            lines.append(_censys_service_line(svc))
+        extra = len(services) - _CENSYS_MAX_SERVICES
+        if extra > 0:
+            lines.append(f"  …و{extra} خدمة أخرى لم "
+                         "تُعرض (حدّ العرض).")
+    else:
+        lines.append("  لا خدمات مرئية في سجلّ "
+                     "Censys لهذا المضيف.")
+    return lines
+
+
+def censys_card_lookup(text, fetch=None, doh=None,
+                       token=None):
+    """Censys eye card: the setup card while
+    unconfigured, otherwise the external view
+    from Censys's own records, errors by kind."""
+    res = censys_eye_collect(text, fetch=fetch,
+                             doh=doh, token=token)
+    if not res.get("ok"):
+        if res.get("unconfigured"):
+            return censys_setup_card()
+        return res["text"]
+    lines = [f"👁️ عين Censys — {res['target']}",
+             "ما يراه الإنترنت عن هذا الهدف من "
+             "تعداد Censys العام — بيانات Censys "
+             "كما نشرها، لا قياس جديد من البوت."]
+    if res["kind"] == "domain":
+        lines.append("حُلّ النطاق إلى: "
+                     + "، ".join(res["all_ips"]))
+        if len(res["all_ips"]) > 1:
+            lines.append(
+                f"المعاينة على العنوان الأول "
+                f"({res['ip']}) وحده — استعلام "
+                "واحد لكل بطاقة، والباقي مُعلَن "
+                "لا مُعايَن.")
+    lines.append("")
+    lines.extend(_censys_host_block(res))
+    lines.append(
+        "\nملاحظة الصدق: Censys تعداد دوري — ما "
+        "تراه لقطة من سجلّاتهم لا حالة اللحظة، "
+        "وقد تكون الخدمة تغيّرت منذ آخر مشاهدة. "
+        "البوت عرض سجلّهم كما هو ولم يتصل بالهدف "
+        "نفسه.")
+    return "\n".join(lines)
+
+
+def _shodan_service_map(data):
+    """Shodan host record -> {(port, transport):
+    product label}. The match key is the
+    PUBLISHED eyes key: port + lowercase
+    transport. Falls back to the bare ports list
+    (labels unknown) when no service detail was
+    published."""
+    out = {}
+    for entry in (data or {}).get("data") or []:
+        if not isinstance(entry, dict):
+            continue
+        port = entry.get("port")
+        if port is None:
+            continue
+        transport = (entry.get("transport")
+                     or "tcp").lower()
+        name = (entry.get("product") or "").strip()
+        version = (entry.get("version") or "").strip()
+        label = " ".join(p for p in (name, version)
+                         if p)
+        if not label:
+            label = (entry.get("module")
+                     or "").strip() \
+                or "خدمة بلا اسم منتج معلن"
+        out[(int(port), transport)] = label
+    if not out:
+        for port in (data or {}).get("ports") or []:
+            try:
+                out[(int(port), "tcp")] = \
+                    "منفذ بلا تفاصيل خدمة عند شودان"
+            except (TypeError, ValueError):
+                continue
+    return out
+
+
+def _censys_service_map(resource):
+    """Censys v3 resource -> {(port, transport):
+    product label} on the same published match
+    key as _shodan_service_map."""
+    out = {}
+    for svc in (resource or {}).get("services") \
+            or []:
+        if not isinstance(svc, dict):
+            continue
+        port = svc.get("port")
+        if port is None:
+            continue
+        transport = (svc.get("transport_protocol")
+                     or "TCP").lower()
+        out[(int(port), transport)] = \
+            _censys_service_label(svc)
+    return out
+
+
+def _eyes_ct_names(domain, entries):
+    """Distinct certificate names for the domain
+    and its subdomains out of raw crt.sh entries
+    (wildcards collapse to their base name)."""
+    names = set()
+    for entry in entries or []:
+        raw = []
+        name_value = entry.get("name_value") or ""
+        raw.extend(str(name_value).splitlines())
+        if entry.get("common_name"):
+            raw.append(str(entry["common_name"]))
+        for name in raw:
+            name = name.strip().lower().rstrip(".")
+            if name.startswith("*."):
+                name = name[2:]
+            if not name:
+                continue
+            if name == domain or name.endswith(
+                    "." + domain):
+                names.add(name)
+    return sorted(names)
+
+
+def eyes_collect(text, shodan_fetch=None,
+                 censys_fetch=None, doh=None,
+                 crtsh_entries=None, shodan_key=None,
+                 censys_token=None):
+    """Three-leg triangulation -> {ok, ...} with
+    per-leg states. Each census eye gets ONE
+    lookup on the same address (the first
+    resolved one for a domain). Legs: shodan /
+    censys (states: data / nodata / auth /
+    forbidden / plan / transport / other /
+    unconfigured / private) and ct (data /
+    failed / na)."""
+    try:
+        kind, target = shodan_eye_parse(text)
+    except ValueError as exc:
+        return {"ok": False, "text": f"❌ {exc}"}
+    if crtsh_entries is None:
+        crtsh_entries = _crtsh_entries
+    if kind == "ip":
+        addr = ipaddress.ip_address(target)
+        if any(addr in net
+               for net in _SHADOWS_PRIVATE_NETS):
+            leg = {"state": "private",
+                   "services": {}}
+            return {"ok": True, "target": target,
+                    "kind": "ip", "ip": target,
+                    "all_ips": [target],
+                    "shodan": dict(leg),
+                    "censys": dict(leg),
+                    "ct": {"state": "na"}}
+        ip = target
+        all_ips = [target]
+    else:
+        all_ips, failed = _shodan_resolve_ips(
+            target, doh=doh)
+        if failed:
+            return {"ok": False,
+                    "text": "❌ تعذّر حلّ النطاق — فشل "
+                            "استعلام DNS نفسه؛ لم "
+                            "تُستعلم أي عين."}
+        if not all_ips:
+            return {"ok": False,
+                    "text": "❌ النطاق لا يُحلّ إلى أي "
+                            "عنوان IP — لا هدف للعينين "
+                            "هنا."}
+        ip = all_ips[0]
+    s_res = shodan_eye_collect(
+        ip, fetch=shodan_fetch, doh=doh,
+        key=shodan_key)
+    if not s_res.get("ok") \
+            and s_res.get("unconfigured"):
+        shodan_leg = {"state": "unconfigured",
+                      "services": {}}
+    else:
+        first = (s_res.get("results") or [{}])[0]
+        shodan_leg = {
+            "state": first.get("state", "other"),
+            "services": _shodan_service_map(
+                first.get("data"))
+            if first.get("state") == "data"
+            else {}}
+    c_res = censys_eye_collect(
+        ip, fetch=censys_fetch, doh=doh,
+        token=censys_token)
+    if not c_res.get("ok") \
+            and c_res.get("unconfigured"):
+        censys_leg = {"state": "unconfigured",
+                      "services": {}}
+    else:
+        censys_leg = {
+            "state": c_res.get("state", "other"),
+            "services": _censys_service_map(
+                c_res.get("data"))
+            if c_res.get("state") == "data"
+            else {}}
+    if kind == "ip":
+        ct_leg = {"state": "na"}
+    else:
+        entries = crtsh_entries(target)
+        if entries is None:
+            ct_leg = {"state": "failed"}
+        else:
+            ct_leg = {"state": "data",
+                      "names": _eyes_ct_names(
+                          target, entries)}
+    return {"ok": True, "target": target,
+            "kind": kind, "ip": ip,
+            "all_ips": all_ips, "shodan": shodan_leg,
+            "censys": censys_leg, "ct": ct_leg}
+
+
+_EYES_LEG_STATE_LINES = {
+    "nodata": "لا بيانات لدى {eye} عن هذا العنوان "
+              "— تعدادهم لم يسجّله بعد؛ صفر صادق.",
+    "auth": "🔑 مفتاح/رمز {eye} مرفوض (401) — "
+            "الساق مُعلَنة ومعطّلة حتى يصحّحه "
+            "المالك في بيئة الخدمة.",
+    "forbidden": "🚫 وصول {eye} ممنوع (403) — "
+                 "الخطة أو صلاحيات الرمز لا تشمل "
+                 "هذا الاستعلام.",
+    "plan": "⛔ حدّ {eye} (429) — تجاوز المفتاح "
+            "حصّته الحالية؛ الساق تُقاس في محاولة "
+            "لاحقة.",
+    "transport": "تعذّر الوصول إلى {eye} من خادم "
+                 "البوت — لم تُقَس هذه الساق.",
+    "private": "عنوان غير عام — التعدادات العامة "
+               "لا تملك بيانات عن الشبكات الخاصة.",
+    "unconfigured": "غير مهيّأة — لم يُضبط "
+                    "مفتاحها في بيئة الخدمة بعد؛ "
+                    "الساق مُعلَنة ومُتخطّاة.",
+}
+
+
+def _eyes_leg_block(title, eye_name, leg):
+    """One census-eye leg summary: its state line,
+    or its service count when it has data."""
+    state = leg["state"]
+    if state == "data":
+        n = len(leg["services"])
+        if n:
+            return [f"{title}: رأت {n} خدمة على "
+                    "هذا العنوان."]
+        return [f"{title}: سجلّ موجود لكن بلا "
+                "خدمات مرئية فيه."]
+    line = _EYES_LEG_STATE_LINES.get(
+        state, "أجابت العين بحالة غير متوقعة — "
+               "لا حكم لهذه الساق.")
+    return [f"{title}: "
+            + line.format(eye=eye_name)]
+
+
+def _eyes_set_lines(title, items):
+    """One comparison set, display-capped with
+    the overflow counted."""
+    lines = [f"{title} ({len(items)}):"]
+    for (port, transport), label in \
+            items[:_EYES_MAX_SET_LINES]:
+        lines.append(f"  • {port}/{transport} — "
+                     f"{label}")
+    extra = len(items) - _EYES_MAX_SET_LINES
+    if extra > 0:
+        lines.append(f"  …و{extra} أخرى لم تُعرض "
+                     "(حدّ العرض).")
+    return lines
+
+
+def eyes_card_lookup(text, shodan_fetch=None,
+                     censys_fetch=None, doh=None,
+                     crtsh_entries=None,
+                     shodan_key=None,
+                     censys_token=None):
+    """Triangulation card: three declared legs
+    and — when both census eyes have data — the
+    port-plane comparison whose headline is the
+    difference itself."""
+    res = eyes_collect(
+        text, shodan_fetch=shodan_fetch,
+        censys_fetch=censys_fetch, doh=doh,
+        crtsh_entries=crtsh_entries,
+        shodan_key=shodan_key,
+        censys_token=censys_token)
+    if not res.get("ok"):
+        return res["text"]
+    lines = [f"👁️👁️ مطابقة العيون — "
+             f"{res['target']}",
+             "ثلاث عيون مستقلة على الهدف نفسه — "
+             "والفروق بين العيون هي الخبر."]
+    if res["kind"] == "domain":
+        lines.append("حُلّ النطاق إلى: "
+                     + "، ".join(res["all_ips"]))
+        lines.append(
+            f"نظرت العينان إلى العنوان الأول "
+            f"({res['ip']}) — استعلام واحد لكل "
+            "عين في هذه البطاقة.")
+    else:
+        lines.append(f"العنوان: {res['ip']}")
+    lines.append("")
+    lines.extend(_eyes_leg_block(
+        "👁️ عين شودان", "شودان", res["shodan"]))
+    lines.extend(_eyes_leg_block(
+        "👁️ عين Censys", "Censys", res["censys"]))
+    ct = res["ct"]
+    if ct["state"] == "na":
+        lines.append(
+            "🪪 ساق شهادات الشفافية: لا تنطبق — "
+            "المدخل عنوان IP لا نطاق؛ تعداد "
+            "الشهادات تعداد أسماء لا عناوين، فلا "
+            "تُختلَق له ساق.")
+    elif ct["state"] == "failed":
+        lines.append(
+            "🪪 ساق شهادات الشفافية: تعذّر جلب "
+            "سجلّات crt.sh — لم تُقَس هذه الساق، "
+            "والعينان قِيستا دونها.")
+    else:
+        names = ct["names"]
+        lines.append(
+            f"🪪 ساق شهادات الشفافية: {len(names)} "
+            "اسماً ظهر في شهادات هذا النطاق:")
+        for name in names[:_EYES_MAX_CT_NAMES]:
+            lines.append(f"  • {name}")
+        extra = len(names) - _EYES_MAX_CT_NAMES
+        if extra > 0:
+            lines.append(f"  …و{extra} اسماً آخر "
+                         "لم تُعرض (حدّ العرض).")
+    s_map = res["shodan"]["services"]
+    c_map = res["censys"]["services"]
+    both_data = res["shodan"]["state"] == "data" \
+        and res["censys"]["state"] == "data"
+    lines.append("")
+    if both_data:
+        agreed = sorted(set(s_map) & set(c_map))
+        only_s = sorted(set(s_map) - set(c_map))
+        only_c = sorted(set(c_map) - set(s_map))
+        lines.append(
+            f"🔀 المقارنة على مستوى المنفذ: "
+            f"اتفقت العينان على {len(agreed)} "
+            f"خدمة · رأى شودان وحده {len(only_s)} "
+            f"· رأى Censys وحده {len(only_c)}.")
+        if agreed:
+            lines.extend(_eyes_set_lines(
+                "✅ اتفقت عليه العينان",
+                [(k, s_map[k]) for k in agreed]))
+        if only_s:
+            lines.extend(_eyes_set_lines(
+                "🔶 رآه شودان وحده",
+                [(k, s_map[k]) for k in only_s]))
+        if only_c:
+            lines.extend(_eyes_set_lines(
+                "🔷 رآه Censys وحده",
+                [(k, c_map[k]) for k in only_c]))
+        renamed = [
+            (k, s_map[k], c_map[k]) for k in agreed
+            if s_map[k] != c_map[k]]
+        for (port, transport), s_label, c_label \
+                in renamed:
+            lines.append(
+                f"⚠️ اختلاف التسمية على "
+                f"{port}/{transport}: شودان سمّاها "
+                f"«{s_label}» وCensys سمّاها "
+                f"«{c_label}» — المنفذ واحد "
+                "والخدمة واحدة، والاختلاف في "
+                "تسمية المنتج لا في الوجود.")
+        if not agreed and not only_s and not only_c:
+            lines.append(
+                "لا خدمات مرئية عند أيٍّ من "
+                "العينين لهذا العنوان.")
+    else:
+        lines.append(
+            "🔀 المقارنة على مستوى المنفذ: غير "
+            "ممكنة في هذه البطاقة — المقارنة "
+            "تحتاج بيانات من العينين معاً، وحالة "
+            "كل ساق مُعلَنة أعلاه كما هي.")
+    lines.append(
+        "\nملاحظة الصدق: كل عين تعداد دوري "
+        "مستقل بمواعيد مسح مختلفة — فرقٌ بين "
+        "العينين قد يكون فرق توقيت لا خطأ "
+        "إحداهما، واتفاقهما لا يجعل اللقطة حالةَ "
+        "اللحظة. البوت لم يتصل بالهدف نفسه؛ عرض "
+        "سجلّات العيون كما نشرتها.")
+    return "\n".join(lines)
+
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user = msg.get("from", {})
@@ -34795,6 +35573,37 @@ def handle_message(msg):
     if text.startswith("/shodan"):
         STATE[chat_id] = {"step": "shodan_await_target"}
         send(chat_id, SHODAN_PROMPT)
+        return
+    if text.startswith("/censys"):
+        arg = text[len("/censys"):].strip()
+        if arg:
+            send(chat_id, "🔎 جارٍ سؤال تعداد "
+                          "Censys عن هذا الهدف…")
+            try:
+                card = censys_card_lookup(arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال العين: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "censys_await_target"}
+            send(chat_id, CENSYS_PROMPT)
+        return
+    if text.startswith("/eyes"):
+        arg = text[len("/eyes"):].strip()
+        if arg:
+            send(chat_id, "🔎 جارٍ مطابقة العيون "
+                          "الثلاث على هذا الهدف…")
+            try:
+                card = eyes_card_lookup(arg)
+            except Exception as exc:
+                card = (f"❌ تعذّر إكمال "
+                        f"المطابقة: {exc}")
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "eyes_await_target"}
+            send(chat_id, EYES_PROMPT)
         return
     if text.startswith("/shield"):
         send(chat_id, shield_list_card(user.get("id")),
@@ -35804,6 +36613,27 @@ def handle_message(msg):
             card = shodan_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال العين: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "censys_await_target":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ سؤال تعداد "
+                      "Censys عن هذا الهدف…")
+        try:
+            card = censys_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال العين: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "eyes_await_target":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ مطابقة العيون "
+                      "الثلاث على هذا الهدف…")
+        try:
+            card = eyes_card_lookup(text)
+        except Exception as exc:
+            card = (f"❌ تعذّر إكمال "
+                    f"المطابقة: {exc}")
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "shadowservices_await_domain":
@@ -36978,6 +37808,12 @@ def handle_callback(cb):
     elif data == "shadowservices_card":
         STATE[chat_id] = {"step": "shadowservices_await_domain"}
         send(chat_id, SHADOWSERVICES_PROMPT)
+    elif data == "censys_card":
+        STATE[chat_id] = {"step": "censys_await_target"}
+        send(chat_id, CENSYS_PROMPT)
+    elif data == "eyes_card":
+        STATE[chat_id] = {"step": "eyes_await_target"}
+        send(chat_id, EYES_PROMPT)
     elif data == "watch_card":
         STATE[chat_id] = {"step": "watch_await_domain"}
         send(chat_id, WATCH_PROMPT)
