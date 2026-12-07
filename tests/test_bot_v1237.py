@@ -349,7 +349,7 @@ class GateWiringTest(unittest.TestCase):
 
 class WiringTest(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.61")
+        self.assertEqual(bot.BOT_VERSION, "v12.62")
 
 
 if __name__ == "__main__":
