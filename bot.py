@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.89"
+BOT_VERSION = "v12.90"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1785,6 +1785,48 @@ CATALOG_NOTE = (
     "(مُثبَتان بتسميم urlopen "
     "وجاسوس المحوّل)، ولا ترى "
     "إلا توائم صاحبها. "
+    "(89) فرز الملفات المشبوهة "
+    "بالتجزئة — فرز بالتجزئة وحدها "
+    "لا برفع الملف أبداً: ملف يرفعه "
+    "الطالب (حتى 20MB) يُجزّأ محلياً "
+    "(MD5 وSHA-1 وSHA-256) عبر ملف "
+    "مؤقت خاص يُحذف على كل مسارات "
+    "الخروج، مع حجمه وتخمين نوع من "
+    "بايتاته الأولى (PE وELF "
+    "وMach-O وPDF، وZIP يُفتح في "
+    "الذاكرة لتمييز APK من أرشيف "
+    "عادي) — أو بصمة ملصوقة تُقبل "
+    "بهيئاتها الثلاث فقط (32/40/64 "
+    "خانة ستّ عشرية) ويُرفض غيرها "
+    "بصدق. الاستعلام بصمةٌ ستّ "
+    "عشرية وحدها تغادر البوت إلى "
+    "قاعدتين عامّتين: MalwareBazaar "
+    "‏(abuse.ch، بلا مفتاح — قاعدة "
+    "عيّنات خبيثة فقط فوجود البصمة "
+    "فيها تسمية لا اشتباه، ويُطبع "
+    "توقيعها ونوع ملفها وأول ظهورها "
+    "ووسومها بسقف) وVirusTotal "
+    "(بمفتاح المالك VT_API_KEY من "
+    "بيئة الخدمة وحدها يُلصق بيده "
+    "في Render — غيابه يُعلَن «غير "
+    "مهيّأة» بخطوات الضبط ولا "
+    "يُختلق بديل، وحضوره تقرير "
+    "واحد: عدد الخبيث والمشبوه من "
+    "أصل المحرّكات والتصنيف الشائع "
+    "إن نُشر). الحكم بقواعد منشورة: "
+    "معروف كخبيث إن سمّاه مصدر "
+    "واحد على الأقل، ومشبوه إن "
+    "اشتبهت محرّكات دون تسمية "
+    "قاطعة، و«غير معروف في هذه "
+    "القواعد» إن أجابت قاعدة ولم "
+    "تعرفه — ويتبعها دائماً أنها "
+    "ليست حكم أمان (ملف جديد أو "
+    "مُعاد حزمه لا تعرفه أي قاعدة)، "
+    "و«تعذّر الفرز» إن لم تُجب أي "
+    "قاعدة مع إعلان حالة كل مصدر "
+    "باسمه. لا يُخزَّن شيء إطلاقاً: "
+    "لا الملف ولا بصماته ولا الحكم "
+    "— البطاقة تُحسَب وتزول. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -3563,6 +3605,7 @@ MAIN_KB = kb([
     [("🌐 مترجم ردود المحكّمين", "triage_card")],
     [("🧾 بانية سلسلة الإثبات", "proofchain_card")],
     [("🧪 وصفة مختبر المطابقة", "labrecipe_card")],
+    [("🗂️ فرز الملفات المشبوهة", "filetriage_card")],
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
@@ -40252,6 +40295,652 @@ def proofchain_family_of(text):
             return key
     return None
 
+# ---------------------------------------------------------------- v12.90
+# «🗂️ فرز الملفات المشبوهة بالتجزئة» (bot v12.90):
+# stage E10 of the expert list — suspicious-file
+# hash triage. A student who receives a dubious
+# file (or a hash of one) gets its three digests,
+# a coarse type guess, and what the public hash
+# censuses know about it — nothing more.
+#
+# DOCTRINE — HASH LOOKUP ONLY:
+# * An uploaded file is hashed LOCALLY: its
+#   bytes stream through the app family's
+#   private temp file (ALWAYS deleted on exit —
+#   success, failure, or crash; the v12.79
+#   discipline), and only hex digest strings
+#   ever leave this process. The two lookup
+#   functions receive ONLY a hex digest, by
+#   construction — no code path can send the
+#   file's bytes anywhere. The card says so.
+# * A pasted hash is accepted only as MD5
+#   (32 hex), SHA-1 (40 hex), or SHA-256
+#   (64 hex); anything else is refused
+#   honestly, never guessed at.
+# * Sources, each declared on its own state:
+#   - MalwareBazaar (abuse.ch): the public API,
+#     no key — one POST (query=get_info,
+#     hash=<hex>) per card. MEASURED from the
+#     build egress on 2026-12-07: mb-api.
+#     abuse.ch returned NO response within
+#     30s, so from that egress the leg declares
+#     itself unreachable by name; from the
+#     production (Render) egress it may answer
+#     — either outcome is declared per-run,
+#     never silently absent. The bazaar is a
+#     malware-only collection: presence there
+#     means the sample is known to them as
+#     malicious (their signature is printed
+#     when they publish one).
+#   - VirusTotal: ONLY when the owner's
+#     VT_API_KEY is in the service environment
+#     (the /shodan + /censys pattern: env-only,
+#     read at call time, never logged, never
+#     rendered, never requested in chat).
+#     Absent -> the card declares «غير مهيّأة»
+#     with the owner's steps, never a fake
+#     result. Configured: ONE GET of the v3
+#     file report by hash; 404 is «لا تقرير
+#     لدى VirusTotal», an honest zero.
+# * «Not found» is printed as «غير معروف في
+#   هذه القواعد» — NEVER as «آمن». Absence
+#   from a hash census is not a safety verdict:
+#   a new or repacked file is unknown to every
+#   census and may still be malicious.
+# * Nothing is stored anywhere: not the file,
+#   not its digests, not the verdict. The card
+#   is computed and gone (adapter-spy pinned).
+#
+# THE PUBLISHED VERDICT RULES (computed from
+# the two sources' declared states only):
+#   🔴 معروف كخبيث — MalwareBazaar knows the
+#      hash, OR VirusTotal's report carries a
+#      popular threat label, OR its malicious
+#      count is >= 1.
+#   🟠 مشبوه عند بعض المحرّكات — no source
+#      names it malicious, but VirusTotal's
+#      suspicious count is >= 1.
+#   ⚪ غير معروف في هذه القواعد — at least one
+#      source ANSWERED and every answering
+#      source reported not-found / no
+#      detections. Always followed by the
+#      «ليس حكم أمان» line.
+#   ❔ تعذّر الفرز — no source answered at all
+#      (unconfigured / unreachable / failed);
+#      each source's state is printed by name
+#      on its own section line.
+
+FILETRIAGE_MB_URL = "https://mb-api.abuse.ch/api/v1/"
+FILETRIAGE_VT_BASE = "https://www.virustotal.com/api/v3"
+_FT_TAG_CAP = 8
+
+FILETRIAGE_PROMPT = (
+    "🗂️ فرز الملفات المشبوهة: أرسل الملف "
+    "كمستند (حتى 20MB) أو الصق بصمته "
+    "(MD5 أو SHA-1 أو SHA-256). الملف يُجزّأ "
+    "محلياً على الخادم ويُحذف فوراً بعد "
+    "التجزئة، ولا يُرفع إلى أي خدمة أبداً — "
+    "ما يغادر البوت هو البصمة الستّ عشرية "
+    "وحدها، تُقارن بقاعدتين عامّتين: "
+    "MalwareBazaar (عيّنات خبيثة معروفة) "
+    "وVirusTotal (إن كانت مهيّأة). و«غير "
+    "معروف» في القواعد ليس حكماً بأنه آمن. "
+    "أو /start للإلغاء.")
+
+_FT_HASH_KINDS = {32: "MD5", 40: "SHA-1",
+                   64: "SHA-256"}
+_FT_HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
+
+# Coarse type table — first bytes only, a guess
+# and labelled as one on the card («تخمين من
+# البايتات الأولى»). ZIP containers are opened
+# (read-only, in memory) to tell an APK (carries
+# AndroidManifest.xml) from a plain archive.
+_FT_MAGICS = (
+    (b"MZ", "PE — ملف تنفيذي لويندوز"),
+    (b"\x7fELF", "ELF — ملف تنفيذي أو مكتبة لينكس"),
+    (b"\xfe\xed\xfa\xce", "Mach-O — تنفيذي ماك (32-بت)"),
+    (b"\xce\xfa\xed\xfe", "Mach-O — تنفيذي ماك (32-بت)"),
+    (b"\xfe\xed\xfa\xcf", "Mach-O — تنفيذي ماك (64-بت)"),
+    (b"\xcf\xfa\xed\xfe", "Mach-O — تنفيذي ماك (64-بت)"),
+    (b"\xca\xfe\xba\xbe",
+     "Mach-O fat — تنفيذي ماك متعدد المعماريات"),
+    (b"%PDF", "PDF — مستند"),
+)
+
+
+def filetriage_parse_hash(text):
+    """A pasted hash -> (kind, lowercase hex).
+    Whitespace anywhere in the paste is ignored
+    (long hashes wrap in chat); the rest must be
+    pure hex of exactly 32/40/64 characters.
+    Anything else raises ValueError with the
+    honest Arabic refusal — a hash is never
+    guessed at or truncated into validity."""
+    t = re.sub(r"\s+", "", (text or ""))
+    kind = _FT_HASH_KINDS.get(len(t))
+    if kind is None or not _FT_HEX_RE.match(t):
+        raise ValueError(
+            "هذه ليست بصمة صالحة — أرسل بصمة "
+            "MD5 ‏(32 خانة) أو SHA-1 ‏(40 خانة) "
+            "أو SHA-256 ‏(64 خانة) بأحرف ستّ "
+            "عشرية فقط.")
+    return kind, t.lower()
+
+
+def _ft_new_hashers():
+    return {"md5": hashlib.md5(),
+            "sha1": hashlib.sha1(),
+            "sha256": hashlib.sha256()}
+
+
+def filetriage_guess_type(data):
+    """The coarse type guess from the first
+    bytes only (see _FT_MAGICS). ZIP: an
+    in-memory read-only listing decides APK vs
+    plain archive; an unreadable container
+    stays «أرشيف ZIP». Text: the first 512
+    bytes all printable (or a #! shebang).
+    Anything else is honestly «غير معروف»."""
+    head = data[:8]
+    for magic, label in _FT_MAGICS:
+        if head.startswith(magic):
+            return label
+    if head.startswith((b"PK\x03\x04",
+                        b"PK\x05\x06")):
+        names = None
+        try:
+            with zipfile.ZipFile(
+                    io.BytesIO(data)) as zf:
+                names = zf.namelist()
+        except Exception:
+            names = None
+        if names is not None and \
+                "AndroidManifest.xml" in names:
+            return ("APK — حزمة تطبيق أندرويد "
+                    "(أرشيف ZIP)")
+        return "ZIP — أرشيف مضغوط"
+    if head.startswith(b"#!"):
+        return ("سكربت — ملف نصي يبدأ بسطر "
+                "المفسّر (#!)")
+    sample = data[:512]
+    if sample and all(
+            b in (9, 10, 13) or 32 <= b < 127
+            for b in sample):
+        return "نص — محتوى نصي"
+    return "غير معروف من البايتات الأولى"
+
+
+def filetriage_file_facts(data):
+    """One upload -> {size, digests}: the bytes
+    are written to the app family's private
+    temp file, streamed through the three
+    hashers in 64KB chunks, and the temp file
+    is ALWAYS deleted on exit (the v12.79
+    discipline, via _app_temp_file). The bytes
+    themselves go nowhere else, ever."""
+    hashers = _ft_new_hashers()
+    size = 0
+    with _app_temp_file(data, ".bin") as path:
+        with open(path, "rb") as fh:
+            while True:
+                chunk = fh.read(65536)
+                if not chunk:
+                    break
+                size += len(chunk)
+                for hasher in hashers.values():
+                    hasher.update(chunk)
+    return {"size": size,
+            "digests": {name: hasher.hexdigest()
+                        for name, hasher
+                        in hashers.items()}}
+
+
+def _ft_mb_fetch(hash_hex, timeout=20):
+    """One MalwareBazaar get_info POST ->
+    (status, obj): status is the HTTP status
+    int, or None on transport failure; obj the
+    parsed JSON dict or None. The request body
+    carries ONLY the hex digest as form data —
+    file bytes cannot reach this function."""
+    body = urllib.parse.urlencode(
+        {"query": "get_info",
+         "hash": hash_hex}).encode("ascii")
+    req = urllib.request.Request(
+        FILETRIAGE_MB_URL, data=body, headers={
+            "User-Agent":
+                "CyberSecurityAI-Agent/1.0",
+            "Content-Type":
+                "application/x-www-form-urlencoded"})
+    try:
+        with urllib.request.urlopen(
+                req, timeout=timeout) as resp:
+            raw = resp.read().decode(
+                "utf-8", "replace")
+            status = resp.status
+    except urllib.error.HTTPError as exc:
+        try:
+            raw = exc.read().decode(
+                "utf-8", "replace")
+        except Exception:
+            raw = ""
+        status = exc.code
+    except Exception:
+        return None, None
+    try:
+        obj = json.loads(raw)
+    except Exception:
+        obj = None
+    return status, obj if isinstance(obj, dict) \
+        else None
+
+
+def filetriage_mb_lookup(hash_hex, fetch=None):
+    """MalwareBazaar by hash -> {state, ...}:
+    known (with signature/file_type/first_seen/
+    tags when published) / notfound / error.
+    The bazaar is a malware-only collection, so
+    «known» is a naming, not a suspicion."""
+    if fetch is None:
+        fetch = _ft_mb_fetch
+    try:
+        status, obj = fetch(hash_hex)
+    except Exception:
+        return {"state": "error"}
+    if status is None or obj is None:
+        return {"state": "error"}
+    query_status = obj.get("query_status")
+    if query_status == "hash_not_found":
+        return {"state": "notfound"}
+    if query_status != "ok":
+        return {"state": "error"}
+    data = obj.get("data") or []
+    if not data or not isinstance(data[0], dict):
+        return {"state": "error"}
+    entry = data[0]
+    tags = entry.get("tags") or []
+    if not isinstance(tags, list):
+        tags = []
+    tags = [str(tag) for tag in tags]
+    return {
+        "state": "known",
+        "signature": entry.get("signature")
+        or None,
+        "file_type": entry.get("file_type")
+        or None,
+        "first_seen": (entry.get("first_seen")
+                       or "")[:10] or None,
+        "tags": tags[:_FT_TAG_CAP],
+        "tags_total": len(tags)}
+
+
+def _ft_vt_key():
+    """The owner's VirusTotal key from the
+    service environment, or None. Read at call
+    time; the value is never logged or rendered
+    anywhere."""
+    return (os.environ.get("VT_API_KEY")
+            or "").strip() or None
+
+
+def _ft_vt_token_of(token):
+    """token=None means «read the
+    environment»; an explicit empty string
+    forces unconfigured."""
+    if token is None:
+        return _ft_vt_key()
+    return (token or "").strip() or None
+
+
+def _ft_vt_fetch(hash_hex, token, timeout=20):
+    """One VirusTotal v3 file-report GET ->
+    (status, obj). The key travels ONLY in this
+    request's x-apikey header to
+    www.virustotal.com; the request itself
+    carries ONLY the hex digest in the path."""
+    url = f"{FILETRIAGE_VT_BASE}/files/{hash_hex}"
+    req = urllib.request.Request(
+        url, headers={
+            "User-Agent":
+                "CyberSecurityAI-Agent/1.0",
+            "x-apikey": token,
+            "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(
+                req, timeout=timeout) as resp:
+            raw = resp.read().decode(
+                "utf-8", "replace")
+            status = resp.status
+    except urllib.error.HTTPError as exc:
+        try:
+            raw = exc.read().decode(
+                "utf-8", "replace")
+        except Exception:
+            raw = ""
+        status = exc.code
+    except Exception:
+        return None, None
+    try:
+        obj = json.loads(raw)
+    except Exception:
+        obj = None
+    return status, obj if isinstance(obj, dict) \
+        else None
+
+
+def filetriage_vt_lookup(hash_hex, fetch=None,
+                         token=None):
+    """VirusTotal by hash -> {state, ...}:
+    unconfigured (no owner key — the fetch is
+    NEVER called) / report (malicious,
+    suspicious, total engine counts + the
+    popular threat label when published) /
+    notfound (404 — no report) / error."""
+    key = _ft_vt_token_of(token)
+    if not key:
+        return {"state": "unconfigured"}
+    if fetch is None:
+        fetch = _ft_vt_fetch
+    try:
+        status, obj = fetch(hash_hex, key)
+    except Exception:
+        return {"state": "error"}
+    if status == 404:
+        return {"state": "notfound"}
+    if status is None or obj is None \
+            or status != 200:
+        return {"state": "error"}
+    data = obj.get("data") or {}
+    attrs = data.get("attributes") or {}
+    stats = attrs.get(
+        "last_analysis_stats") or {}
+    total = 0
+    for value in stats.values():
+        if isinstance(value, (int, float)) \
+                and not isinstance(value, bool):
+            total += int(value)
+    label = ((attrs.get(
+        "popular_threat_classification") or {})
+        .get("suggested_threat_label") or None)
+    return {
+        "state": "report",
+        "malicious": int(stats.get("malicious")
+                         or 0),
+        "suspicious": int(stats.get("suspicious")
+                          or 0),
+        "total": total,
+        "label": label}
+
+
+def _ft_verdict(mb, vt):
+    """The published verdict rules (see the
+    section header) over the two sources'
+    declared states — nothing else is read."""
+    vt_report = vt.get("state") == "report"
+    if mb.get("state") == "known" or (
+            vt_report and (vt.get("label")
+                           or vt.get("malicious",
+                                     0) >= 1)):
+        return "malicious"
+    if vt_report and vt.get("suspicious",
+                            0) >= 1:
+        return "suspicious"
+    answered = mb.get("state") in (
+        "known", "notfound") or vt.get(
+            "state") in ("report", "notfound")
+    if answered:
+        return "unknown"
+    return "unresolved"
+
+
+def filetriage_collect(query_hash, mb_fetch=None,
+                       vt_fetch=None,
+                       vt_token=None):
+    """Both lookups for ONE hex digest -> the
+    structured triage {query_hash, mb, vt,
+    verdict}. Each leg is independent: one
+    leg's failure or absence never touches the
+    other's declared state."""
+    mb = filetriage_mb_lookup(
+        query_hash, fetch=mb_fetch)
+    vt = filetriage_vt_lookup(
+        query_hash, fetch=vt_fetch,
+        token=None)
+    return {"query_hash": query_hash,
+            "mb": mb, "vt": vt,
+            "verdict": _ft_verdict(mb, vt)}
+
+
+def _ft_mb_lines(mb):
+    lines = ["🦠 MalwareBazaar ‏(abuse.ch) — "
+             "قاعدة عيّنات خبيثة معروفة:"]
+    state = mb.get("state")
+    if state == "known":
+        lines.append(
+            "🔴 البصمة معروفة لديهم كعيّنة "
+            "خبيثة.")
+        if mb.get("signature"):
+            lines.append(
+                f"• التوقيع/العائلة: "
+                f"{mb['signature']}")
+        else:
+            lines.append(
+                "• بلا توقيع عائلة منشور لديهم.")
+        if mb.get("file_type"):
+            lines.append(
+                f"• نوع الملف لديهم: "
+                f"{mb['file_type']}")
+        if mb.get("first_seen"):
+            lines.append(
+                f"• أول ظهور لديهم: "
+                f"{mb['first_seen']}")
+        if mb.get("tags"):
+            extra = mb["tags_total"] - len(
+                mb["tags"])
+            suffix = (f" ‏(+{extra})"
+                      if extra > 0 else "")
+            lines.append(
+                "• وسوم: " + "، ".join(
+                    mb["tags"]) + suffix)
+    elif state == "notfound":
+        lines.append(
+            "⚪ البصمة غير موجودة في قاعدتهم.")
+    else:
+        lines.append(
+            "⚠️ تعذّر الوصول إلى MalwareBazaar "
+            "في هذه الجولة — تُعلَن ولا تُخمَّن.")
+    return lines
+
+
+def _ft_vt_lines(vt):
+    lines = ["🛡️ VirusTotal:"]
+    state = vt.get("state")
+    if state == "unconfigured":
+        lines.append(
+            "⚪ غير مهيّأة بعد — تعمل بمفتاح "
+            "VirusTotal الخاص بمالك البوت "
+            "(VT_API_KEY في بيئة الخدمة على "
+            "Render، يُلصق بيده وحده ولا يُرسل "
+            "هنا أبداً). بقية الفرز أعلاه "
+            "وأسفله تعمل بدونها.")
+    elif state == "report":
+        lines.append(
+            f"• الكشف: {vt['malicious']} "
+            f"خبيث + {vt['suspicious']} مشبوه "
+            f"من أصل {vt['total']} محرّكاً.")
+        if vt.get("label"):
+            lines.append(
+                f"• التصنيف الشائع لديهم: "
+                f"{vt['label']}")
+    elif state == "notfound":
+        lines.append(
+            "⚪ لا تقرير لدى VirusTotal عن "
+            "هذه البصمة.")
+    else:
+        lines.append(
+            "⚠️ تعذّر الوصول إلى VirusTotal "
+            "في هذه الجولة — تُعلَن ولا "
+            "تُخمَّن.")
+    return lines
+
+
+_FT_VERDICT_LINES = {
+    "malicious":
+        "🔴 الخلاصة: معروف كخبيث — سمّاه "
+        "مصدر واحد على الأقل باسمه أعلاه. "
+        "لا تفتحه ولا تنفّذه؛ احذفه أو سلّمه "
+        "لمختص.",
+    "suspicious":
+        "🟠 الخلاصة: مشبوه عند بعض "
+        "المحرّكات دون أن يسمّيه مصدر "
+        "خبيثاً قاطعاً — عامله كخطر حتى "
+        "يثبت العكس.",
+    "unknown":
+        "⚪ الخلاصة: غير معروف في هذه "
+        "القواعد — وهذا ليس حكم أمان: ملف "
+        "جديد أو مُعاد حزمه لا تعرفه أي "
+        "قاعدة وقد يكون خبيثاً.",
+    "unresolved":
+        "❔ الخلاصة: تعذّر الفرز — لم تُجب "
+        "أي قاعدة في هذه الجولة (حالاتها "
+        "مذكورة أعلاه باسمها)؛ أعد المحاولة "
+        "لاحقاً.",
+}
+
+
+def filetriage_format_card(result, heading,
+                           local_lines):
+    """The triage card: heading, the local
+    section (digests/size/type — computed here,
+    never fetched), the two source sections,
+    the verdict, and the never-uploaded line."""
+    lines = ["🗂️ فرز الملفات المشبوهة",
+             heading, ""]
+    lines.extend(local_lines)
+    lines.append("")
+    lines.extend(_ft_mb_lines(result["mb"]))
+    lines.append("")
+    lines.extend(_ft_vt_lines(result["vt"]))
+    lines.append("")
+    lines.append(_FT_VERDICT_LINES[
+        result["verdict"]])
+    return "\n".join(lines)
+
+
+def filetriage_card_from_hash(kind, hex_value,
+                              mb_fetch=None,
+                              vt_fetch=None,
+                              vt_token=None):
+    """The pasted-hash card: the local section
+    is the pasted digest itself, labelled by
+    its kind — no other digest is invented for
+    it."""
+    result = filetriage_collect(
+        hex_value, mb_fetch=mb_fetch,
+        vt_fetch=vt_fetch, vt_token=None)
+    local = ["📄 القسم المحلي — بصمة ملصوقة:",
+             f"• {kind}: {hex_value}"]
+    return filetriage_format_card(
+        result,
+        "المدخل: بصمة ملصوقة — لم يُرسَل أي "
+        "ملف، والاستعلام بالبصمة وحدها.",
+        local)
+
+
+def filetriage_card_from_upload(data, filename,
+                                mb_fetch=None,
+                                vt_fetch=None,
+                                vt_token=None):
+    """The uploaded-file card: the file is
+    hashed locally (temp file, always deleted)
+    and typed from its first bytes; the lookups
+    run on its SHA-256. Only hex digests ever
+    leave this process."""
+    facts = filetriage_file_facts(data)
+    digests = facts["digests"]
+    result = filetriage_collect(
+        digests["sha256"], mb_fetch=mb_fetch,
+        vt_fetch=vt_fetch, vt_token=None)
+    local = [
+        "📄 القسم المحلي — حُسب هنا ولم "
+        "يُرسَل:",
+        f"• الحجم: {_app_fmt_bytes(facts['size'])}",
+        "• النوع (تخمين من البايتات الأولى): "
+        + filetriage_guess_type(data),
+        f"• SHA-256: {digests['sha256']}",
+        f"• SHA-1: {digests['sha1']}",
+        f"• MD5: {digests['md5']}",
+        "",
+        "🔒 لم يُرفع الملف إلى أي خدمة — "
+        "غادرت بصماته الستّ عشرية وحدها، "
+        "وحُذف الملف نفسه فور انتهاء "
+        "التجزئة."]
+    return filetriage_format_card(
+        result, f"المدخل: ملف «{filename}»",
+        local)
+
+
+def filetriage_file_step(msg, chat_id, state):
+    """The input step for /filetriage: a
+    document (hashed locally, deleted on every
+    path) or a pasted hash. A failed input
+    keeps the step alive for a resend; /start
+    cancels."""
+    doc = msg.get("document")
+    if doc:
+        if (doc.get("file_size") or 0) \
+                > _APP_MAX_BYTES:
+            send(chat_id,
+                 "❌ حجم الملف يتجاوز حد "
+                 "التحليل (20MB) — وهو حدّ "
+                 "واجهة تيليجرام لتنزيل ملفات "
+                 "البوتات. أعد الإرسال أو "
+                 "/start للإلغاء.")
+            return
+        try:
+            data = download_app_bytes(
+                doc["file_id"])
+        except Exception as exc:
+            send(chat_id,
+                 f"❌ تعذّر تنزيل الملف: "
+                 f"{exc} أعد الإرسال أو "
+                 f"/start للإلغاء.")
+            return
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ التجزئة "
+                      "المحلية والفرز…")
+        try:
+            card = filetriage_card_from_upload(
+                data, doc.get("file_name")
+                or "ملف")
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفرز: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    text = (msg.get("text") or "").strip()
+    if not text:
+        send(chat_id, "❌ أرسل ملفاً كمستند "
+                      "أو الصق بصمة، أو /start "
+                      "للإلغاء.")
+        return
+    try:
+        kind, hex_value = filetriage_parse_hash(
+            text)
+    except ValueError as exc:
+        send(chat_id, f"❌ {exc} أعد المحاولة "
+                      f"أو /start للإلغاء.")
+        return
+    STATE.pop(chat_id, None)
+    send(chat_id, "🔎 جارٍ فرز البصمة…")
+    try:
+        card = filetriage_card_from_hash(
+            kind, hex_value)
+    except Exception as exc:
+        card = f"❌ تعذّر إكمال الفرز: {exc}"
+    send_long(chat_id, card, MAIN_KB)
+
+
+
 # ---------------------------------------------------------------- v12.89
 # «🧪 وصفة مختبر المطابقة» (bot v12.89):
 # stage E9 of the expert list — a matching-
@@ -48764,6 +49453,28 @@ def handle_message(msg):
                     "step": "labrecipe_await_program"}
                 send(chat_id, txt, mkb)
         return
+    if text.startswith("/filetriage"):
+        arg = text[len("/filetriage"):].strip()
+        if arg:
+            try:
+                kind, hex_value = \
+                    filetriage_parse_hash(arg)
+            except ValueError as exc:
+                send(chat_id, f"❌ {exc}", MAIN_KB)
+                return
+            send(chat_id, "🔎 جارٍ فرز البصمة…")
+            try:
+                card = filetriage_card_from_hash(
+                    kind, hex_value)
+            except Exception as exc:
+                card = (f"❌ تعذّر إكمال "
+                        f"الفرز: {exc}")
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "filetriage_await_input"}
+            send(chat_id, FILETRIAGE_PROMPT)
+        return
     if text.startswith("/headers"):
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
@@ -51038,6 +51749,10 @@ def handle_message(msg):
             report = f"❌ تعذّر إكمال فحص التبعيات: {exc}"
         send_long(chat_id, report, MAIN_KB)
         return
+    if state and state["step"] == \
+            "filetriage_await_input":
+        filetriage_file_step(msg, chat_id, state)
+        return
     if state and state["step"] in _APP_FILE_STEPS:
         app_file_step(msg, chat_id, state)
         return
@@ -51517,6 +52232,10 @@ def handle_callback(cb):
             send(chat_id, "❌ تغيّرت قائمة "
                           "التوائم — ابدأ من "
                           "جديد بـ /labrecipe.")
+    elif data == "filetriage_card":
+        STATE[chat_id] = {
+            "step": "filetriage_await_input"}
+        send(chat_id, FILETRIAGE_PROMPT)
     elif data == "apkdiff_card":
         STATE[chat_id] = {"step": "apkdiff_await_old"}
         send(chat_id, APKDIFF_PROMPT_OLD)
