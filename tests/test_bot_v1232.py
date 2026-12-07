@@ -195,7 +195,7 @@ class MaskingTest(unittest.TestCase):
 
 class WiringTest(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.70")
+        self.assertEqual(bot.BOT_VERSION, "v12.71")
 
     def test_prompt_mentions_forensic(self):
         self.assertIn("جنائي", bot.JWT_PROMPT)
