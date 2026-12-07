@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.93"
+BOT_VERSION = "v12.94"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1947,6 +1947,65 @@ CATALOG_NOTE = (
     "للاستخراج» — والبطاقة لا تعيد "
     "صياغة سياسة لم تستطع "
     "اقتباسها أبداً. لا يُخزَّن شيء. "
+    "(94) التعداد الكامل لسطح API — "
+    "يجمع سطح واجهات نطاق واحد من "
+    "كل مصادره العلنية مدمجاً بلا "
+    "تكرار، والنقاط تُعدّ ولا "
+    "تُستدعى أبداً. المصادر: "
+    "(أ) المواصفة المنشورة — "
+    "مساراتها المعيارية بالترتيب "
+    "المنشور (/openapi.json "
+    "و/swagger.json و/api-docs "
+    "و/api/openapi.json "
+    "و/v1/openapi.json "
+    "و/.well-known/openapi.json) "
+    "وأول مستند يتحلّل مواصفةَ "
+    "OpenAPI/Swagger حاملةً لمفتاح "
+    "paths يفوز وما بعده لا "
+    "يُجلب؛ تُعدّ عملياته "
+    "(الأفعال المنشورة: GET وPUT "
+    "وPOST وDELETE وOPTIONS "
+    "وHEAD وPATCH وTRACE) "
+    "وخوادمه المعلنة وأسماء "
+    "مخططات أمانه وأنواعها فقط "
+    "(ووصف مخطط بسقف 80 حرفاً "
+    "حين يحمله) — لا يُقرأ من "
+    "المخطط أي حقل آخر أبداً؛ "
+    "ومستند يتجاوز سقف القراءة "
+    "(1MB) يُعلَن ويُترك كاملاً "
+    "لا يُقتطع بصمت، وغياب "
+    "المواصفة حالة طبيعية معلنة. "
+    "(ب) فهارس الأرشيف العامة "
+    "(بيانات وصفية فقط) بقاعدة "
+    "إشارات منشورة: مقطع api "
+    "أو graphql أو rest، أو مقطع "
+    "إصدار v متبوعاً بأرقام، أو "
+    "نهاية .json. (ج) الزحف "
+    "العلني بحدود v12.71 — "
+    "مجموعته API-like ونقاط "
+    "مستخرجة بآلية /apimap من "
+    "ملفات JS التي اكتشفها "
+    "الزحف (بسقف 20 ملفاً) "
+    "حين تكون بلا مضيف أو على "
+    "النطاق أو فرعيّاته. الدمج "
+    "بهوية (المضيف، المسار "
+    "المطبّع): إسقاط الاستعلام "
+    "والمقاطع المكررة والشرطة "
+    "الأخيرة، وإعادة كتابة "
+    "المقاطع الشبيهة بالمعرّفات "
+    "كقاعدة /apimap (رقمي "
+    "وUUID وسداسي عشري طويل "
+    "و:name و${name}) — "
+    "والمشاهدة بلا فعل تندمج في "
+    "بند المواصفة للمسار نفسه "
+    "باتحاد المصادر والأفعال. "
+    "تُطبع مساهمات كل مصدر قبل "
+    "الدمج والمجموع بعده، "
+    "وتُجمَّع النقاط بمقطع "
+    "المسار الأول بسقف عرض 200 "
+    "سطر والفائض معدود، وكل "
+    "مصدر معلن بحالته المستقلة. "
+    "لا يُخزَّن شيء. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -3730,6 +3789,7 @@ MAIN_KB = kb([
     [("🔑 تدقيق بيانات الهوية العلنية", "authmeta_card")],
     [("🚪 تعداد سطح المصادقة", "authsurface_card"),
      ("📜 سياسة كلمات المرور المعلنة", "pwpolicy_card")],
+    [("🗺️ التعداد الكامل لسطح API", "apifull_card")],
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
@@ -40420,6 +40480,867 @@ def proofchain_family_of(text):
     return None
 
 
+# ---------------------------------------------------------------- v12.94
+# «🗺️ التعداد الكامل لسطح API» (/apifull)
+# (bot v12.94): mega-list stage G4 — the FULL
+# API-surface census of one domain, assembled
+# from every public source the bot already
+# reads, plus ONE new read: the organization's
+# own published API specification, a document
+# published for consumers and read here as the
+# document it is. Doctrine: endpoints are
+# ENUMERATED, NEVER CALLED — the census
+# performs no request to any enumerated API
+# endpoint (the tests pin the full request log
+# of a run); every source is independently
+# declared in its own state; dedupe is honest;
+# nothing is stored.
+#
+# Sources:
+#   (a) THE PUBLISHED SPECIFICATION: the
+#       published locations are tried IN ORDER
+#       — /openapi.json, /swagger.json,
+#       /api-docs, /api/openapi.json,
+#       /v1/openapi.json,
+#       /.well-known/openapi.json — and the
+#       first whose body parses as an
+#       OpenAPI/Swagger document carrying a
+#       «paths» object WINS (later locations
+#       are not fetched). JSON only: an HTML
+#       page at a location is not a spec. From
+#       the winning document: the (method,
+#       path) operations (the published method
+#       set: get, put, post, delete, options,
+#       head, patch, trace), the declared
+#       servers, and the security-scheme NAMES
+#       and types — plus a scheme's description
+#       truncated to 80 characters when it
+#       carries one. No other scheme field is
+#       ever read: no flows, no URLs, no header
+#       names, and never any key material.
+#       A body over the fetch cap (1 MB) is
+#       DECLARED and skipped, never silently
+#       truncated. An absent spec is a normal
+#       declared state, not a failure.
+#   (b) THE ARCHIVE INDEXES: the v12.70 rows
+#       (Wayback CDX + Common Crawl, metadata
+#       only) filtered by the PUBLISHED
+#       API-path signal rule: the path carries
+#       an «api», «graphql» or «rest» segment,
+#       or a version segment matching ^v\d+$,
+#       or ends in «.json» (the crawl's own
+#       published grouping treats .json as
+#       API-like too).
+#   (c) THE PUBLIC CRAWL: the v12.71
+#       collector run at its own bounds — its
+#       API-like group, plus endpoints mined
+#       from the JS files the crawl discovered
+#       (fetched with the polite fetcher, at
+#       most _CRAWL_JS_CAP files — the crawl
+#       section's own JS cap) by the apimap
+#       machinery (_apimap_extract +
+#       _apimap_normalize). JS endpoints are
+#       kept when hostless or on the domain
+#       itself or a subdomain.
+#
+# The merge (published): an entry's identity
+# is (host, normalized path); the root
+# domain's entries carry the domain itself as
+# host, archive sightings on subdomains keep
+# theirs. Normalization drops query and
+# fragment, collapses duplicate slashes,
+# drops a trailing slash (except the root),
+# and rewrites ID-like segments exactly as
+# the apimap machinery does (all-digit ->
+# {id}, UUID -> {uuid}, >=16 hex -> {id},
+# :name -> {name}, ${name} -> {name}) — so
+# /api/users/123 seen in the archive IS
+# /api/users/{id} in a spec. Spec entries
+# carry their methods; methodless sightings
+# of the same (host, path) merge INTO the
+# spec entry (sources union, methods stay
+# the union of every method any source
+# observed — the spec's, plus a method a JS
+# call site named). The card prints the
+# per-source contribution counts (distinct
+# entries each source contributed BEFORE the
+# merge) and the merged total, groups the
+# entries by FIRST path segment, and caps
+# the rendered block at 200 lines with the
+# overflow counted.
+
+_APIF_TIMEOUT = 12
+_APIF_SPEC_CAP = 1048576     # 1 MB — the spec read cap
+_APIF_CARD_MAX_LINES = 200   # rendered entry-block lines
+_APIF_DESC_CAP = 80          # scheme description chars
+
+_APIF_SPEC_LOCATIONS = (
+    "/openapi.json", "/swagger.json", "/api-docs",
+    "/api/openapi.json", "/v1/openapi.json",
+    "/.well-known/openapi.json")
+_APIF_METHODS = frozenset((
+    "get", "put", "post", "delete", "options",
+    "head", "patch", "trace"))
+_APIF_METHOD_ORDER = (
+    "GET", "POST", "PUT", "PATCH", "DELETE",
+    "HEAD", "OPTIONS", "TRACE")
+_APIF_SOURCE_ORDER = ("spec", "archive", "crawl")
+_APIF_SOURCE_LABELS = {"spec": "مواصفة",
+                       "archive": "أرشيف",
+                       "crawl": "زحف"}
+
+APIFULL_PROMPT = (
+    "🗺️ التعداد الكامل لسطح API: أرسل اسم "
+    "نطاق (مثال: example.com)، وسأجمع سطح "
+    "واجهاته كاملاً من مصادره العلنية: "
+    "مواصفته المنشورة (OpenAPI/Swagger) إن "
+    "وجدت على مساراتها المعيارية، ومسارات "
+    "API في فهارس الأرشيف العامة، ونقاط "
+    "الزحف العلني وملفات JS المنشورة — "
+    "مدمجة بلا تكرار. النقاط تُعدّ ولا "
+    "تُستدعى أبداً، ولا يُخزَّن شيء.")
+
+
+class _ApifNoRedirect(
+        urllib.request.HTTPRedirectHandler):
+    """Redirects are never followed: a spec is
+    a JSON document at the published location
+    itself; a 3xx there is an answer, not a
+    spec."""
+
+    def redirect_request(self, req, fp, code, msg,
+                         headers, newurl):
+        return None
+
+
+_APIF_NOFOLLOW_OPENER = urllib.request.build_opener(
+    _ApifNoRedirect())
+
+
+def _apif_fetch(url, timeout=_APIF_TIMEOUT):
+    """One polite HTTPS GET -> {"status", "body",
+    "content_type", "location", "oversize",
+    "error", "error_kind"}. Redirects are NOT
+    followed; HTTP statuses are DATA (never
+    raised); transport failures classify into
+    dns|timeout|transport like the v12.92/93
+    fetchers. The body is read to the spec cap
+    + 1 byte so an oversize body is DETECTED
+    (and declared by the caller), never
+    silently truncated."""
+    import socket
+    req = urllib.request.Request(
+        url, headers={"User-Agent": _BROWSER_UA,
+                      "Accept":
+                          "application/json, */*"})
+    try:
+        ctx = _APIF_NOFOLLOW_OPENER.open(
+            req, timeout=timeout)
+        with ctx as resp:
+            raw = resp.read(_APIF_SPEC_CAP + 1)
+            status = getattr(resp, "status", None) \
+                or getattr(resp, "code", None)
+            try:
+                ctype = resp.headers \
+                    .get_content_type() or ""
+            except Exception:
+                ctype = ""
+            try:
+                location = resp.headers.get(
+                    "Location")
+            except Exception:
+                location = None
+    except urllib.error.HTTPError as exc:
+        status = exc.code
+        try:
+            location = exc.headers.get("Location")
+        except Exception:
+            location = None
+        try:
+            ctype = exc.headers \
+                .get_content_type() or ""
+        except Exception:
+            ctype = ""
+        try:
+            raw = exc.read(_APIF_SPEC_CAP + 1)
+        except Exception:
+            raw = b""
+    except Exception as exc:
+        kind = "transport"
+        for item in (getattr(exc, "reason", None),
+                     exc):
+            if isinstance(item, socket.gaierror):
+                kind = "dns"
+                break
+            if isinstance(item, (TimeoutError,
+                                socket.timeout)):
+                kind = "timeout"
+                break
+        return {"status": None, "body": "",
+                "content_type": "", "location": None,
+                "oversize": False,
+                "error": type(exc).__name__,
+                "error_kind": kind}
+    return {"status": status,
+            "body": raw[:_APIF_SPEC_CAP].decode(
+                "utf-8", "replace"),
+            "content_type": ctype,
+            "location": location,
+            "oversize": len(raw) > _APIF_SPEC_CAP,
+            "error": None, "error_kind": None}
+
+
+# ------------------------------------------------ path rules
+
+def _apif_norm_segment(seg):
+    """One path segment under the published
+    normalization (the apimap rules): :name and
+    ${name} become {name}; all-digit, UUID and
+    >=16-hex segments become {id}/{uuid};
+    anything else is kept verbatim."""
+    if seg.startswith(":") and len(seg) > 1:
+        return "{" + seg[1:] + "}"
+    if seg.startswith("${") and seg.endswith("}") \
+            and len(seg) > 3:
+        name = seg[2:-1].split(".")[-1].strip()
+        if re.fullmatch(r"[A-Za-z_][\w.]*", name):
+            return "{" + name + "}"
+        return "{param}"
+    if seg.startswith("{") and seg.endswith("}"):
+        return seg
+    if seg.isdigit():
+        return "{id}"
+    if _APIMAP_UUID_RE.match(seg):
+        return "{uuid}"
+    if re.fullmatch(r"[0-9a-fA-F]{16,}", seg):
+        return "{id}"
+    return seg
+
+
+def _apif_norm_path(path):
+    """The published merge normalization:
+    query/fragment dropped, duplicate slashes
+    collapsed, trailing slash dropped (except
+    the root), ID-like segments rewritten by
+    _apif_norm_segment."""
+    text = (path or "").split("?")[0].split("#")[0]
+    segments = [_apif_norm_segment(seg)
+                for seg in text.split("/") if seg]
+    if not segments:
+        return "/"
+    return "/" + "/".join(segments)
+
+
+def apifull_archive_is_api(path):
+    """The published archive signal rule: an
+    «api», «graphql» or «rest» segment, a
+    version segment matching ^v\\d+$, or a
+    path ending in «.json»."""
+    low = (path or "").lower()
+    segments = [seg for seg in low.split("/")
+                if seg]
+    if not segments:
+        return False
+    if "api" in segments or "graphql" in segments \
+            or "rest" in segments:
+        return True
+    if any(re.fullmatch(r"v\d+", seg)
+           for seg in segments):
+        return True
+    return low.endswith(".json")
+
+
+# ------------------------------------------------ spec leg
+
+def apifull_parse_spec(text):
+    """One body -> the spec digest {"endpoints":
+    [(METHOD, path)] sorted, "paths_count",
+    "servers", "schemes": [{"name", "type",
+    "description"}], "title", "version"}, or
+    None when the body is not an OpenAPI/
+    Swagger document carrying a «paths»
+    object. Only the scheme NAME, its type and
+    a capped description are read — no other
+    scheme field exists as far as this parser
+    is concerned."""
+    try:
+        doc = json.loads(text or "")
+    except Exception:
+        return None
+    if not isinstance(doc, dict):
+        return None
+    if "openapi" not in doc and \
+            "swagger" not in doc:
+        return None
+    paths = doc.get("paths")
+    if not isinstance(paths, dict):
+        return None
+    endpoints = []
+    for path, item in paths.items():
+        if not isinstance(path, str) or \
+                not isinstance(item, dict):
+            continue
+        for key, op in item.items():
+            if isinstance(key, str) and \
+                    key.lower() in _APIF_METHODS \
+                    and isinstance(op, dict):
+                endpoints.append(
+                    (key.upper(), path))
+    endpoints.sort(key=lambda e: (e[1], e[0]))
+    servers = []
+    raw_servers = doc.get("servers")
+    if isinstance(raw_servers, list):
+        for srv in raw_servers:
+            if isinstance(srv, dict) and \
+                    isinstance(srv.get("url"), str) \
+                    and srv["url"]:
+                servers.append(srv["url"])
+            if len(servers) >= 5:
+                break
+    if not servers and isinstance(
+            doc.get("host"), str) and doc["host"]:
+        schemes = doc.get("schemes")
+        scheme = "https"
+        if isinstance(schemes, list) and schemes \
+                and isinstance(schemes[0], str):
+            scheme = schemes[0]
+        base = doc.get("basePath")
+        if not isinstance(base, str):
+            base = ""
+        servers.append(
+            f"{scheme}://{doc['host']}{base}")
+    raw_schemes = None
+    components = doc.get("components")
+    if isinstance(components, dict) and \
+            isinstance(
+                components.get("securitySchemes"),
+                dict):
+        raw_schemes = components["securitySchemes"]
+    elif isinstance(
+            doc.get("securityDefinitions"), dict):
+        raw_schemes = doc["securityDefinitions"]
+    schemes_out = []
+    if raw_schemes:
+        for name, scheme in raw_schemes.items():
+            if not isinstance(scheme, dict):
+                scheme = {}
+            desc = scheme.get("description")
+            if isinstance(desc, str) and desc:
+                desc = desc[:_APIF_DESC_CAP]
+            else:
+                desc = None
+            stype = scheme.get("type")
+            schemes_out.append({
+                "name": str(name),
+                "type": stype if isinstance(
+                    stype, str) and stype else "؟",
+                "description": desc})
+    info = doc.get("info")
+    if not isinstance(info, dict):
+        info = {}
+    title = info.get("title")
+    if not isinstance(title, str) or not title:
+        title = None
+    version = info.get("version")
+    if isinstance(version, (int, float)):
+        version = str(version)
+    if not isinstance(version, str) or not version:
+        version = None
+    return {"endpoints": endpoints,
+            "paths_count": len(
+                {p for _m, p in endpoints}),
+            "servers": servers,
+            "schemes": schemes_out,
+            "title": title, "version": version}
+
+
+def apifull_spec_leg(domain, fetch=None):
+    """The published locations in order -> the
+    first parseable specification wins. Result:
+    {"state": ok|absent|invalid|oversize|
+    failed, "location", "problem_location",
+    "doc", "outcomes": [(location, kind,
+    status)]}. Aggregate-state precedence
+    (published): a found spec, then an oversize
+    document (declared, never truncated), then
+    a 200 that is not a spec, then absence (a
+    404/410/3xx answer), and failure only when
+    no location produced a better answer."""
+    fetch = fetch or _apif_fetch
+    outcomes = []
+    doc = None
+    location = None
+    for loc in _APIF_SPEC_LOCATIONS:
+        url = f"https://{domain}{loc}"
+        try:
+            res = fetch(url)
+        except Exception as exc:
+            res = {"status": None, "body": "",
+                   "oversize": False,
+                   "error": type(exc).__name__}
+        status = res.get("status")
+        if status is None:
+            outcomes.append((loc, "transport", None))
+            continue
+        if status == 200 and res.get("oversize"):
+            outcomes.append((loc, "oversize", status))
+            continue
+        if status == 200:
+            parsed = apifull_parse_spec(
+                res.get("body"))
+            if parsed is not None:
+                outcomes.append((loc, "ok", status))
+                doc = parsed
+                location = loc
+                break
+            outcomes.append((loc, "invalid", status))
+            continue
+        outcomes.append((loc, "http", status))
+    kinds = [kind for _l, kind, _s in outcomes]
+    problem = None
+    if doc is not None:
+        state = "ok"
+    elif "oversize" in kinds:
+        state = "oversize"
+        problem = next(
+            loc for loc, kind, _s in outcomes
+            if kind == "oversize")
+    elif "invalid" in kinds:
+        state = "invalid"
+        problem = next(
+            loc for loc, kind, _s in outcomes
+            if kind == "invalid")
+    elif any(kind == "http" and (
+            status in (404, 410)
+            or 300 <= status < 400)
+            for _l, kind, status in outcomes):
+        state = "absent"
+    else:
+        state = "failed"
+    return {"state": state, "location": location,
+            "problem_location": problem,
+            "doc": doc, "outcomes": outcomes}
+
+
+# ------------------------------------------------ archive leg
+
+def apifull_archive_leg(domain, wayback_fetch=None,
+                        cc_fetch=None):
+    """The v12.70 indexes filtered by the
+    published signal rule -> {"state", "total_
+    urls", "entries": {(host, path)},
+    "failed_sources"}. Index metadata only;
+    both indexes failing is state «failed»."""
+    wayback = (wayback_fetch or
+               _arch_fetch_wayback)(domain)
+    crawl = (cc_fetch or
+             _arch_fetch_commoncrawl)(domain)
+    merged = arch_merge(domain, wayback, crawl)
+    if merged["ok_sources"] == 0:
+        return {"state": "failed", "total_urls": 0,
+                "entries": set(),
+                "failed_sources": merged["failed"]}
+    entries = set()
+    for url in merged["urls"]:
+        path = _arch_url_path(url)
+        if apifull_archive_is_api(path):
+            entries.add((_arch_url_host(url),
+                         _apif_norm_path(path)))
+    return {"state": "ok",
+            "total_urls": len(merged["urls"]),
+            "entries": entries,
+            "failed_sources": merged["failed"]}
+
+
+# ------------------------------------------------ crawl leg
+
+def apifull_crawl_leg(domain, fetch=None,
+                      crawl_fetch=None, sleep_fn=None,
+                      now_fn=None):
+    """The v12.71 crawl at its own bounds + the
+    apimap machinery over the JS files the
+    crawl discovered -> {"state", "attempted",
+    "fetched_ok", "discovered", "partial",
+    "api_paths", "js_entries": {path: method},
+    "entries": {(path, method)}, "js_files",
+    "js_failed", "js_total", "js_capped"}.
+    The crawl that read nothing successfully
+    is state «failed», declared with its own
+    numbers."""
+    fetch = fetch or _apif_fetch
+    census = crawl_collect(
+        "https://" + domain, fetch=crawl_fetch,
+        sleep_fn=sleep_fn, now_fn=now_fn)
+    groups = census["groups"]
+    api_paths = []
+    seen = set()
+    for url in groups["api"]:
+        path = _apif_norm_path(
+            urllib.parse.urlparse(url).path)
+        if path not in seen:
+            seen.add(path)
+            api_paths.append(path)
+    js_entries = {}
+    js_files = 0
+    js_failed = 0
+    js_urls = groups["js"][:_CRAWL_JS_CAP]
+    for url in js_urls:
+        try:
+            res = fetch(url)
+        except Exception:
+            res = None
+        if not res or res.get("status") != 200 \
+                or not res.get("body"):
+            js_failed += 1
+            continue
+        js_files += 1
+        candidates, _hosts = _apimap_extract(
+            res["body"])
+        for raw, in_call, method in candidates:
+            norm = _apimap_normalize(raw, in_call)
+            if not norm:
+                continue
+            path, cand_host = norm
+            if cand_host and cand_host != domain \
+                    and not cand_host.endswith(
+                        "." + domain):
+                continue
+            path = _apif_norm_path(path)
+            if path not in js_entries or (
+                    js_entries[path] is None
+                    and method):
+                js_entries[path] = method
+    entries = {(path, None) for path in api_paths}
+    entries |= {(path, method)
+                for path, method
+                in js_entries.items()}
+    state = "ok" if (
+        census["fetched_ok"] > 0
+        or census["discovered_total"] > 1) \
+        else "failed"
+    return {"state": state,
+            "attempted": census["attempted"],
+            "fetched_ok": census["fetched_ok"],
+            "discovered":
+                census["discovered_total"],
+            "partial": census["partial_cap"]
+            or census["partial_budget"],
+            "api_paths": api_paths,
+            "js_entries": js_entries,
+            "entries": entries,
+            "js_files": js_files,
+            "js_failed": js_failed,
+            "js_total": len(groups["js"]),
+            "js_capped": len(groups["js"])
+            > len(js_urls)}
+
+
+# ------------------------------------------------ merge
+
+def apifull_merge(domain, spec, archive, crawl):
+    """The published merge -> {"entries":
+    {(host, path): entry}, "counts", "groups":
+    [(group, [entry])]}. Entry = {"host",
+    "path", "methods": set, "sources": set}."""
+    entries = {}
+
+    def add(host, path, source, method=None):
+        key = (host, path)
+        entry = entries.get(key)
+        if entry is None:
+            entry = {"host": host, "path": path,
+                     "methods": set(),
+                     "sources": set()}
+            entries[key] = entry
+        entry["sources"].add(source)
+        if method:
+            entry["methods"].add(method)
+
+    spec_paths = set()
+    if spec["state"] == "ok" and spec["doc"]:
+        for method, path in spec["doc"]["endpoints"]:
+            norm = _apif_norm_path(path)
+            spec_paths.add(norm)
+            add(domain, norm, "spec", method)
+    for host, path in archive["entries"]:
+        add(host, path, "archive")
+    crawl_paths = set()
+    for path, method in crawl["entries"]:
+        crawl_paths.add(path)
+        add(domain, path, "crawl", method)
+    counts = {"spec": len(spec_paths),
+              "archive": len(archive["entries"]),
+              "crawl": len(crawl_paths),
+              "total": len(entries)}
+    grouped = {}
+    for entry in entries.values():
+        segments = [seg for seg
+                    in entry["path"].split("/")
+                    if seg]
+        group = segments[0] if segments else ""
+        grouped.setdefault(group, []).append(entry)
+    groups = []
+    for group in sorted(
+            grouped, key=lambda g: (g != "", g)):
+        items = sorted(
+            grouped[group],
+            key=lambda e: (e["path"], e["host"]))
+        for entry in items:
+            entry["methods"] = sorted(
+                entry["methods"],
+                key=lambda m: (
+                    _APIF_METHOD_ORDER.index(m)
+                    if m in _APIF_METHOD_ORDER
+                    else len(_APIF_METHOD_ORDER)))
+            entry["sources"] = [
+                src for src in _APIF_SOURCE_ORDER
+                if src in entry["sources"]]
+        groups.append((group, items))
+    return {"entries": entries, "counts": counts,
+            "groups": groups}
+
+
+def apifull_collect(text, fetch=None,
+                    wayback_fetch=None, cc_fetch=None,
+                    crawl_fetch=None, sleep_fn=None,
+                    now_fn=None):
+    """The three sources + the merge for one
+    domain. Raises ValueError (Arabic) for a
+    bad target."""
+    domain = validate_host((text or "").strip())
+    spec = apifull_spec_leg(domain, fetch=fetch)
+    archive = apifull_archive_leg(
+        domain, wayback_fetch, cc_fetch)
+    crawl = apifull_crawl_leg(
+        domain, fetch=fetch,
+        crawl_fetch=crawl_fetch,
+        sleep_fn=sleep_fn, now_fn=now_fn)
+    merged = apifull_merge(
+        domain, spec, archive, crawl)
+    return {"domain": domain, "spec": spec,
+            "archive": archive, "crawl": crawl,
+            "merged": merged}
+
+
+# ------------------------------------------------ card
+
+def _apif_spec_lines(spec):
+    lines = ["📄 المواصفة المنشورة "
+             "(OpenAPI/Swagger):"]
+    state = spec["state"]
+    if state == "ok":
+        doc = spec["doc"]
+        head = f"  ✅ وُجدت في {spec['location']}"
+        if doc["title"]:
+            head += f" — «{doc['title']}»"
+        if doc["version"]:
+            head += f" (الإصدار {doc['version']})"
+        lines.append(head)
+        lines.append(
+            f"  عملياتها: "
+            f"{len(doc['endpoints'])} عملية على "
+            f"{doc['paths_count']} مساراً — "
+            f"موسومة «مواصفة» في التعداد.")
+        if doc["servers"]:
+            lines.append(
+                "  الخوادم المعلنة: "
+                + " · ".join(doc["servers"]))
+        if doc["schemes"]:
+            rendered = []
+            for scheme in doc["schemes"]:
+                item = f"{scheme['name']} " \
+                       f"({scheme['type']})"
+                if scheme["description"]:
+                    item += f" — " \
+                            f"{scheme['description']}"
+                rendered.append(item)
+            lines.append(
+                "  مخططات الأمان المعلنة "
+                "(الأسماء والأنواع فقط): "
+                + "، ".join(rendered))
+    elif state == "absent":
+        lines.append(
+            "  لا مواصفة على المسارات "
+            "المعيارية الستة — حالة طبيعية "
+            "معلنة (كثير من المنظمات لا تنشر "
+            "مواصفة): "
+            + "، ".join(_APIF_SPEC_LOCATIONS))
+    elif state == "invalid":
+        lines.append(
+            f"  ⚠️ أجاب "
+            f"{spec['problem_location']} بـ200 "
+            f"لكن محتواه ليس مواصفة API — لم "
+            f"يُقرأ كمواصفة، وبقية المسارات "
+            f"بلا مواصفة صالحة.")
+    elif state == "oversize":
+        lines.append(
+            f"  ⚠️ أجاب "
+            f"{spec['problem_location']} "
+            f"بمستند يتجاوز سقف القراءة "
+            f"(1MB) — أُعلن وتُرك كاملاً بدل "
+            f"اقتطاعه بصمت، وبقية المسارات "
+            f"بلا مواصفة صالحة.")
+    else:
+        lines.append(
+            "  ⚠️ تعذّر الوصول إلى مسارات "
+            "المواصفة الستة (فشل نقل) — هذه "
+            "الساق معلنة فاشلة.")
+    return lines
+
+
+def _apif_archive_lines(arch):
+    lines = ["🗄️ فهرس الأرشيف العام:"]
+    if arch["state"] == "failed":
+        lines.append(
+            "  تعذّر فهرسا الأرشيف العام الآن "
+            "— هذه الساق معلنة فاشلة، وغياب "
+            "الجواب لا يعني غياب المسارات.")
+        return lines
+    if arch["failed_sources"]:
+        names = " و".join(
+            _ARCH_SOURCE_LABELS[key]
+            for key in arch["failed_sources"])
+        lines.append(
+            f"  ⚠️ تعذّر أحد الفهارس "
+            f"({names}) — التعداد جزئي من "
+            f"الفهرس الآخر.")
+    lines.append(
+        f"  {arch['total_urls']} رابطاً "
+        f"مؤرشفاً، منها "
+        f"{len(arch['entries'])} بمسارات "
+        f"API-like بقاعدة الإشارات "
+        f"المنشورة.")
+    return lines
+
+
+def _apif_crawl_lines(crawl):
+    lines = ["🕷️ الزحف العلني وملفات JS:"]
+    if crawl["state"] == "failed":
+        lines.append(
+            f"  ⚠️ تعذّر الزحف — "
+            f"{crawl['attempted']} محاولة "
+            f"جلب بلا قراءة ناجحة؛ هذه الساق "
+            f"معلنة فاشلة.")
+        return lines
+    line = (
+        f"  جُلبت {crawl['fetched_ok']} "
+        f"صفحة من {crawl['attempted']} "
+        f"محاولة، واكتُشف "
+        f"{crawl['discovered']} رابطاً: "
+        f"{len(crawl['api_paths'])} نقطة "
+        f"API-like من روابط الزحف")
+    if crawl["js_total"]:
+        line += (
+            f"، وفُحص {crawl['js_files']} من "
+            f"ملفات JS المكتشفة "
+            f"({crawl['js_total']}"
+            + (f"، فشل {crawl['js_failed']}"
+               if crawl["js_failed"] else "")
+            + (f"، وتجاوز {crawl['js_total'] - crawl['js_files'] - crawl['js_failed']} "
+               f"ملفاً سقفَ الفحص"
+               if crawl["js_capped"] else "")
+            + f") استُخرجت منها "
+            f"{len(crawl['js_entries'])} نقطة")
+    lines.append(line + ".")
+    if crawl["partial"]:
+        lines.append(
+            "  ⏱️ توقّف الزحف عند أحد حدوده "
+            "المعلنة — نتائج هذه الساق جزئية.")
+    return lines
+
+
+def _apif_entry_lines(merged, domain):
+    counts = merged["counts"]
+    lines = [
+        f"📊 المساهمات: من المواصفة "
+        f"{counts['spec']} · من الأرشيف "
+        f"{counts['archive']} · من الزحف "
+        f"{counts['crawl']} · مدمجة بعد "
+        f"إزالة التكرار: {counts['total']} "
+        f"نقطة فريدة"]
+    if counts["total"] == 0:
+        lines.append(
+            "لا نقاط API في أي مصدر أجاب — "
+            "تعداد فارغ صادق، لا سطح مخترع.")
+        return lines
+    lines.append("")
+    lines.append(
+        "🧭 النقاط المدمجة (حسب مقطع "
+        "المسار الأول):")
+    budget = _APIF_CARD_MAX_LINES
+    overflow = 0
+    for group, items in merged["groups"]:
+        if budget < 2:
+            overflow += len(items)
+            continue
+        lines.append(f"[{group or '/'}]")
+        budget -= 1
+        for entry in items:
+            if budget < 1:
+                overflow += 1
+                continue
+            budget -= 1
+            display = entry["path"]
+            if entry["host"] != domain:
+                display = entry["host"] + display
+            line = "  • "
+            if entry["methods"]:
+                line += "، ".join(
+                    entry["methods"]) + " "
+            line += display
+            line += " — " + "، ".join(
+                _APIF_SOURCE_LABELS[src]
+                for src in entry["sources"])
+            lines.append(line)
+    if overflow:
+        lines.append(
+            f"…و{overflow} نقطة إضافية فوق "
+            f"سقف العرض "
+            f"({_APIF_CARD_MAX_LINES} سطراً) "
+            f"لا تُعرض — العدد الكلي أعلاه.")
+    return lines
+
+
+def apifull_card_lookup(text, fetch=None,
+                        wayback_fetch=None,
+                        cc_fetch=None,
+                        crawl_fetch=None,
+                        sleep_fn=None, now_fn=None):
+    """Full API-surface census card: the
+    published specification, the archive
+    indexes and the public crawl merged with
+    honest dedupe. Endpoints are enumerated,
+    never called. Nothing is stored."""
+    try:
+        res = apifull_collect(
+            text, fetch=fetch,
+            wayback_fetch=wayback_fetch,
+            cc_fetch=cc_fetch,
+            crawl_fetch=crawl_fetch,
+            sleep_fn=sleep_fn, now_fn=now_fn)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    lines = [f"🗺️ التعداد الكامل لسطح API — "
+             f"{res['domain']}", ""]
+    lines.extend(_apif_spec_lines(res["spec"]))
+    lines.append("")
+    lines.extend(_apif_archive_lines(res["archive"]))
+    lines.append("")
+    lines.extend(_apif_crawl_lines(res["crawl"]))
+    lines.append("")
+    lines.extend(_apif_entry_lines(
+        res["merged"], res["domain"]))
+    lines.append(
+        "\nالنقاط معدودة من مصادر علنية "
+        "فقط — المواصفة كما نشرتها المنظمة، "
+        "وفهارس أرشيف عامة، وروابط وكود "
+        "منشورين — ولم تُستدعَ أي نقطة "
+        "معدودة أبداً. قواعد الإشارات "
+        "والدمج منشورة كما هي في كتالوج "
+        "الأداة. لا يُخزَّن شيء.")
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- v12.93
 # «🚪 تعداد سطح المصادقة العلني» (/authsurface) +
 # «📜 قارئ سياسة كلمات المرور المعلنة» (/pwpolicy)
@@ -51622,6 +52543,22 @@ def handle_message(msg):
                 "step": "cloudbuckets_await_target"}
             send(chat_id, CLOUDBUCKETS_PROMPT)
         return
+    if text.startswith("/apifull"):
+        arg = text[len("/apifull"):].strip()
+        if arg:
+            send(chat_id, "🔎 جارٍ جمع التعداد "
+                          "الكامل لسطح API…")
+            try:
+                card = apifull_card_lookup(arg)
+            except Exception as exc:
+                card = (f"❌ تعذّر إكمال "
+                        f"التعداد: {exc}")
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "apifull_await_target"}
+            send(chat_id, APIFULL_PROMPT)
+        return
     if text.startswith("/authsurface"):
         arg = text[len("/authsurface"):].strip()
         if arg:
@@ -53961,6 +54898,17 @@ def handle_message(msg):
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == \
+            "apifull_await_target":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ جمع التعداد "
+                      "الكامل لسطح API…")
+        try:
+            card = apifull_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التعداد: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
             "authsurface_await_target":
         STATE.pop(chat_id, None)
         send(chat_id, "🔎 جارٍ تعداد سطح "
@@ -54488,6 +55436,10 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "authsurface_await_target"}
         send(chat_id, AUTHSURFACE_PROMPT)
+    elif data == "apifull_card":
+        STATE[chat_id] = {
+            "step": "apifull_await_target"}
+        send(chat_id, APIFULL_PROMPT)
     elif data == "pwpolicy_card":
         STATE[chat_id] = {
             "step": "pwpolicy_await_target"}
