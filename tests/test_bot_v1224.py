@@ -272,7 +272,7 @@ class ExposureIntegrationTest(unittest.TestCase):
 
 class WiringTest(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.70")
+        self.assertEqual(bot.BOT_VERSION, "v12.71")
 
     def test_button_and_prompt(self):
         datas = [d for row in bot.MAIN_KB["inline_keyboard"]
