@@ -352,7 +352,7 @@ class HandlerTests(unittest.TestCase):
 
 class VersionTests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.85")
+        self.assertEqual(bot.BOT_VERSION, "v12.86")
 
     def test_catalog_mentions_curriculum(self):
         self.assertIn("منهج الفهم والحماية", bot.CATALOG_NOTE)
