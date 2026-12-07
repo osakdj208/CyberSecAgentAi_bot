@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.82"
+BOT_VERSION = "v12.83"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1407,6 +1407,51 @@ CATALOG_NOTE = (
     "رأسها، والتحقق اليدوي على أصول "
     "الباحث أو ضمن نطاق مصدّق. ولا "
     "يُخزَّن شيء. "
+    "(82) رادار أسرار منظمة GitHub — "
+    "مراقبة مستمرة لكود منظمة GitHub "
+    "العامة بحثاً عن أسطر جديدة على شكل "
+    "أسرار: تعداد دوري (كل 24 ساعة "
+    "تقريباً عند نشاط الخدمة، ويدوي "
+    "فوري بـ /ghcheck) باستعلام واحد لكل "
+    "كلمة مفتاحية منشورة (api_key، "
+    "apikey، secret، password، passwd، "
+    "access_token، private_key) في "
+    "Sourcegraph — وبحث GitHub في الكود "
+    "إن كان رمز GITHUB_TOKEN مضبوطاً "
+    "بيد المالك في بيئة الخدمة (غيابه "
+    "يُعلَن «غير مهيّأة» على كل بطاقة "
+    "وSourcegraph يعمل وحده) — مقصوراً "
+    "على مستودعات المنظمة بمرشّح المصدر "
+    "وبتحقق محلي إضافي من ملكية "
+    "المستودع، ولا يدخل الرادار إلا سطر "
+    "صنّفه مصنّف منقّب الكود الموحّد "
+    "محلياً على أنه على شكل سرّ (قيمة "
+    "إسناد من 16 حرفاً فأكثر أو سطر رمز "
+    "عارٍ من 24 حرفاً فأكثر — وذكر "
+    "password الحميد في تعليق ليس "
+    "إسناداً فلا يدخل أبداً). وقاعدة "
+    "عدم التخزين مطبقة حرفياً: القيمة "
+    "على شكل السرّ لا تُخزَّن ولا تُعرض "
+    "أبداً؛ يُحفظ لكل إدخال المستودع "
+    "والمسار ورقم السطر وبصمة SHA-256 "
+    "للسطر والمعاينة المقنّعة (أول 4 "
+    "أحرف) ومصادره وأول ظهوره. وصدق خط "
+    "الأساس بقواعد عائلة الرادارات: "
+    "التعداد الأول أساس لا تنبيه، "
+    "وجولة فشل فيها كل مصدر لا تبني "
+    "أساساً ولا تغيّر شيئاً (تُعلَن "
+    "وتُعاد في الجولة التالية)، "
+    "والإدخالات المختفية تُعدّ في "
+    "بطاقة الفحص ولا تُنبَّه أبداً — "
+    "قد تكون إصلاحاً — وتخرج من خط "
+    "الأساس فعودتها خبر جديد، ولا "
+    "تُحسب الاختفاءات إلا في جولة "
+    "مكتملة أجاب فيها كل مصدر مهيّأ عن "
+    "كل استعلاماته. والحدّ 3 منظمات "
+    "لكل طالب، ويرى كل طالب منظماته "
+    "وحده. وسطر على شكل سرّ مؤشر "
+    "لتحقق يدوي من مالك المستودع — "
+    "فقد يكون مفتاح اختبار أو مثالاً. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -1545,6 +1590,20 @@ _PG_DDL = (
            alerted_json TEXT, down INTEGER DEFAULT 0,
            check_ts DOUBLE PRECISION,
            PRIMARY KEY (user_id, watch, host))""",
+    """CREATE TABLE IF NOT EXISTS gh_radar_orgs(
+           user_id BIGINT, org TEXT,
+           created_ts DOUBLE PRECISION,
+           last_check_ts DOUBLE PRECISION,
+           has_baseline INTEGER DEFAULT 0,
+           PRIMARY KEY (user_id, org))""",
+    """CREATE TABLE IF NOT EXISTS gh_radar_entries(
+           user_id BIGINT, org TEXT, repo TEXT,
+           path TEXT, line_hash TEXT,
+           line_no INTEGER, preview TEXT,
+           sources_json TEXT,
+           first_seen_ts DOUBLE PRECISION,
+           PRIMARY KEY (user_id, org, repo, path,
+           line_hash))""",
     """CREATE TABLE IF NOT EXISTS honor_results(
            id TEXT PRIMARY KEY, user_id BIGINT,
            program TEXT, outcome TEXT,
@@ -1873,6 +1932,25 @@ def _db_sqlite():
                check_ts REAL,
                PRIMARY KEY (user_id, watch,
                host))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS gh_radar_orgs(
+               user_id INTEGER, org TEXT,
+               created_ts REAL,
+               last_check_ts REAL,
+               has_baseline INTEGER DEFAULT 0,
+               PRIMARY KEY (user_id, org))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS gh_radar_entries(
+               user_id INTEGER, org TEXT,
+               repo TEXT, path TEXT,
+               line_hash TEXT,
+               line_no INTEGER, preview TEXT,
+               sources_json TEXT,
+               first_seen_ts REAL,
+               PRIMARY KEY (user_id, org, repo,
+               path, line_hash))"""
     )
     conn.execute(
         """CREATE TABLE IF NOT EXISTS honor_results(
@@ -3063,6 +3141,7 @@ MAIN_KB = kb([
     [("🔑 كشف تسرّب المفاتيح", "secrets_card")],
     [("🔎 تسرّبات GitHub", "gh_leaks")],
     [("⛏️ منقّب الكود الموحّد", "codemine_card")],
+    [("📡 رادار أسرار GitHub", "ghradar_card")],
     [("🔀 مقارنة نسختي تطبيق", "apkdiff_card"),
      ("🔬 التدقيق العميق للتطبيق", "apkdeep_card")],
     [("🍏 تدقيق IPA", "ipa_card")],
@@ -36708,6 +36787,850 @@ def dangle_card_lookup(text, **kw):
         "التالية. ولا يُخزَّن شيء.")
     return "\n".join(lines)
 
+# ---------------------------------------------------------------- v12.83
+# «📡 رادار أسرار منظمة GitHub» (bot v12.83):
+# expert-list stage E3 — a CONTINUOUS watch
+# over one GitHub organization's PUBLIC code
+# for NEW secret-shaped lines, standing on
+# the Code Miner's shoulders (v12.78): the
+# same two sources (Sourcegraph's stream
+# search, wired; GitHub's code search,
+# gated on the owner's GITHUB_TOKEN exactly
+# as /codemine gates it), the same local
+# classifier (codemine_mask_line), the same
+# masking. What the radar adds is TIME: a
+# stored baseline and a lazy 24h re-census
+# that alerts only on genuinely new entries.
+#
+# The census: for each PUBLISHED keyword
+# (api_key, apikey, secret, password,
+# passwd, access_token, private_key) one
+# query per source, scoped to the org's
+# repos (Sourcegraph repo: filter, GitHub
+# org: qualifier) — and every returned
+# match is ALSO filtered locally to repos
+# the org owns, so a source ignoring its
+# scope can never smuggle another org's
+# lines into this radar. Matched lines are
+# classified LOCALLY: only a line the
+# v12.78 classifier calls secret-shaped
+# (an assignment value of 16+ token chars,
+# or a bare 24+ char token line) enters the
+# radar set. A benign «password» mention in
+# a comment is not assignment-shaped and
+# never enters — that boundary is the
+# published classifier's, pinned by tests.
+#
+# THE NEVER-STORE RULE: a secret-shaped
+# VALUE is never stored and never
+# displayed. An entry stores only (repo,
+# path, line number, a SHA-256 fingerprint
+# of the line, the MASKED preview the
+# miner would show, its sources, first
+# seen). The fingerprint lets a changed
+# value on the same line surface as a new
+# entry without the value itself ever
+# resting in the database.
+#
+# Baseline honesty, the watch family's
+# standing rules: the first census is a
+# baseline, never an alert. A round where
+# EVERY source fails builds NO baseline
+# and changes nothing (declared, retried
+# at the next due round; /ghcheck is
+# always available immediately). Entries
+# that DISAPPEAR between rounds are
+# counted in the check card, never
+# alerted — a vanished line may be a
+# remediation — and they leave the
+# baseline (a reappearance is news again).
+# Disappearances are counted only on a
+# COMPLETE round (every configured source
+# answered every keyword query); on an
+# incomplete round they are not counted
+# at all, and the card says so.
+# Storage is two new tables on the same
+# adapter (gh_radar_orgs / gh_radar_entries).
+# Access: a student sees only his own
+# orgs — every query is keyed by the
+# caller's user_id.
+
+_GHR_KEYWORDS = ("api_key", "apikey",
+                 "secret", "password",
+                 "passwd", "access_token",
+                 "private_key")
+_GHR_MAX_ORGS = 3
+_GHR_ALERT_CAP = 30
+_GHR_INTERVAL_H = _WATCH_DEFAULT_INTERVAL_H
+
+_GHR_HONEST_LINE = (
+    "رادار أسرار GitHub يقرأ الكود العام "
+    "المنشور فقط عبر فهارس عامة، ويصنّف "
+    "الأسطر محلياً بقاعدة منقّب الكود "
+    "الموحّد المنشورة. القيم على شكل "
+    "الأسرار لا تُخزَّن ولا تُعرض أبداً — "
+    "يُحفظ لكل سطر موضعه وبصمة سطره "
+    "ومعاينته المقنّعة فقط. وسطر على شكل "
+    "سرّ مؤشر يستحق تحققاً يدوياً من مالك "
+    "المستودع — فقد يكون مفتاح اختبار أو "
+    "مثالاً تعليمياً لا سرّاً حياً.")
+
+GHRADAR_PROMPT = (
+    "📡 رادار أسرار GitHub: أرسل اسم "
+    "منظمة GitHub (مثال: my-org) وسأجري "
+    "تعداد أساس الآن في كودها العام: "
+    "استعلام واحد لكل كلمة مفتاحية "
+    "منشورة (api_key، apikey، secret، "
+    "password، passwd، access_token، "
+    "private_key) في Sourcegraph — وبحث "
+    "GitHub في الكود إن كان رمزه مضبوطاً "
+    "في بيئة الخدمة — مقصوراً على "
+    "مستودعات المنظمة، ولا يدخل خط "
+    "الأساس إلا سطر صنّفه مصنّف منقّب "
+    "الكود محلياً على أنه على شكل سرّ.\n"
+    "ثم أعيد التعداد دورياً ولا أُنبّهك "
+    "إلا على إدخالات جديدة فعلاً؛ وما "
+    "اختفى يُعدّ في بطاقة الفحص ولا "
+    "يُنبَّه (قد يكون إصلاحاً).\n"
+    "القيم على شكل الأسرار لا تُخزَّن "
+    "ولا تُعرض أبداً — يُحفظ الموضع "
+    "وبصمة السطر والمعاينة المقنّعة "
+    "فقط.\n"
+    f"الحدّ: {_GHR_MAX_ORGS} منظمات لكل "
+    "طالب.\n"
+    + _GHR_HONEST_LINE)
+
+GHCHECK_PROMPT = (
+    "📡 فحص رادار أسرار GitHub فوري: "
+    "أرسل اسم المنظمة كما سجّلتها، "
+    "وسأعيد تعداد كودها العام الآن "
+    "وأقارنه بخط أساسها: الجديد يُسرد "
+    "بمعاينات مقنّعة، والمختفي يُعدّ "
+    "ولا يُنبَّه.")
+
+GHREMOVE_PROMPT = (
+    "📡 إزالة منظمة من رادار أسرار "
+    "GitHub: أرسل اسم المنظمة كما "
+    "سجّلتها بالضبط، وستُحذف مع خط "
+    "أساسها وإدخالاتها المحفوظة.")
+
+_GHR_ORG_RE = re.compile(
+    r"[A-Za-z0-9](?:[A-Za-z0-9]|"
+    r"-(?=[A-Za-z0-9])){0,38}")
+
+
+def _ghr_org(text):
+    """A GitHub organization name from the
+    registration message: a bare name, an
+    @name, or a github.com/<org> URL form.
+    GitHub's own naming rules (1–39 chars,
+    letters/digits, hyphens never leading,
+    trailing or doubled). Raises ValueError
+    with an Arabic reason on any defect."""
+    raw = (text or "").strip()
+    if raw.startswith("@"):
+        raw = raw[1:]
+    for prefix in ("https://github.com/",
+                   "http://github.com/",
+                   "github.com/"):
+        if raw.lower().startswith(prefix):
+            raw = raw[len(prefix):]
+            break
+    raw = raw.strip().strip("/")
+    raw = raw.split("/")[0].strip()
+    if not raw or not _GHR_ORG_RE.fullmatch(raw):
+        raise ValueError(
+            "أرسل اسم منظمة GitHub صالحاً "
+            "(حروف وأرقام وشرطات مفردة، بلا "
+            "مسافات) — مثال: my-org.")
+    return raw
+
+
+def _ghr_sg_query(org, keyword):
+    """The Sourcegraph query for one keyword:
+    the repo: filter scopes it to the org's
+    GitHub repos; the keyword is the literal
+    pattern (the stream leg adds
+    context:global and the count)."""
+    return (f"repo:^github\\.com/{org}/.*$ "
+            f"{keyword}")
+
+
+def _ghr_gh_query(org, keyword):
+    """The GitHub code-search query for one
+    keyword: the org: qualifier scopes it."""
+    return f"{keyword} org:{org}"
+
+
+def _ghr_sourcegraph(org, keyword):
+    """One scoped Sourcegraph keyword query
+    via the Code Miner's stream leg."""
+    return _codemine_sourcegraph(
+        _ghr_sg_query(org, keyword))
+
+
+def _ghr_github(org, keyword, token):
+    """One scoped GitHub code-search keyword
+    query via the Code Miner's leg (the
+    owner's token only)."""
+    return _codemine_github(
+        _ghr_gh_query(org, keyword), token)
+
+
+def _ghr_line_hash(line_text):
+    """The line fingerprint: a SHA-256 of
+    the stripped raw line. One-way — the
+    line's value never rests in storage;
+    the fingerprint only lets a changed
+    line surface as a new entry."""
+    return hashlib.sha256(
+        line_text.encode("utf-8")).hexdigest()
+
+
+def ghradar_census(org, sg_fetch=None,
+                   gh_fetch=None,
+                   github_token=None):
+    """One census round over the org's
+    public code -> (entries, sources,
+    complete). entries maps (repo, path,
+    line_hash) -> {repo, path, line,
+    preview, sources, line_hash} holding
+    ONLY secret-shaped lines (the v12.78
+    classifier's verdict), each preview
+    already masked. sources maps each
+    source name to {state: ok|failed|
+    unconfigured, answered: keyword queries
+    answered of _GHR_KEYWORDS, entries:
+    radar entries carrying that source}.
+    complete is True only when every
+    configured source answered every
+    keyword query — disappearances are
+    counted only on complete rounds."""
+    token = _codemine_token_of(github_token)
+    if gh_fetch is not None:
+        gh_leg = ("GitHub", gh_fetch)
+    elif token is None:
+        gh_leg = ("GitHub", None)
+    else:
+        gh_leg = ("GitHub",
+                  lambda o, k: _ghr_github(
+                      o, k, token))
+    legs = (("Sourcegraph",
+             sg_fetch or _ghr_sourcegraph),
+            gh_leg)
+    sources = {}
+    entries = {}
+    complete = True
+    for name, fetcher in legs:
+        if fetcher is None:
+            sources[name] = {
+                "state": "unconfigured",
+                "answered": 0, "entries": 0}
+            continue
+        answered = 0
+        for keyword in _GHR_KEYWORDS:
+            try:
+                matches = fetcher(org, keyword)
+            except Exception:
+                continue
+            answered += 1
+            for match in matches:
+                repo = _codemine_repo(
+                    match["repo"])
+                parts = repo.split("/")
+                if len(parts) != 2 or \
+                        parts[0].lower() != \
+                        org.lower():
+                    continue
+                for line_no, line_text in \
+                        match["lines"]:
+                    text = (line_text
+                            or "").strip()
+                    if not text:
+                        continue
+                    preview, secret = \
+                        codemine_mask_line(text)
+                    if not secret:
+                        continue
+                    lh = _ghr_line_hash(text)
+                    key = (repo.lower(),
+                           match["path"], lh)
+                    slot = entries.get(key)
+                    if slot is None:
+                        slot = {
+                            "repo": repo.lower(),
+                            "path": match["path"],
+                            "line": line_no,
+                            "preview": preview,
+                            "sources": [],
+                            "line_hash": lh}
+                        entries[key] = slot
+                    if name not in slot["sources"]:
+                        slot["sources"].append(name)
+        if answered == 0:
+            sources[name] = {
+                "state": "failed",
+                "answered": 0, "entries": 0}
+            complete = False
+        else:
+            sources[name] = {
+                "state": "ok",
+                "answered": answered,
+                "entries": 0}
+            if answered < len(_GHR_KEYWORDS):
+                complete = False
+    order = ("Sourcegraph", "GitHub")
+    for slot in entries.values():
+        slot["sources"] = [s for s in order
+                           if s in slot["sources"]]
+        for s in slot["sources"]:
+            sources[s]["entries"] += 1
+    return entries, sources, complete
+
+
+def ghradar_orgs_for(user_id):
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, org, created_ts,"
+            " last_check_ts, has_baseline"
+            " FROM gh_radar_orgs WHERE user_id=?"
+            " ORDER BY created_ts ASC",
+            (user_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def ghradar_get_org(user_id, name):
+    """The caller's own watched org by name
+    (matched case-insensitively on the
+    stripped name), or None. Another user's
+    org is invisible — the query is keyed
+    by user_id first."""
+    target = (name or "").strip().lower()
+    for o in ghradar_orgs_for(user_id):
+        if o["org"].strip().lower() == target:
+            return o
+    return None
+
+
+def ghradar_entries_for(user_id, org):
+    with db() as c:
+        rows = c.execute(
+            "SELECT repo, path, line_hash,"
+            " line_no, preview, sources_json,"
+            " first_seen_ts FROM"
+            " gh_radar_entries WHERE user_id=?"
+            " AND org=? ORDER BY repo ASC,"
+            " path ASC",
+            (user_id, org)).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            val = json.loads(
+                d.pop("sources_json") or "null")
+        except Exception:
+            val = None
+        d["sources"] = val if isinstance(
+            val, list) else []
+        out.append(d)
+    return out
+
+
+def _ghr_store_entry(c, user_id, org, entry,
+                     now):
+    c.execute(
+        "INSERT OR IGNORE INTO"
+        " gh_radar_entries (user_id, org,"
+        " repo, path, line_hash, line_no,"
+        " preview, sources_json, first_seen_ts)"
+        " VALUES (?,?,?,?,?,?,?,?,?)",
+        (user_id, org, entry["repo"],
+         entry["path"], entry["line_hash"],
+         entry["line"], entry["preview"],
+         json.dumps(entry["sources"],
+                    ensure_ascii=False),
+         float(now)))
+
+
+def ghradar_run_check(user_id, org_row,
+                      sg_fetch=None, gh_fetch=None,
+                      github_token=None, now=None):
+    """One radar round for one of the
+    caller's orgs: census, diff against the
+    stored baseline, store the new state.
+    A round where every source fails
+    changes NOTHING (ok=False). An org
+    with no baseline yet builds it from
+    this round (its entries are a baseline,
+    NOT news). Otherwise new entries are
+    stored and returned, and — on a
+    complete round only — disappeared
+    entries are deleted and counted.
+    Returns {ok, org, sources, complete,
+    built_baseline, total, new, gone}."""
+    now = time.time() if now is None else now
+    org = org_row["org"]
+    entries, sources, complete = ghradar_census(
+        org, sg_fetch=sg_fetch, gh_fetch=gh_fetch,
+        github_token=github_token)
+    if not any(s["state"] == "ok"
+               for s in sources.values()):
+        with db() as c:
+            c.execute(
+                "UPDATE gh_radar_orgs SET"
+                " last_check_ts=? WHERE user_id=?"
+                " AND org=?",
+                (now, user_id, org))
+        return {"ok": False, "org": org,
+                "sources": sources,
+                "complete": complete,
+                "built_baseline": False,
+                "total": 0, "new": [],
+                "gone": None}
+    stored = {(e["repo"], e["path"],
+               e["line_hash"]): e
+              for e in ghradar_entries_for(
+                  user_id, org)}
+    if not org_row["has_baseline"]:
+        with db() as c:
+            for entry in entries.values():
+                _ghr_store_entry(
+                    c, user_id, org, entry, now)
+            c.execute(
+                "UPDATE gh_radar_orgs SET"
+                " has_baseline=1, last_check_ts=?"
+                " WHERE user_id=? AND org=?",
+                (now, user_id, org))
+        return {"ok": True, "org": org,
+                "sources": sources,
+                "complete": complete,
+                "built_baseline": True,
+                "total": len(entries),
+                "new": [], "gone": 0}
+    new = [e for k, e in entries.items()
+           if k not in stored]
+    new.sort(key=lambda e: (e["repo"],
+                            e["path"]))
+    gone = None
+    with db() as c:
+        for entry in new:
+            _ghr_store_entry(
+                c, user_id, org, entry, now)
+        if complete:
+            gone = 0
+            for key in stored:
+                if key not in entries:
+                    c.execute(
+                        "DELETE FROM"
+                        " gh_radar_entries WHERE"
+                        " user_id=? AND org=?"
+                        " AND repo=? AND path=?"
+                        " AND line_hash=?",
+                        (user_id, org, key[0],
+                         key[1], key[2]))
+                    gone += 1
+        c.execute(
+            "UPDATE gh_radar_orgs SET"
+            " last_check_ts=? WHERE user_id=?"
+            " AND org=?",
+            (now, user_id, org))
+    return {"ok": True, "org": org,
+            "sources": sources,
+            "complete": complete,
+            "built_baseline": False,
+            "total": len(entries),
+            "new": new, "gone": gone}
+
+
+def _ghr_source_lines(sources):
+    """Per-source state lines, shared by the
+    registration and check cards: every
+    source's state declared by name."""
+    lines = []
+    for name in ("Sourcegraph", "GitHub"):
+        st = sources[name]
+        if st["state"] == "ok":
+            lines.append(
+                f"  • {name}: أجاب ✓ — "
+                f"{st['answered']}/"
+                f"{len(_GHR_KEYWORDS)} "
+                f"استعلامات، "
+                f"{st['entries']} إدخالاً "
+                "على شكل سرّ في هذه الجولة")
+        elif st["state"] == "unconfigured":
+            lines.append(
+                f"  • {name}: غير مهيّأة — "
+                "تحتاج GITHUB_TOKEN يضيفه "
+                "المالك بيده في بيئة الخدمة "
+                "(Render)، ولا يُستعاض عنه "
+                "بأي رمز آخر")
+        else:
+            lines.append(
+                f"  • {name}: تعذّر الوصول ✖ "
+                "في كل استعلامات هذه الجولة "
+                "— تُعلَن حالته باسمه ولا "
+                "تُخفى")
+    return lines
+
+
+def _ghr_entry_lines(entries, cap):
+    """New-entry lines (repo/path/line +
+    masked preview + the secret-shaped
+    flag), the list capped with the
+    overflow counted."""
+    lines = []
+    shown = 0
+    current = None
+    for entry in entries:
+        if shown >= cap:
+            break
+        if entry["repo"] != current:
+            current = entry["repo"]
+            lines.append(f"\n  📦 {current}")
+        where = f"    • {entry['path']}"
+        if entry["line"]:
+            where += f" — السطر {entry['line']}"
+        where += (" [" + " + ".join(
+            entry["sources"]) + "]")
+        lines.append(where)
+        lines.append(
+            f"      {entry['preview']}")
+        lines.append(
+            "      ⚠️ سطر على شكل سرّ — "
+            "القيمة مقنّعة")
+        shown += 1
+    extra = len(entries) - shown
+    if extra > 0:
+        lines.append(
+            f"\n  …و{extra} إدخالاً جديداً "
+            f"آخر فوق حدّ العرض ({cap}) — "
+            "محفوظة في خط الأساس وستُقارَن "
+            "بها الجولات القادمة.")
+    return lines
+
+
+def ghradar_register_card(user_id, text,
+                          sg_fetch=None,
+                          gh_fetch=None,
+                          github_token=None,
+                          now=None):
+    """Validate, bound, register, and run
+    the baseline census immediately. A
+    round where every source fails still
+    registers the org — WITHOUT a baseline,
+    declared as such — and the baseline is
+    built at the first successful round,
+    never faked here."""
+    now = time.time() if now is None else now
+    try:
+        org = _ghr_org(text)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    if ghradar_get_org(user_id, org):
+        return (f"📡 منظمة «{org}» مسجّلة في "
+                "رادار أسرار GitHub أصلاً. "
+                "قائمتك في /ghlist، ولفحص "
+                "فوري: /ghcheck.")
+    mine = ghradar_orgs_for(user_id)
+    if len(mine) >= _GHR_MAX_ORGS:
+        return (f"❌ بلغت حدّ الرادار "
+                f"({_GHR_MAX_ORGS} منظمات). "
+                "قائمتك في /ghlist — أزل منظمة "
+                "بـ /ghremove أولاً إن أردت "
+                "التبديل.")
+    with db() as c:
+        c.execute(
+            "INSERT INTO gh_radar_orgs"
+            " (user_id, org, created_ts,"
+            " last_check_ts, has_baseline)"
+            " VALUES (?,?,?,?,?)",
+            (user_id, org, now, None, 0))
+    row = ghradar_get_org(user_id, org)
+    res = ghradar_run_check(
+        user_id, row, sg_fetch=sg_fetch,
+        gh_fetch=gh_fetch,
+        github_token=github_token, now=now)
+    lines = [f"📡 سُجّلت منظمة «{org}» في "
+             "رادار أسرار GitHub.",
+             "  المصادر (استعلام واحد لكل "
+             "كلمة مفتاحية منشورة):"]
+    lines.extend(_ghr_source_lines(
+        res["sources"]))
+    if not res["ok"]:
+        lines.append(
+            "\n❌ فشلت جولة الأساس كلها — "
+            "المنظمة مسجّلة لكن بلا خط أساس "
+            "بعد؛ ستُعاد المحاولة في الجولة "
+            "الدورية التالية، أو فوراً بـ "
+            "/ghcheck. لا تعداد ولا تخمين.")
+    else:
+        repos = {e["repo"] for e in
+                 ghradar_entries_for(
+                     user_id, org)}
+        lines.append(
+            f"\nخط الأساس: {res['total']} "
+            f"إدخالاً على شكل سرّ في "
+            f"{len(repos)} مستودعاً — هذه "
+            "لقطة أساس: لا «جديد» قبلها، وكل "
+            "جولة لاحقة تُقارن بها.")
+        if not res["complete"]:
+            lines.append(
+                "⚠️ جولة الأساس غير مكتملة "
+                "(تعذّر بعض الاستعلامات) — "
+                "خط الأساس بُني مما أجاب، "
+                "وحساب الاختفاءات يبدأ من "
+                "أول جولة مكتملة.")
+    lines.append(
+        "الفحص التلقائي يجري عند نشاط "
+        f"الخدمة كل {int(_GHR_INTERVAL_H)} "
+        "ساعة تقريباً؛ والفحص اليدوي بـ "
+        "/ghcheck فوري دائماً. وأي إدخال "
+        "جديد فعلاً تجده جولة تلقائية "
+        "يصلك تنبيهاً هنا — الصمت يعني لا "
+        "جديد.")
+    lines.append(_GHR_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def ghradar_check_card(user_id, name,
+                       sg_fetch=None, gh_fetch=None,
+                       github_token=None, now=None):
+    """The /ghcheck card for ONE of the
+    caller's orgs: a fresh census round —
+    new entries first (masked previews),
+    then the disappeared count or the
+    incomplete-round declaration, then the
+    per-source states. A failed round is
+    declared and changes nothing."""
+    row = ghradar_get_org(user_id, name)
+    if not row:
+        return (f"❌ «{(name or '').strip()}» "
+                "ليست من منظماتك. قائمتك في "
+                "/ghlist.")
+    now = time.time() if now is None else now
+    res = ghradar_run_check(
+        user_id, row, sg_fetch=sg_fetch,
+        gh_fetch=gh_fetch,
+        github_token=github_token, now=now)
+    lines = [f"📡 فحص رادار أسرار GitHub — "
+             f"منظمة «{row['org']}»",
+             "  المصادر:"]
+    lines.extend(_ghr_source_lines(
+        res["sources"]))
+    if not res["ok"]:
+        lines.append(
+            "\n❌ فشلت جولة الفحص كلها — لم "
+            "يتغيّر خط الأساس، وستُعاد "
+            "المحاولة في الجولة الدورية "
+            "التالية.")
+    elif res["built_baseline"]:
+        lines.append(
+            f"\nبُني خط الأساس الآن: "
+            f"{res['total']} إدخالاً على "
+            "شكل سرّ — إدخالات أساس لا "
+            "«جديد».")
+    elif res["new"]:
+        lines.append(
+            f"\n🆕 أسطر جديدة على شكل "
+            f"أسرار ({len(res['new'])}):")
+        lines.extend(_ghr_entry_lines(
+            res["new"], _GHR_ALERT_CAP))
+    else:
+        lines.append(
+            "\nلا جديد — لا أسطر جديدة على "
+            "شكل أسرار منذ آخر جولة.")
+    if res["ok"] and not res["built_baseline"]:
+        if res["gone"] is None:
+            lines.append(
+                "⚠️ جولة غير مكتملة (تعذّر "
+                "بعض الاستعلامات) — لم تُحسب "
+                "الاختفاءات هذه الجولة.")
+        elif res["gone"]:
+            lines.append(
+                f"➖ اختفى {res['gone']} "
+                "إدخالاً من خط الأساس (حُذف "
+                "من الكود العام أو تغيّر "
+                "سطره) — يُعدّ ولا يُنبَّه؛ "
+                "قد يكون إصلاحاً، وقد خرج "
+                "من خط الأساس فعودته خبر "
+                "جديد.")
+    lines.append(_GHR_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def ghradar_alert_card(org, new_entries):
+    """The lazy-tick alert: genuinely new
+    secret-shaped entries only, masked
+    previews, the detail list capped with
+    the overflow counted."""
+    lines = [f"📡 تنبيه رادار أسرار GitHub "
+             f"— منظمة «{org}»",
+             f"أسطر جديدة على شكل أسرار "
+             f"({len(new_entries)}):"]
+    lines.extend(_ghr_entry_lines(
+        new_entries, _GHR_ALERT_CAP))
+    lines.append("\n" + _GHR_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def ghradar_list_card(user_id, now=None):
+    """The /ghlist card: the caller's orgs
+    with their baseline state, stored
+    entry counts and last check — all
+    from storage, no network."""
+    now = time.time() if now is None else now
+    mine = ghradar_orgs_for(user_id)
+    lines = ["📡 رادار أسرار GitHub — "
+             "منظماتك"]
+    if not mine:
+        lines.append("لا منظمات مسجّلة بعد. "
+                     "سجّل أول منظمة بـ "
+                     "/ghradar.")
+        return "\n".join(lines)
+    for o in mine:
+        entries = ghradar_entries_for(
+            user_id, o["org"])
+        repos = {e["repo"] for e in entries}
+        lines.append(
+            f"\n• منظمة «{o['org']}» — آخر "
+            f"فحص: "
+            f"{_watch_fmt_ts(o['last_check_ts'])}")
+        if o["has_baseline"]:
+            lines.append(
+                f"  خط الأساس: {len(entries)} "
+                f"إدخالاً على شكل سرّ في "
+                f"{len(repos)} مستودعاً.")
+        else:
+            lines.append(
+                "  بلا خط أساس بعد — ستُبنى "
+                "عند أول جولة ناجحة (أعد "
+                "المحاولة فوراً بـ /ghcheck).")
+    lines.append(
+        "\nالفحص التلقائي يجري عند نشاط "
+        "الخدمة؛ والفحص اليدوي بـ /ghcheck "
+        "فوري دائماً.")
+    lines.append("لإزالة منظمة: /ghremove "
+                 "ثم أرسل اسمها.")
+    lines.append(_GHR_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def ghradar_remove(user_id, name):
+    """Delete one of the caller's own orgs
+    with its baseline entries. Another
+    user's org of the same name is
+    untouched — every delete is keyed by
+    user_id."""
+    row = ghradar_get_org(user_id, name)
+    if not row:
+        return False
+    with db() as c:
+        c.execute(
+            "DELETE FROM gh_radar_entries"
+            " WHERE user_id=? AND org=?",
+            (user_id, row["org"]))
+        c.execute(
+            "DELETE FROM gh_radar_orgs WHERE"
+            " user_id=? AND org=?",
+            (user_id, row["org"]))
+    return True
+
+
+def ghradar_due(now=None):
+    """(user_id, org) pairs whose last
+    check (or registration, when never
+    checked) is older than the radar
+    interval."""
+    now = time.time() if now is None else now
+    due = []
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, org, created_ts,"
+            " last_check_ts FROM gh_radar_orgs"
+        ).fetchall()
+    for r in rows:
+        base = r["last_check_ts"]
+        if base is None:
+            base = r["created_ts"]
+        if now - float(base) >= \
+                _GHR_INTERVAL_H * 3600:
+            due.append((r["user_id"], r["org"]))
+    return due
+
+
+def ghradar_run_due(due, sg_fetch=None,
+                    gh_fetch=None,
+                    github_token=None, now=None,
+                    notify=None):
+    """Run due radar rounds; alert each
+    owner on GENUINELY NEW ENTRIES ONLY
+    (silence means no news, exactly as the
+    registration card promised — baselines
+    built, failed rounds and disappearances
+    stay silent here and surface in
+    /ghlist and /ghcheck). Returns
+    {(user_id, org): result}."""
+    notify = notify or send
+    results = {}
+    for user_id, org in due:
+        row = ghradar_get_org(user_id, org)
+        if not row:
+            continue
+        try:
+            res = ghradar_run_check(
+                user_id, row, sg_fetch=sg_fetch,
+                gh_fetch=gh_fetch,
+                github_token=github_token,
+                now=now)
+        except Exception as exc:
+            print(f"ghradar check failed for "
+                  f"{org}: {exc}")
+            continue
+        results[(user_id, org)] = res
+        if res["ok"] and res["new"]:
+            try:
+                notify(user_id,
+                       ghradar_alert_card(
+                           org, res["new"]))
+            except Exception:
+                pass
+    return results
+
+
+_GHR_LAZY_LOCK = threading.Lock()
+_GHR_LAZY_RUNNING = {"on": False}
+
+
+def ghradar_lazy_tick(now=None):
+    """The GitHub secrets radar's lazy
+    scheduler — same honesty as the other
+    radars: if any org is due and no lazy
+    run is in flight, run the due rounds in
+    a background daemon thread. Cheap no-op
+    otherwise. Called on boot and on handled
+    updates, alongside certwatch_lazy_tick."""
+    try:
+        due = ghradar_due(now)
+    except Exception:
+        return False
+    if not due:
+        return False
+    with _GHR_LAZY_LOCK:
+        if _GHR_LAZY_RUNNING["on"]:
+            return False
+        _GHR_LAZY_RUNNING["on"] = True
+
+    def _run():
+        try:
+            ghradar_run_due(due, now=now)
+        finally:
+            with _GHR_LAZY_LOCK:
+                _GHR_LAZY_RUNNING["on"] = False
+
+    threading.Thread(target=_run,
+                     daemon=True).start()
+    return True
+
 # ---------------------------------------------------------------- v12.70
 # «أرشيف الروابط وأشباحه» (bot v12.70):
 # stage T2 of the students' 100-tool table
@@ -42226,6 +43149,66 @@ def handle_message(msg):
                 "step": "cert_await_registration"}
             send(chat_id, CERTWATCH_PROMPT)
         return
+    if text.startswith("/ghlist"):
+        send(chat_id, ghradar_list_card(
+            user.get("id")), MAIN_KB)
+        return
+    if text.startswith("/ghcheck"):
+        arg = text[len("/ghcheck"):].strip()
+        if arg:
+            send(chat_id, "📡 جارٍ إعادة تعداد "
+                          "كود المنظمة ومقارنته "
+                          "بخط أساسها…")
+            try:
+                card = ghradar_check_card(
+                    user.get("id"), arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال الفحص: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "ghcheck_await_org"}
+            send(chat_id, GHCHECK_PROMPT)
+        return
+    if text.startswith("/ghremove"):
+        arg = text[len("/ghremove"):].strip()
+        if arg:
+            row = ghradar_get_org(
+                user.get("id"), arg)
+            if row and ghradar_remove(
+                    user.get("id"), row["org"]):
+                send(chat_id,
+                     f"📡 أُزيلت منظمة "
+                     f"«{row['org']}» من رادار "
+                     "أسرار GitHub، مع خط "
+                     "أساسها وإدخالاتها "
+                     "المحفوظة.", MAIN_KB)
+            else:
+                send(chat_id,
+                     f"❌ «{arg}» ليست من "
+                     "منظماتك.", MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "ghremove_await_org"}
+            send(chat_id, GHREMOVE_PROMPT)
+        return
+    if text.startswith("/ghradar"):
+        arg = text[len("/ghradar"):].strip()
+        if arg:
+            send(chat_id, "📡 جارٍ تسجيل "
+                          "المنظمة وتعداد أساس "
+                          "كودها العام…")
+            try:
+                card = ghradar_register_card(
+                    user.get("id"), arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال التسجيل: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "ghradar_await_org"}
+            send(chat_id, GHRADAR_PROMPT)
+        return
     if text.startswith("/fleetlist"):
         send(chat_id, fleet_list_card(
             user.get("id")), MAIN_KB)
@@ -44031,6 +45014,49 @@ def handle_message(msg):
                  "مراقباتك.", MAIN_KB)
         return
     if state and state["step"] == \
+            "ghradar_await_org":
+        STATE.pop(chat_id, None)
+        send(chat_id, "📡 جارٍ تسجيل المنظمة "
+                      "وتعداد أساس كودها "
+                      "العام…")
+        try:
+            card = ghradar_register_card(
+                user.get("id"), text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التسجيل: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "ghcheck_await_org":
+        STATE.pop(chat_id, None)
+        send(chat_id, "📡 جارٍ إعادة تعداد "
+                      "كود المنظمة ومقارنته "
+                      "بخط أساسها…")
+        try:
+            card = ghradar_check_card(
+                user.get("id"), text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "ghremove_await_org":
+        STATE.pop(chat_id, None)
+        row = ghradar_get_org(
+            user.get("id"), text)
+        if row and ghradar_remove(
+                user.get("id"), row["org"]):
+            send(chat_id,
+                 f"📡 أُزيلت منظمة "
+                 f"«{row['org']}» من رادار "
+                 "أسرار GitHub، مع خط أساسها "
+                 "وإدخالاتها المحفوظة.", MAIN_KB)
+        else:
+            send(chat_id,
+                 f"❌ «{text.strip()}» ليست "
+                 "من منظماتك.", MAIN_KB)
+        return
+    if state and state["step"] == \
             "fleet_await_registration":
         STATE.pop(chat_id, None)
         send(chat_id, "💓 جارٍ تسجيل الأسطول "
@@ -45053,6 +46079,10 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "cert_await_registration"}
         send(chat_id, CERTWATCH_PROMPT)
+    elif data == "ghradar_card":
+        STATE[chat_id] = {
+            "step": "ghradar_await_org"}
+        send(chat_id, GHRADAR_PROMPT)
     elif data == "reportqa_card":
         STATE[chat_id] = {
             "step": "reportqa_await_program"}
@@ -45658,6 +46688,7 @@ def process_update(update):
     techwatch_lazy_tick()
     fleet_lazy_tick()
     certwatch_lazy_tick()
+    ghradar_lazy_tick()
     if "message" in update:
         handle_message(update["message"])
     elif "callback_query" in update:
@@ -45744,6 +46775,7 @@ def main():
     techwatch_lazy_tick()
     fleet_lazy_tick()
     certwatch_lazy_tick()
+    ghradar_lazy_tick()
     if not TOKEN and not HELPER:
         raise SystemExit("Set TELEGRAM_BOT_TOKEN or TELEGRAM_API_HELPER (see .env.example)")
     if not ADMIN_ID:
