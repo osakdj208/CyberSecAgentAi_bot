@@ -578,7 +578,7 @@ class TestHandlers(unittest.TestCase):
 
     def test_version_catalog_keyboard(self):
         self.assertEqual(bot.BOT_VERSION,
-                         "v12.81")
+                         "v12.82")
         self.assertIn("(65) زاحف السطح العلني",
                       bot.CATALOG_NOTE)
         flat = str(bot.MAIN_KB)
