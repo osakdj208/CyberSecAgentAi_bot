@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.69"
+BOT_VERSION = "v12.70"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -921,6 +921,41 @@ CATALOG_NOTE = (
     "المصادر. قياس سلبي خالص: خوادم الهدف "
     "لا تُمسّ إطلاقاً، وبطاقة فورية لا "
     "يُخزَّن منها شيء. "
+    "(64) أرشيف الروابط وأشباحه — "
+    "لأي نطاق: تعداد كل روابطه التي "
+    "تتذكّرها فهارس الأرشيف العامة "
+    "(Wayback Machine عبر CDX وCommon "
+    "Crawl عبر فهرسه — مصدران قِيسا "
+    "فعلياً قبل التوصيل) من بيانات "
+    "الفهرس الوصفية فقط (الرابط وتاريخ "
+    "الأرشفة والحالة المسجّلة ونوع "
+    "المحتوى) — البوت لا يجلب محتوى أي "
+    "صفحة مؤرشفة أبداً. الدمج بالسلسلة "
+    "الحرفية للرابط وبشرط انتماء المضيف "
+    "للنطاق، ولكل رابط أقدم وأحدث تاريخ "
+    "أرشفة وأحدث حالة مسجّلة تُبنى "
+    "عليها إحصائية الحالات، وتصنيف "
+    "بالامتداد بجدول معلن، وتعداد "
+    "أسماء بارامترات فقط (القيم لا "
+    "تُقرأ أبداً)، وسقف 5000 صف لكل "
+    "مصدر يُعلَن بلوغه كما هو. "
+    "الأشباح: روابط يطابق مسارها عائلة "
+    "توقيعات حساسة معلنة (‎.env و‎.git "
+    "ونُسخ احتياطية وملفات إعدادات "
+    "ومسارات إدارية — بلا تخمينات "
+    "قريبة) تُعرض بزر خاص بتاريخ "
+    "أرشفتها وحالتها المسجّلة — "
+    "ووجودها في الفهرس يثبت أنها كانت "
+    "علنية في تاريخ أرشفتها لا أنها "
+    "موجودة الآن. وفهارس ينشرها الموقع "
+    "نفسه (sitemap.xml بمستوى فهرس "
+    "واحد حتى 5 خرائط فرعية، "
+    "وrobots.txt ومسارات Disallow "
+    "فيه) تُجلب وتُسمّى باسمه. فشل أي "
+    "مصدر يُسمّى ولا يوقف الباقي، "
+    "وفشل فهرسي الأرشيف معاً بطاقة "
+    "فشل صادقة. بطاقة فورية لا يُخزَّن "
+    "منها شيء. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2546,6 +2581,7 @@ MAIN_KB = kb([
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
     [("🔎 معدّاد النطاقات الفرعية", "subs_card")],
+    [("🗄️ أرشيف الروابط", "archurls_card")],
     [("📚 مكتبة الأنماط", "plib_card")],
     [("🤝 درع المجتمع", "shield_card")],
     [("🏆 لوحة الشرف", "leaderboard_card")],
@@ -29429,6 +29465,918 @@ def techwatch_lazy_tick(now=None):
 
 
 
+# ---------------------------------------------------------------- v12.70
+# «أرشيف الروابط وأشباحه» (bot v12.70):
+# stage T2 of the students' 100-tool table
+# queue — the gau/waybackurls capability
+# rebuilt on archive INDEX metadata only. For
+# any domain: a census of every URL the public
+# web archives remember for it, the «ghosts»
+# (historically archived sensitive paths)
+# hiding inside that census, and the indexes
+# the site publishes itself. This is the
+# discovery-without-brute-force answer to the
+# wordlist fuzzers: nothing is guessed and
+# nothing is probed — every URL in the card
+# was published by an archive index or by the
+# site itself.
+# Doctrine (printed on every card): INDEX
+# METADATA ONLY. This tool NEVER downloads an
+# archived capture (no web.archive.org/web/…
+# fetch of any kind) — it reads index rows
+# (URL + archive timestamp + recorded status
+# + MIME) and stops there. The older «تسرّب
+# الأرشيف» tool is a different instrument with
+# its own rules; this census fetches no
+# content at all, neither from the archives
+# nor from the target — its only target
+# contact is Leg C, the sitemap and robots
+# files the site publishes itself.
+# Measured sources (2026-12-07, from this
+# egress — only what answered is wired):
+#   * Wayback CDX — web.archive.org/cdx/
+#     search/cdx?url=<d>/*&output=json&fl=
+#     original,timestamp,statuscode,mimetype
+#     &collapse=urlkey&limit=5000. DECISIVE
+#     measured fact: the transport decides,
+#     not the parameters. Through the bot's
+#     short-UA fetchers (_bot_get_text) the
+#     exact spec-shaped query drew the egress
+#     proxy's 504 at its ~60s ceiling again
+#     and again (one 52.7s success in many
+#     attempts); the SAME parameters through
+#     the older archive tool's transport
+#     (_archive_cdx_query: full browser UA +
+#     Accept: application/json + urlencoded
+#     query) answered 200 with the full
+#     5001-line body in ~19s, repeatedly.
+#     The archive services throttle the short
+#     UA into the slow path. This stage
+#     therefore fetches through its own
+#     browser-UA getters (_arch_get_text /
+#     _arch_get_json — the _archive_cdx_query
+#     discipline), and the timeout is 75s
+#     with a timeout still a named source
+#     failure, never a silent empty census.
+#   * Common Crawl — index.commoncrawl.org/
+#     collinfo.json (latest collection
+#     CC-MAIN-2026-47 at measurement time;
+#     the id is resolved from collinfo at
+#     fetch time, never hard-coded) and the
+#     collection index answered 200 with
+#     JSON-lines rows in seconds through the
+#     browser-UA transport; through the
+#     short-UA fetcher the same index was
+#     flaky (empty reply, then a 504, then a
+#     success) — same throttling, milder.
+#     Both legs carry ONE retry after a 3s
+#     pause. Final measured status of the CC
+#     index from THIS egress: intermittent —
+#     it returned its full 278-row answer
+#     repeatedly early in the session (the
+#     parser is proven against the real
+#     response), then drifted over the
+#     gateway's patience and was cut
+#     consistently (~10s 504s, collinfo still
+#     answering instantly). That is an
+#     egress/index latency condition, not a
+#     code path: when it fails, the card
+#     names the source and the Wayback leg
+#     carries the census — the designed
+#     behaviour for every source in this
+#     tool.
+# Published rules:
+#   * Rows are bounded at 5000 per source;
+#     when a source's rows reach the cap the
+#     card declares «بلغ سقف الصفوف — قد يوجد
+#     المزيد» (the true total is unknowable
+#     from here and is never dressed up).
+#   * URLs merge by their literal string; a
+#     URL counts only when its host is the
+#     queried domain or a subdomain of it.
+#     Per URL the census keeps the earliest
+#     and the latest archive timestamps
+#     across sources, plus the LATEST
+#     capture's recorded status and MIME —
+#     the status mix is computed on those
+#     latest statuses.
+#   * Extension classes (published table,
+#     checked in this order): archive
+#     extensions (zip/tar.gz/sql/bak/old/
+#     swp/…) -> «أرشيفات ونسخ»; js/mjs ->
+#     «سكربتات JS»; json -> «واجهات وبيانات
+#     JSON»; static extensions (css/images/
+#     fonts/media/pdf/txt) -> «ملفات ثابتة»;
+#     then a JSON MIME type on an unclassed
+#     extension -> JSON; then page extensions
+#     (empty/html/htm/php/asp/aspx/jsp/…) ->
+#     «صفحات»; anything else -> «أخرى».
+#   * Parameter census: query-parameter
+#     NAMES only (values are never read into
+#     the card), counted once per URL, top
+#     15 by frequency, ties alphabetical.
+#   * Ghosts: a census URL is a «شبح
+#     أرشيفي» when its path matches the
+#     published signature family, checked in
+#     this order: (1) the basename is «.env»
+#     or starts with «.env.»; (2) the path
+#     equals or ends with one of the
+#     /exposed family's published paths
+#     (_EXPOSED_PATHS — /.git/HEAD,
+#     wp-config.php.bak, web.config,
+#     Dockerfile, …); (3) a path segment is
+#     exactly «.git», «.svn», «.hg» or
+#     «.aws»; (4) the basename ends with a
+#     backup/archive extension (.sql/.zip/
+#     .tar.gz/.bak/.old/.swp/…); (5) an
+#     admin/internal token (admin,
+#     administrator, phpmyadmin, adminer,
+#     internal, backup, backups) appears as
+#     a DIRECTORY segment, or as the final
+#     segment when it carries no extension.
+#     Near-misses do NOT match:
+#     /administration/, /internal-combustion
+#     .html, /files/backup.html and
+#     /.environment/ are not ghosts
+#     (test-asserted). A ghost proves the URL
+#     was PUBLIC at its archive date — never
+#     that it exists now; the ghosts card
+#     says so verbatim.
+#   * Leg C fetches https://<d>/sitemap.xml
+#     (following ONE sitemap-index level, at
+#     most 5 child sitemaps) and https://<d>
+#     /robots.txt (Disallow paths only) —
+#     both labeled «فهارس نشرها الموقع
+#     نفسه»; each failure is declared by
+#     name.
+# Every source is independently failure-
+# tolerant: a failed source is named in-card
+# and never blocks the rest; if BOTH archive
+# indexes fail, the card is an honest
+# failure, never an empty census dressed as
+# fact.
+# Command note: /archive belongs to the
+# older archive-leaks tool (its own state
+# flow and prompt), so this census answers
+# to /archurls — «archurls» is not a prefix
+# collision with «/archive», and neither
+# tool shadows the other (the /satmap and
+# /twin precedents).
+# Instant cards — nothing is stored. When
+# ghosts exist they ride behind a «👻
+# الأشباح» inline button (the ghosts card
+# re-derives from the same public indexes —
+# nothing was kept), except when the domain
+# is too long for Telegram's 64-byte
+# callback budget, in which case the ghosts
+# card follows the census immediately as
+# its own message.
+
+_ARCH_ROW_CAP = 5000
+_ARCH_BODY_CAP = 16 * 1024 * 1024
+_ARCH_WAYBACK_TIMEOUT = 75
+_ARCH_CC_TIMEOUT = 30
+_ARCH_CC_COLLINFO_TIMEOUT = 20
+_ARCH_INDEX_TIMEOUT = 12
+_ARCH_TOP_PATHS_CAP = 30
+_ARCH_GHOSTS_CAP = 40
+_ARCH_PARAMS_CAP = 15
+_ARCH_EXCERPT_CAP = 20
+_ARCH_SITEMAP_CHILDREN_CAP = 5
+
+_ARCH_SOURCE_ORDER = ("wayback", "commoncrawl")
+_ARCH_SOURCE_LABELS = {
+    "wayback": "Wayback Machine (أرشيف الويب)",
+    "commoncrawl": "Common Crawl",
+}
+
+_ARCH_PAGE_LABEL = "صفحات"
+_ARCH_JSON_LABEL = "واجهات وبيانات JSON"
+_ARCH_EXT_GROUPS = (
+    ("أرشيفات ونسخ", frozenset((
+        "zip", "tar", "gz", "tgz", "bz2", "xz",
+        "7z", "rar", "sql", "bak", "old", "swp",
+        "swo", "save", "backup", "dump"))),
+    ("سكربتات JS", frozenset(("js", "mjs"))),
+    (_ARCH_JSON_LABEL, frozenset(("json",))),
+    ("ملفات ثابتة", frozenset((
+        "css", "png", "jpg", "jpeg", "gif",
+        "svg", "webp", "ico", "cur", "woff",
+        "woff2", "ttf", "otf", "eot", "mp3",
+        "mp4", "webm", "ogg", "pdf", "txt"))),
+    (_ARCH_PAGE_LABEL, frozenset((
+        "", "html", "htm", "shtml", "xhtml",
+        "php", "asp", "aspx", "jsp", "do",
+        "cfm"))),
+)
+_ARCH_CLASS_ORDER = tuple(
+    label for label, _exts in _ARCH_EXT_GROUPS) + (
+    "أخرى",)
+_ARCH_PAGE_EXTS = dict(_ARCH_EXT_GROUPS)[
+    _ARCH_PAGE_LABEL]
+
+_ARCH_GHOST_DIR_KINDS = {
+    ".git": "git_head", ".svn": "svn",
+    ".hg": "hg", ".aws": "aws_creds"}
+_ARCH_GHOST_EXT_KINDS = (
+    (".sql", "sql"),
+    (".tar.gz", "zip"), (".tgz", "zip"),
+    (".zip", "zip"), (".tar", "zip"),
+    (".gz", "zip"), (".bz2", "zip"),
+    (".xz", "zip"), (".7z", "zip"),
+    (".rar", "zip"), (".dump", "zip"),
+    (".bak", "bak"), (".old", "bak"),
+    (".swp", "bak"), (".swo", "bak"),
+    (".save", "bak"), (".backup", "bak"))
+_ARCH_GHOST_ADMIN_TOKENS = frozenset((
+    "admin", "administrator", "phpmyadmin",
+    "adminer", "internal", "backup", "backups"))
+_ARCH_GHOST_LABELS = dict(_EXPOSED_LABELS)
+_ARCH_GHOST_LABELS["internal_path"] = (
+    "مسار داخلي/إداري حساس")
+
+_ARCH_DOCTRINE_LINE = (
+    "🔒 تعداد من فهارس أرشيف عامة وبياناتها "
+    "الوصفية فقط — لم يُجلب محتوى أي صفحة "
+    "مؤرشفة، ولم يُخزَّن شيء من هذه البطاقة.")
+
+_ARCH_GHOST_DOCTRINE = (
+    "وجود الرابط في فهرس أرشيف عام بمسار يطابق "
+    "عائلة التوقيعات الحساسة المعلنة يثبت أنه "
+    "كان علنياً في تاريخ أرشفته — لا يثبت أنه "
+    "موجود الآن. البوت لا يجلب محتوى الأرشيف "
+    "أبداً؛ هذه بيانات وصفية من الفهرس فقط.")
+
+ARCHURLS_PROMPT = (
+    "🗄️ أرشيف الروابط: أرسل اسم النطاق (مثال: "
+    "example.com) — أجمع كل روابطه التي "
+    "تتذكّرها فهارس الأرشيف العامة (Wayback "
+    "Machine وCommon Crawl) من بيانات الفهرس "
+    "الوصفية فقط دون جلب أي محتوى مؤرشف، مع "
+    "أشباحه الأرشيفية وفهارسه التي نشرها "
+    "بنفسه.")
+
+
+def _arch_url_host(url):
+    try:
+        host = urllib.parse.urlsplit(url).hostname
+    except Exception:
+        return None
+    if not host:
+        return None
+    return host.lower().rstrip(".")
+
+
+def _arch_url_path(url):
+    try:
+        return urllib.parse.urlsplit(url).path or "/"
+    except Exception:
+        return "/"
+
+
+def _arch_url_ext(url):
+    base = _arch_url_path(url).rsplit("/", 1)[-1]
+    base = base.lower()
+    if "." not in base:
+        return ""
+    return base.rsplit(".", 1)[-1]
+
+
+def _arch_classify_url(url, mime):
+    """The published extension-class table (see
+    the section header): archive/JS/JSON/static
+    groups by extension first, then a JSON
+    MIME rescue, then the page group, then
+    «أخرى»."""
+    ext = _arch_url_ext(url)
+    for label, exts in _ARCH_EXT_GROUPS:
+        if label == _ARCH_PAGE_LABEL:
+            continue
+        if ext in exts:
+            return label
+    if (mime or "").lower().split(";")[0].strip() \
+            == "application/json":
+        return _ARCH_JSON_LABEL
+    if ext in _ARCH_PAGE_EXTS:
+        return _ARCH_PAGE_LABEL
+    return "أخرى"
+
+
+def _arch_ghost_kind(url):
+    """The published ghost signature family
+    (see the section header) -> a kind key
+    into _ARCH_GHOST_LABELS, or None."""
+    low = _arch_url_path(url).lower()
+    segments = [s for s in low.split("/") if s]
+    if not segments:
+        return None
+    base = segments[-1]
+    if base == ".env" or base.startswith(".env."):
+        return "env"
+    for entry, kind in _EXPOSED_PATHS:
+        known = entry.lower()
+        if low == known or low.endswith(known):
+            return kind
+    for seg in segments:
+        kind = _ARCH_GHOST_DIR_KINDS.get(seg)
+        if kind:
+            return kind
+    for ext, kind in _ARCH_GHOST_EXT_KINDS:
+        if base.endswith(ext):
+            return kind
+    last = len(segments) - 1
+    for i, seg in enumerate(segments):
+        if seg in _ARCH_GHOST_ADMIN_TOKENS and (
+                i < last or "." not in seg):
+            return "internal_path"
+    return None
+
+
+def _arch_url_params(url):
+    """Distinct query-parameter NAMES of one
+    URL (values are never read anywhere)."""
+    try:
+        query = urllib.parse.urlsplit(url).query
+    except Exception:
+        return []
+    if not query:
+        return []
+    try:
+        pairs = urllib.parse.parse_qsl(
+            query, keep_blank_values=True)
+    except Exception:
+        return []
+    return sorted({name for name, _v in pairs
+                   if name})
+
+
+def _arch_get_text(url, timeout=12,
+                   cap=524288):
+    """Browser-UA text fetch — the transport
+    the archive services actually answer (see
+    the section header's measured note; the
+    _archive_cdx_query discipline)."""
+    req = urllib.request.Request(
+        url, headers={"User-Agent": _BROWSER_UA,
+                      "Accept": "*/*"})
+    with urllib.request.urlopen(
+            req, timeout=timeout) as resp:
+        return resp.read(cap).decode(
+            "utf-8", "replace")
+
+
+def _arch_get_json(url, timeout=12):
+    req = urllib.request.Request(
+        url, headers={"User-Agent": _BROWSER_UA,
+                      "Accept": "application/json"})
+    with urllib.request.urlopen(
+            req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode(
+            "utf-8", "replace"))
+
+
+def _arch_fetch_wayback(domain, get_text=None):
+    """(rows, truncated) from the Wayback CDX
+    index, or None when the index failed.
+    Rows are {url, ts, status, mime} dicts —
+    index metadata only; no capture is ever
+    fetched. ONE retry on failure: the index
+    answers slowly enough that this egress's
+    gateway sometimes cuts the first attempt
+    (measured — see the section header)."""
+    for attempt in range(2):
+        result = _arch_fetch_wayback_once(
+            domain, get_text)
+        if result is not None:
+            return result
+        if attempt == 0:
+            time.sleep(3)
+    return None
+
+
+def _arch_fetch_wayback_once(domain,
+                             get_text=None):
+    getter = get_text or _arch_get_text
+    query = _ARCHIVE_CDX_URL + "?" + \
+        urllib.parse.urlencode({
+            "url": domain + "/*",
+            "output": "json",
+            "fl": "original,timestamp,statuscode,"
+                  "mimetype",
+            "collapse": "urlkey",
+            "limit": str(_ARCH_ROW_CAP)})
+    try:
+        text = getter(query,
+                      timeout=_ARCH_WAYBACK_TIMEOUT,
+                      cap=_ARCH_BODY_CAP)
+    except Exception:
+        return None
+    try:
+        data = json.loads(text)
+    except Exception:
+        return None
+    if not isinstance(data, list):
+        return None
+    rows = []
+    for item in data:
+        if not isinstance(item, list) or \
+                len(item) < 4:
+            continue
+        original = str(item[0] or "")
+        if not original or original == "original":
+            continue
+        rows.append({
+            "url": original,
+            "ts": str(item[1] or ""),
+            "status": str(item[2] or ""),
+            "mime": str(item[3] or "")})
+    return rows, len(rows) >= _ARCH_ROW_CAP
+
+
+def _arch_fetch_commoncrawl(domain, get_text=None,
+                            get_json=None):
+    """(rows, truncated) from the latest Common
+    Crawl collection index (resolved from
+    collinfo.json at fetch time), or None when
+    either step failed. Index metadata only.
+    ONE retry on failure, like the Wayback
+    leg (measured gateway cuts)."""
+    for attempt in range(2):
+        result = _arch_fetch_commoncrawl_once(
+            domain, get_text, get_json)
+        if result is not None:
+            return result
+        if attempt == 0:
+            time.sleep(3)
+    return None
+
+
+def _arch_fetch_commoncrawl_once(
+        domain, get_text=None, get_json=None):
+    text_getter = get_text or _arch_get_text
+    json_getter = get_json or _arch_get_json
+    try:
+        coll = json_getter(
+            "https://index.commoncrawl.org/"
+            "collinfo.json",
+            timeout=_ARCH_CC_COLLINFO_TIMEOUT)
+    except Exception:
+        return None
+    cid = None
+    if isinstance(coll, list):
+        for item in coll:
+            if isinstance(item, dict) and \
+                    item.get("id"):
+                cid = str(item["id"])
+                break
+    if not cid:
+        return None
+    query = (f"https://index.commoncrawl.org/"
+             f"{cid}-index?url=*.{domain}"
+             "&output=json")
+    try:
+        text = text_getter(
+            query, timeout=_ARCH_CC_TIMEOUT,
+            cap=_ARCH_BODY_CAP)
+    except Exception:
+        return None
+    rows = []
+    truncated = len(text) >= _ARCH_BODY_CAP
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except Exception:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        url = str(obj.get("url") or "")
+        if not url:
+            continue
+        rows.append({
+            "url": url,
+            "ts": str(obj.get("timestamp") or ""),
+            "status": str(obj.get("status") or ""),
+            "mime": str(obj.get("mime") or "")})
+        if len(rows) >= _ARCH_ROW_CAP:
+            truncated = True
+            break
+    return rows, truncated
+
+
+def _arch_fetch_indexes(domain, get_text=None):
+    """Leg C — the indexes the site publishes
+    itself: sitemap.xml (one sitemap-index
+    level, at most _ARCH_SITEMAP_CHILDREN_CAP
+    children) and robots.txt Disallow paths.
+    Each leg declares its own failure."""
+    getter = get_text or _bot_get_text
+    sitemap = {"ok": False, "count": 0, "urls": [],
+               "children_found": 0,
+               "children_fetched": 0}
+    text = None
+    try:
+        text = getter(
+            f"https://{domain}/sitemap.xml",
+            timeout=_ARCH_INDEX_TIMEOUT,
+            cap=4 * 1024 * 1024)
+    except Exception:
+        text = None
+    if text is not None:
+        locs = re.findall(r"<loc>\s*([^<\s]+)",
+                          text)
+        if "<sitemapindex" in text.lower():
+            children = locs[
+                :_ARCH_SITEMAP_CHILDREN_CAP]
+            sitemap["children_found"] = len(locs)
+            pages = []
+            for child in children:
+                try:
+                    ctext = getter(
+                        child,
+                        timeout=_ARCH_INDEX_TIMEOUT,
+                        cap=4 * 1024 * 1024)
+                except Exception:
+                    continue
+                if ctext:
+                    sitemap["children_fetched"] += 1
+                    pages.extend(re.findall(
+                        r"<loc>\s*([^<\s]+)", ctext))
+            locs = pages
+        sitemap["ok"] = True
+        sitemap["count"] = len(locs)
+        sitemap["urls"] = locs[:_ARCH_EXCERPT_CAP]
+    robots = {"ok": False, "count": 0, "paths": []}
+    rtext = None
+    try:
+        rtext = getter(
+            f"https://{domain}/robots.txt",
+            timeout=_ARCH_INDEX_TIMEOUT,
+            cap=256 * 1024)
+    except Exception:
+        rtext = None
+    if rtext is not None:
+        paths = []
+        for line in rtext.splitlines():
+            stripped = line.strip()
+            if stripped.lower().startswith(
+                    "disallow:"):
+                value = stripped.split(
+                    ":", 1)[1].strip()
+                if value:
+                    paths.append(value)
+        robots = {"ok": True, "count": len(paths),
+                  "paths": paths[
+                      :_ARCH_EXCERPT_CAP]}
+    return {"sitemap": sitemap, "robots": robots}
+
+
+def arch_merge(domain, wayback, commoncrawl):
+    """Pure merge of the two sources' (rows,
+    truncated) results (None = that source
+    failed) into the census. Published rules:
+    literal-string dedupe, host must be the
+    domain or a subdomain, per URL the
+    earliest/latest timestamps and the LATEST
+    capture's status + MIME."""
+    results = {"wayback": wayback,
+               "commoncrawl": commoncrawl}
+    urls = {}
+    per_source = {}
+    failed = []
+    for key in _ARCH_SOURCE_ORDER:
+        label = _ARCH_SOURCE_LABELS[key]
+        res = results.get(key)
+        if res is None:
+            failed.append(key)
+            per_source[key] = {
+                "label": label, "failed": True,
+                "rows": 0, "unique": 0,
+                "truncated": False}
+            continue
+        rows, truncated = res
+        seen = set()
+        for row in rows:
+            url = row["url"]
+            host = _arch_url_host(url)
+            if host is None or (
+                    host != domain and
+                    not host.endswith("." + domain)):
+                continue
+            seen.add(url)
+            slot = urls.get(url)
+            if slot is None:
+                urls[url] = {
+                    "sources": {key},
+                    "first": row["ts"],
+                    "last": row["ts"],
+                    "status": row["status"],
+                    "mime": row["mime"]}
+                continue
+            slot["sources"].add(key)
+            ts = row["ts"]
+            if ts and (not slot["first"] or
+                       ts < slot["first"]):
+                slot["first"] = ts
+            if ts and ts >= slot["last"]:
+                slot["last"] = ts
+                slot["status"] = row["status"]
+                slot["mime"] = row["mime"]
+        per_source[key] = {
+            "label": label, "failed": False,
+            "rows": len(rows), "unique": len(seen),
+            "truncated": truncated}
+    return {"urls": urls, "per_source": per_source,
+            "failed": failed,
+            "ok_sources": len(_ARCH_SOURCE_ORDER)
+            - len(failed)}
+
+
+def _arch_census_stats(urls):
+    classes = {label: 0
+               for label in _ARCH_CLASS_ORDER}
+    status_mix = {"2xx": 0, "3xx": 0, "4xx": 0,
+                  "5xx": 0, "غير مسجّلة": 0}
+    params = {}
+    oldest = newest = None
+    ghosts = []
+    for url, slot in urls.items():
+        classes[_arch_classify_url(
+            url, slot["mime"])] += 1
+        head = (slot["status"] or "")[:1]
+        bucket = head + "xx" if head in "2345" \
+            else "غير مسجّلة"
+        status_mix[bucket] += 1
+        for name in _arch_url_params(url):
+            params[name] = params.get(name, 0) + 1
+        if slot["first"] and (
+                oldest is None or
+                slot["first"] < oldest):
+            oldest = slot["first"]
+        if slot["last"] and (
+                newest is None or
+                slot["last"] > newest):
+            newest = slot["last"]
+        kind = _arch_ghost_kind(url)
+        if kind:
+            ghosts.append((url, slot, kind))
+    ghosts.sort(key=lambda item: item[1]["last"],
+                reverse=True)
+    top_params = sorted(
+        params.items(),
+        key=lambda kv: (-kv[1], kv[0])
+    )[:_ARCH_PARAMS_CAP]
+    return {"classes": classes,
+            "status_mix": status_mix,
+            "params": top_params,
+            "oldest": oldest, "newest": newest,
+            "ghosts": ghosts}
+
+
+def archive_report(text, wayback_fetch=None,
+                   cc_fetch=None, indexes_fetch=None,
+                   text_fetch=None):
+    """The full /archurls computation for one
+    domain -> {"domain", "census", "ghosts",
+    "ghosts_count", "kb"}. Fetchers are
+    injectable for tests; the defaults hit the
+    measured public indexes."""
+    try:
+        domain = validate_host(text)
+    except ValueError as exc:
+        return {"domain": None,
+                "census": f"❌ {exc}",
+                "ghosts": None, "ghosts_count": 0,
+                "kb": None}
+    # Fetch order: the Common Crawl leg is
+    # the lighter, more fragile one from this
+    # egress (see the header's measured note),
+    # so it goes first, while the path is
+    # fresh; the CDX leg is robust either way.
+    crawl = (cc_fetch or
+             _arch_fetch_commoncrawl)(domain)
+    wayback = (wayback_fetch or
+               _arch_fetch_wayback)(domain)
+    merged = arch_merge(domain, wayback, crawl)
+    header = f"🗄️ أرشيف الروابط — {domain}"
+    if merged["ok_sources"] == 0:
+        lines = [header, "",
+                 "❌ تعذّر فهرسا الأرشيف العام "
+                 "الآن:"]
+        for key in _ARCH_SOURCE_ORDER:
+            lines.append(
+                f"  • {_ARCH_SOURCE_LABELS[key]}")
+        lines.append(
+            "لا تعداد صادقاً ممكناً — أعد "
+            "المحاولة لاحقاً، فغياب الجواب لا "
+            "يعني غياب الروابط المؤرشفة.")
+        lines.append("")
+        lines.append(_ARCH_DOCTRINE_LINE)
+        return {"domain": domain,
+                "census": "\n".join(lines),
+                "ghosts": None, "ghosts_count": 0,
+                "kb": None}
+    indexes = (indexes_fetch or
+               _arch_fetch_indexes)(
+        domain, text_fetch)
+    urls = merged["urls"]
+    total = len(urls)
+    stats = _arch_census_stats(urls)
+    lines = [header, ""]
+    lines.append(
+        f"📊 الإجمالي: {total} رابطاً فريداً "
+        f"من {merged['ok_sources']} من "
+        f"{len(_ARCH_SOURCE_ORDER)} فهارس "
+        "أرشيفية.")
+    lines.append("")
+    lines.append("📚 الفهارس:")
+    for key in _ARCH_SOURCE_ORDER:
+        info = merged["per_source"][key]
+        if info["failed"]:
+            lines.append(
+                f"  • {info['label']}: ⚠️ تعذّر "
+                "هذا الفهرس — لم يُحتسب في هذا "
+                "التعداد")
+        else:
+            line = (
+                f"  • {info['label']}: قرأ "
+                f"{info['rows']} صفاً — "
+                f"{info['unique']} رابطاً فريداً "
+                "في التعداد")
+            if info["truncated"]:
+                line += (
+                    " — ⚠️ بلغ سقف "
+                    f"{_ARCH_ROW_CAP} صف: قد يوجد "
+                    "المزيد")
+            lines.append(line)
+    lines.append("")
+    lines.append("🗂️ التصنيف بالامتداد والبصمة:")
+    for label in _ARCH_CLASS_ORDER:
+        lines.append(
+            f"  • {label}: {stats['classes'][label]}")
+    mix = stats["status_mix"]
+    mix_line = (
+        f"📈 الحالات المسجّلة (أحدث حالة لكل "
+        f"رابط): 2xx: {mix['2xx']} • "
+        f"3xx: {mix['3xx']} • 4xx: {mix['4xx']} "
+        f"• 5xx: {mix['5xx']}")
+    if mix["غير مسجّلة"]:
+        mix_line += f" • غير مسجّلة: {mix['غير مسجّلة']}"
+    lines.append("")
+    lines.append(mix_line)
+    lines.append("")
+    if stats["oldest"] and stats["newest"]:
+        lines.append(
+            "🕰️ مدى الأرشفة في الفهارس: من "
+            f"{_archive_fmt_date(stats['oldest'])} "
+            "إلى "
+            f"{_archive_fmt_date(stats['newest'])}")
+    else:
+        lines.append(
+            "🕰️ لا تواريخ أرشفة متاحة في هذا "
+            "التعداد.")
+    if stats["params"]:
+        lines.append("")
+        lines.append(
+            "🧩 أكثر البارامترات ظهوراً (أسماء "
+            "فقط): " + "، ".join(
+                f"{name} ×{count}"
+                for name, count in stats["params"]))
+    if total:
+        paths = sorted({_arch_url_path(u)
+                        for u in urls})
+        shown = paths[:_ARCH_TOP_PATHS_CAP]
+        lines.append("")
+        lines.append(
+            f"📋 عيّنة مسارات ({len(shown)} من "
+            f"{len(paths)}):")
+        for path in shown:
+            lines.append(f"  • {path}")
+        if len(paths) > len(shown):
+            lines.append(
+                f"  …و{len(paths) - len(shown)} "
+                "مساراً آخر لم تُعرض")
+    else:
+        lines.append("")
+        lines.append(
+            "📋 لم تُرجع الفهارس الناجحة أي رابط "
+            "مؤرشف لهذا النطاق.")
+    sitemap = indexes["sitemap"]
+    robots = indexes["robots"]
+    lines.append("")
+    lines.append("📇 فهارس نشرها الموقع نفسه:")
+    if sitemap["ok"]:
+        sm_line = (
+            f"  • sitemap.xml: {sitemap['count']} "
+            "رابطاً منشوراً")
+        if sitemap["children_found"]:
+            sm_line += (
+                f" (فهرس خرائط: جُلبت "
+                f"{sitemap['children_fetched']} من "
+                f"{sitemap['children_found']} "
+                "خرائط فرعية)")
+        lines.append(sm_line)
+        for url in sitemap["urls"]:
+            lines.append(f"      - {url}")
+        if sitemap["count"] > len(sitemap["urls"]):
+            lines.append(
+                f"      …و{sitemap['count'] - len(sitemap['urls'])} "
+                "رابطاً آخر في الخريطة")
+    else:
+        lines.append(
+            "  • sitemap.xml: ⚠️ تعذّر جلبه")
+    if robots["ok"]:
+        lines.append(
+            f"  • robots.txt: {robots['count']} "
+            "مسار Disallow معلن")
+        for path in robots["paths"]:
+            lines.append(f"      - {path}")
+        if robots["count"] > len(robots["paths"]):
+            lines.append(
+                f"      …و{robots['count'] - len(robots['paths'])} "
+                "مساراً آخر")
+    else:
+        lines.append(
+            "  • robots.txt: ⚠️ تعذّر جلبه")
+    ghosts = stats["ghosts"]
+    gcount = len(ghosts)
+    ghosts_text = None
+    kb_markup = None
+    lines.append("")
+    if gcount:
+        glines = [
+            f"👻 أشباح {domain} الأرشيفية "
+            f"({gcount})", "",
+            _ARCH_GHOST_DOCTRINE, ""]
+        shown = ghosts[:_ARCH_GHOSTS_CAP]
+        for url, slot, kind in shown:
+            glines.append(f"  • {url}")
+            date = (_archive_fmt_date(slot["last"])
+                    if slot["last"] else "؟")
+            status = slot["status"] or "غير مسجّلة"
+            glines.append(
+                "    "
+                + _ARCH_GHOST_LABELS.get(
+                    kind, kind)
+                + f" — آخر أرشفة {date}، الحالة "
+                f"المسجّلة {status}")
+        if gcount > len(shown):
+            glines.append(
+                f"  …و{gcount - len(shown)} شبحاً "
+                "آخر لم تُعرض")
+        glines.append("")
+        glines.append(_ARCH_DOCTRINE_LINE)
+        ghosts_text = "\n".join(glines)
+        data = f"archghosts:{domain}"
+        if len(data.encode("utf-8")) <= 64:
+            kb_markup = kb([[
+                (f"👻 الأشباح ({gcount})", data)]])
+        if kb_markup is not None:
+            lines.append(
+                f"👻 الأشباح: وُجد {gcount} شبحاً "
+                "أرشيفياً يطابق عائلة التوقيعات "
+                "الحساسة المعلنة — اعرضها بزر "
+                "«👻 الأشباح» أسفل البطاقة.")
+        else:
+            lines.append(
+                f"👻 الأشباح: وُجد {gcount} شبحاً "
+                "أرشيفياً يطابق عائلة التوقيعات "
+                "الحساسة المعلنة — تُعرض في "
+                "الرسالة التالية مباشرة (اسم "
+                "النطاق أطول من ميزانية زر "
+                "الاستدعاء).")
+    else:
+        lines.append(
+            "👻 الأشباح: لا روابط مطابقة لعائلة "
+            "التوقيعات الحساسة المعلنة في هذا "
+            "التعداد.")
+    lines.append("")
+    lines.append(_ARCH_DOCTRINE_LINE)
+    return {"domain": domain,
+            "census": "\n".join(lines),
+            "ghosts": ghosts_text,
+            "ghosts_count": gcount,
+            "kb": kb_markup}
+
+
+def archive_census_card(text, **kw):
+    return archive_report(text, **kw)["census"]
+
+
+def archive_ghosts_card(text, **kw):
+    report = archive_report(text, **kw)
+    if report["ghosts"] is not None:
+        return report["ghosts"]
+    if report["domain"] is None:
+        return report["census"]
+    return (
+        f"👻 أشباح {report['domain']} الأرشيفية: "
+        "لا أشباح مطابقة لعائلة التوقيعات "
+        "الحساسة المعلنة في فهارس الأرشيف الآن.")
+
+
 # ---------------------------------------------------------------- v12.69
 # «معدّاد النطاقات الفرعية السلبي» (bot v12.69):
 # the FIRST stage of the students' 100-tool table
@@ -32022,6 +32970,31 @@ def handle_message(msg):
                 "step": "satmap_await_name"}
             send(chat_id, SATMAP_PROMPT)
         return
+    if text.startswith("/archurls"):
+        arg = text[len("/archurls"):].strip()
+        if arg:
+            send(chat_id, "🗄️ جارٍ جمع روابط "
+                          "الأرشيف من الفهارس "
+                          "العامة…")
+            try:
+                report = archive_report(arg)
+                card = report["census"]
+                markup = report["kb"] or MAIN_KB
+                follow = report["ghosts"] \
+                    if report["kb"] is None else None
+            except Exception as exc:
+                card = (f"❌ تعذّر إكمال تعداد "
+                        f"الأرشيف: {exc}")
+                markup = MAIN_KB
+                follow = None
+            send_long(chat_id, card, markup)
+            if follow:
+                send_long(chat_id, follow, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "archurls_await_domain"}
+            send(chat_id, ARCHURLS_PROMPT)
+        return
     if text.startswith("/subs"):
         arg = text[len("/subs"):].strip()
         if arg:
@@ -33235,6 +34208,26 @@ def handle_message(msg):
         send_long(chat_id, satmap_card(
             user.get("id"), text), MAIN_KB)
         return
+    if state and state["step"] == "archurls_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🗄️ جارٍ جمع روابط "
+                      "الأرشيف من الفهارس "
+                      "العامة…")
+        try:
+            report = archive_report(text)
+            card = report["census"]
+            markup = report["kb"] or MAIN_KB
+            follow = report["ghosts"] \
+                if report["kb"] is None else None
+        except Exception as exc:
+            card = (f"❌ تعذّر إكمال تعداد "
+                    f"الأرشيف: {exc}")
+            markup = MAIN_KB
+            follow = None
+        send_long(chat_id, card, markup)
+        if follow:
+            send_long(chat_id, follow, MAIN_KB)
+        return
     if state and state["step"] == "subs_await_domain":
         STATE.pop(chat_id, None)
         send(chat_id, "🔎 جارٍ جمع التعداد "
@@ -34005,6 +34998,20 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "satmap_await_name"}
         send(chat_id, SATMAP_PROMPT)
+    elif data == "archurls_card":
+        STATE[chat_id] = {
+            "step": "archurls_await_domain"}
+        send(chat_id, ARCHURLS_PROMPT)
+    elif data.startswith("archghosts:"):
+        send(chat_id, "👻 جارٍ استخراج الأشباح "
+                      "من فهارس الأرشيف العامة…")
+        try:
+            card = archive_ghosts_card(
+                data[len("archghosts:"):])
+        except Exception as exc:
+            card = (f"❌ تعذّر استخراج الأشباح: "
+                    f"{exc}")
+        send_long(chat_id, card, MAIN_KB)
     elif data == "subs_card":
         STATE[chat_id] = {
             "step": "subs_await_domain"}
