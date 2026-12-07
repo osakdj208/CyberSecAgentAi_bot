@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.78"
+BOT_VERSION = "v12.79"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1187,6 +1187,74 @@ CATALOG_NOTE = (
     "يُستعلَم مرة واحدة وحالته تُعلَن "
     "باسمها: أجاب أو تعذّر أو غير "
     "مهيّأة. ولا يُخزَّن شيء. "
+    "(74) مقارنة نسختي تطبيق — الشقيق "
+    "الأقوى لبطاقة التطبيق العامة: بدل "
+    "وصف نسخة واحدة، نسختان من التطبيق "
+    "نفسه (يرفعهما المستخدم مباشرة) "
+    "تُقارنان واقعة بواقعة: الحزمة "
+    "والإصدار والحجم، والصلاحيات "
+    "المضافة والمحذوفة، والمكوّنات "
+    "المكشوفة المضافة والمحذوفة، "
+    "والمكتبات الأصلية المضافة "
+    "والمحذوفة، ونقاط الاتصال المستخرجة "
+    "من الكود مضافة ومحذوفة — وأسطر "
+    "تحذير فقط للفروق ذات الشكل الأمني: "
+    "صلاحية خطيرة جديدة (من القائمة "
+    "المنشورة نفسها التي يسجّل بها "
+    "المحرك)، ومكوّن صار مكشوفاً بلا "
+    "حماية، وHTTP واضح أو قابلية تصحيح "
+    "أو نسخ احتياطي صارت مسموحة. "
+    "واختلاف الحزمة بطاقة صريحة "
+    "«حزمتان مختلفتان» بهويتيهما بلا "
+    "مقارنة مختلقة. والنسخة الأولى "
+    "تُحلَّل فور وصولها ولا يبقى منها "
+    "إلا ملخّص وقائعها في ذاكرة "
+    "المحادثة. "
+    "(75) التدقيق العميق للتطبيق — "
+    "الشقيق الأقوى لتحليل APK داخل "
+    "الفحص الموحّد المُعتمَد: الملف "
+    "يرفعه المستخدم مباشرة (تحليل ثابت "
+    "لملفه هو، بلا بوابة) وبالمحلّل "
+    "نفسه androguard بنسخته المثبتة: "
+    "مكوّنات مكشوفة بمرشّحات نواياها "
+    "كاملة (إجراءات وفئات ومخططات "
+    "بيانات ومضيفون) وتعداد روابط "
+    "عميقة مشتقّ منها، وأعلام بيان "
+    "ثلاثية الحال (مصرّح نعم / مصرّح "
+    "لا / لم يُعثر عليه في البيان — "
+    "فالغائب لا يُقرأ كقيمة افتراضية "
+    "أبداً)، وSDK أدنى وهدف، وبصمة "
+    "SHA-256 لشهادة التوقيع حين "
+    "تُستخرج و«تعذّر استخراجها» حين "
+    "لا تُستخرج، ونقاط اتصال مستخرجة "
+    "من مجمّعات سلاسل dex بقاعدة "
+    "تصفية نطاقات الضجيج نفسها. "
+    "(76) تدقيق IPA — فرد جديد بلا "
+    "شقيق أقدم: ملف iOS يُدقَّق "
+    "بالمكتبة القياسية وحدها "
+    "(zipfile وplistlib): هوية "
+    "Info.plist (معرّف الحزمة والإصدار "
+    "والبناء والملف التنفيذي وأدنى "
+    "نظام)، ومخططات URL، ووضع أمان "
+    "النقل ATS (NSAllowsArbitraryLoads "
+    "ونطاقات الاستثناء)، وملخّص "
+    "embedded.mobileprovision يُقرأ "
+    "باستخراج منطقة XML من كتلة CMS "
+    "(الاسم والفريق والانتهاء "
+    "وget-task-allow والصلاحيات "
+    "entitlements)، وبصمة Mach-O "
+    "للتنفيذي. والغائب أو غير القابل "
+    "للتحليل يُعلَن باسمه — نسخ متجر "
+    "التطبيقات بلا ملف تهيئة أصلاً "
+    "والبطاقة تقول ذلك صراحة. "
+    "وفي العائلة كلها: حدّ الرفع 20MB "
+    "وهو حدّ واجهة تيليجرام لتنزيل "
+    "ملفات البوتات، والملف يُكتب في "
+    "ملف مؤقت خاص ويُحذف على كل "
+    "مسارات الخروج نجاحاً وفشلاً، "
+    "وتحليل ثابت فقط — لا تثبيت ولا "
+    "تشغيل — ولا يُخزَّن شيء في قاعدة "
+    "البيانات. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2843,6 +2911,9 @@ MAIN_KB = kb([
     [("🔑 كشف تسرّب المفاتيح", "secrets_card")],
     [("🔎 تسرّبات GitHub", "gh_leaks")],
     [("⛏️ منقّب الكود الموحّد", "codemine_card")],
+    [("🔀 مقارنة نسختي تطبيق", "apkdiff_card"),
+     ("🔬 التدقيق العميق للتطبيق", "apkdeep_card")],
+    [("🍏 تدقيق IPA", "ipa_card")],
     [("🧾 ملفات مكشوفة", "exposed_files")],
     [("🐛 تسرّب الأخطاء", "errors_card")],
     [("🕰️ تسرّب الأرشيف", "archive_leaks")],
@@ -33134,6 +33205,1072 @@ def codemine_card_lookup(text, sg_fetch=None,
         "أصولك أو بتصريح")
     return "\n".join(lines)
 
+# ---------------------------------------------------------------- v12.79
+# «📱 عائلة تحليل التطبيقات» (bot v12.79): stage
+# S5 of the merged queue — the stronger-sibling
+# family for app files a user uploads about
+# his OWN app. The bot already had APK facts
+# inside the APPROVED unified scan (the engine
+# parses the file behind the admin gate) and
+# store-page cards. What it never had is a
+# DIRECT static family for uploaded files:
+#
+# * /apkdiff — TWO versions of the same app,
+#   compared fact by fact: identity and
+#   versions, permissions added/removed,
+#   exported components added/removed, native
+#   libraries added/removed, extracted
+#   endpoints added/removed, size delta —
+#   plus «⚠️» verdict lines ONLY for
+#   security-shaped deltas (a NEW dangerous
+#   permission, a NEWLY exported-open
+#   component, cleartext / debuggable /
+#   backup NEWLY allowed). A package mismatch
+#   is an honest «حزمتان مختلفتان» card with
+#   both identities — never diff theater.
+# * /apkdeep — ONE APK audited deeper than
+#   the old facts card: exported components
+#   WITH their intent-filter surface
+#   (actions, categories, data schemes and
+#   hosts) and the deep-link census derived
+#   from it; the manifest flags as
+#   TRI-STATES (declared true / declared
+#   false / «لم يُعثر عليه في البيان» — an
+#   absent attribute is never silently read
+#   as its platform default); min/target
+#   SDK; and the signing certificate's
+#   SHA-256 fingerprint when the parser can
+#   extract it («تعذّر استخراجه» when not).
+# * /ipa — ONE iOS .ipa audited with the
+#   stdlib alone: Info.plist identity
+#   (bundle id, version, build, executable,
+#   minimum OS, URL schemes, ATS posture
+#   incl. NSAllowsArbitraryLoads and the
+#   exception domains), the
+#   embedded.mobileprovision summary
+#   (profile name, team, expiry,
+#   get-task-allow, device-bound or not)
+#   read by extracting the XML plist region
+#   out of the CMS blob, its entitlements,
+#   and the app executable's Mach-O magic.
+#   Pieces absent or unparsable are declared
+#   BY NAME — an App-Store IPA legitimately
+#   carries no provisioning profile, and the
+#   card says exactly that.
+#
+# MACHINERY: the APK side drives androguard
+# — the same library, in the same pinned
+# version, that the engine's gated APK
+# analysis uses — through a bot-local
+# manifest DOM walk mirroring the engine's
+# published exported-inference rule (an
+# explicit android:exported wins; otherwise
+# an intent-filter implies exported,
+# providers excepted). The IPA side is pure
+# stdlib (zipfile + plistlib). Everything is
+# STATIC: nothing is installed, executed,
+# or run, and no network call is made.
+#
+# FILE DISCIPLINE (the stage contract): an
+# upload is downloaded under the Telegram
+# Bot API's hard 20 MB cap (the declared
+# size is checked in the handler, the bytes
+# again on download), written to a private
+# temp file, analyzed from that file, and
+# the temp file is DELETED on every exit
+# path — success, parse failure, or crash —
+# by a finally-guarded context manager; the
+# deletion is test-pinned on both paths.
+# Nothing is stored in the DB. /apkdiff
+# keeps only the first file's extracted
+# FACTS dict in the in-memory conversation
+# state between the two uploads — never its
+# bytes.
+#
+# FLOW DISCIPLINE: a failed upload (wrong
+# extension, oversize, unparseable) keeps
+# the current step alive so the user can
+# resend — above all in /apkdiff, where a
+# corrupt second file must not destroy the
+# first file's completed analysis; /start
+# cancels, as everywhere.
+
+import contextlib
+import io
+import plistlib
+import tempfile
+import zipfile
+
+_APP_MAX_BYTES = 20 * 1024 * 1024   # Telegram Bot API getFile cap
+_APP_ENDPOINT_CAP = 500             # distinct endpoints kept per APK
+_APP_LIST_CAP = 12                  # rows per delta list on a card
+_APP_DEEP_COMP_CAP = 15             # exported components on /apkdeep
+
+_ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
+
+# The engine's published dangerous-permission set (main.py),
+# mirrored so the diff's verdict lines judge both versions by
+# exactly the same list the gated analysis scores with.
+_APP_DANGEROUS_PERMISSIONS = {
+    "android.permission.READ_SMS", "android.permission.SEND_SMS",
+    "android.permission.RECEIVE_SMS", "android.permission.READ_CONTACTS",
+    "android.permission.WRITE_CONTACTS", "android.permission.READ_CALL_LOG",
+    "android.permission.WRITE_CALL_LOG", "android.permission.CALL_PHONE",
+    "android.permission.RECORD_AUDIO", "android.permission.CAMERA",
+    "android.permission.ACCESS_FINE_LOCATION",
+    "android.permission.ACCESS_COARSE_LOCATION",
+    "android.permission.ACCESS_BACKGROUND_LOCATION",
+    "android.permission.READ_EXTERNAL_STORAGE",
+    "android.permission.WRITE_EXTERNAL_STORAGE",
+    "android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VIDEO",
+    "android.permission.READ_MEDIA_AUDIO", "android.permission.GET_ACCOUNTS",
+    "android.permission.READ_PHONE_STATE", "android.permission.READ_PHONE_NUMBERS",
+    "android.permission.USE_BIOMETRIC", "android.permission.USE_FINGERPRINT",
+    "android.permission.BODY_SENSORS", "android.permission.ACTIVITY_RECOGNITION",
+    "android.permission.POST_NOTIFICATIONS",
+    "android.permission.REQUEST_INSTALL_PACKAGES",
+    "android.permission.SYSTEM_ALERT_WINDOW",
+    "android.permission.QUERY_ALL_PACKAGES",
+    "android.permission.MANAGE_EXTERNAL_STORAGE",
+    "android.permission.SCHEDULE_EXACT_ALARM",
+}
+
+_APP_NOISE_DOMAINS = ("www.w3.org", "schemas.android.com", "apache.org",
+                      "example.com", "localhost", "127.0.0.1",
+                      "xmlpull.org", "ns.adobe.com")
+_APP_STRING_RE = re.compile(rb"[\x20-\x7e]{6,}")
+_APP_URL_RE = re.compile(r"https?://[^\s\"'<>\\)\]]+")
+
+_APP_KIND_AR = {"activity": "نشاط",
+                "activity-alias": "نشاط (اسم بديل)",
+                "service": "خدمة", "receiver": "مستقبِل",
+                "provider": "مزوّد"}
+
+_APP_MACHO_MAGICS = {
+    b"\xfe\xed\xfa\xce": "Mach-O 32-bit (big-endian)",
+    b"\xce\xfa\xed\xfe": "Mach-O 32-bit",
+    b"\xfe\xed\xfa\xcf": "Mach-O 64-bit (big-endian)",
+    b"\xcf\xfa\xed\xfe": "Mach-O 64-bit",
+    b"\xca\xfe\xba\xbe": "Mach-O fat (متعدد المعماريات)",
+    b"\xbe\xba\xfeca": "Mach-O fat (متعدد المعماريات)",
+}
+
+APKDIFF_PROMPT_OLD = (
+    "🔀 مقارنة نسختي تطبيق: أرسل ملف النسخة "
+    "الأقدم (APK) كمستند (حتى 20MB). سأحلّله "
+    "ثابتاً فوراً وأحتفظ بملخّص وقائعه فقط في "
+    "الذاكرة، ثم أطلب النسخة الأحدث. الملف "
+    "نفسه يُحذف فور انتهاء تحليله ولا يُخزَّن "
+    "في أي مكان، أو /start للإلغاء.")
+APKDEEP_PROMPT = (
+    "🔬 التدقيق العميق للتطبيق: أرسل ملف APK "
+    "كمستند (حتى 20MB) وسأدقّقه ثابتاً محلياً: "
+    "المكوّنات المكشوفة بمرشّحات نواياها "
+    "وروابطها العميقة، أعلام البيان (تصحيح / "
+    "نسخ احتياطي / HTTP واضح / ملف إعدادات "
+    "شبكة)، إصدارات SDK، وبصمة شهادة التوقيع. "
+    "الملف يُحذف فور انتهاء التحليل ولا "
+    "يُخزَّن، أو /start للإلغاء.")
+IPA_PROMPT = (
+    "🍏 تدقيق IPA: أرسل ملف IPA كمستند (حتى "
+    "20MB) وسأدقّقه ثابتاً محلياً: هوية "
+    "الحزمة وإصدارها من Info.plist، مخططات "
+    "URL، إعدادات أمان النقل (ATS)، وملخّص "
+    "ملف التهيئة (embedded.mobileprovision) "
+    "وصلاحياته (entitlements) إن وُجدت. ما "
+    "لا يوجد في الملف يُعلَن باسمه لا "
+    "يُختلَق. الملف يُحذف فور انتهاء التحليل "
+    "ولا يُخزَّن، أو /start للإلغاء.")
+
+_APP_APK_TRIED = False
+_APP_APK_CLS = None
+
+
+def _app_apk_class():
+    """The androguard APK class, imported lazily so a missing
+    library can never break the bot's startup: the app family
+    then declares itself unavailable, honestly."""
+    global _APP_APK_TRIED, _APP_APK_CLS
+    if not _APP_APK_TRIED:
+        _APP_APK_TRIED = True
+        try:
+            from loguru import logger as _app_logger
+            _app_logger.disable("androguard")
+        except Exception:
+            pass
+        try:
+            from androguard.core.apk import APK as _cls
+            _APP_APK_CLS = _cls
+        except Exception:
+            _APP_APK_CLS = None
+    return _APP_APK_CLS
+
+
+@contextlib.contextmanager
+def _app_temp_file(data, suffix):
+    """Write an upload's bytes to a private temp file for the
+    duration of one analysis and ALWAYS delete it on exit —
+    success, parse failure, or crash alike."""
+    fd, path = tempfile.mkstemp(prefix="appfile_", suffix=suffix)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        yield path
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def download_app_bytes(file_id):
+    """Download one Telegram document for the app-file family,
+    with the Bot API's hard 20 MB cap enforced on the bytes
+    actually read (the handler also checks the declared size)."""
+    info = tg("getFile", file_id=file_id)
+    path = (info.get("result") or {}).get("file_path")
+    if not path:
+        raise RuntimeError("تعذّر جلب مسار الملف من تيليجرام.")
+    url = f"https://api.telegram.org/file/bot{TOKEN}/{path}"
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "CyberSecurityAI-Agent/0.12"})
+    with urllib.request.urlopen(request, timeout=120) as resp:
+        data = resp.read(_APP_MAX_BYTES + 1)
+    if len(data) > _APP_MAX_BYTES:
+        raise RuntimeError("حجم الملف يتجاوز حد التحليل (20MB).")
+    return data
+
+
+def _app_fmt_bytes(count):
+    if count >= 1024 * 1024:
+        return f"{count / (1024 * 1024):.1f}MB"
+    if count >= 1024:
+        return f"{count / 1024:.0f}KB"
+    return f"{count}B"
+
+
+def _app_flag_state(app_el, attr):
+    """Tri-state manifest attribute: True (declared true),
+    False (declared false), None (absent from the manifest —
+    never silently read as the platform default)."""
+    value = app_el.get(_ANDROID_NS + attr)
+    if value is None:
+        return None
+    return value.strip().lower() == "true"
+
+
+def _app_filter_facts(f_el):
+    """One intent-filter's declared surface: actions,
+    categories, and data schemes/hosts (with scheme+host
+    pairs for the deep-link census)."""
+    actions = [a.get(_ANDROID_NS + "name")
+               for a in f_el.findall("action")]
+    categories = [c.get(_ANDROID_NS + "name")
+                  for c in f_el.findall("category")]
+    schemes, hosts, pairs = [], [], []
+    for d in f_el.findall("data"):
+        scheme = d.get(_ANDROID_NS + "scheme")
+        host = d.get(_ANDROID_NS + "host")
+        if scheme and scheme not in schemes:
+            schemes.append(scheme)
+        if host and host not in hosts:
+            hosts.append(host)
+        if scheme:
+            pairs.append((scheme, host))
+    return {"actions": [a for a in actions if a],
+            "categories": [c for c in categories if c],
+            "schemes": schemes, "hosts": hosts, "pairs": pairs}
+
+
+def _app_endpoints(zipf, dex_names):
+    """Distinct http(s) endpoints found in the dex string
+    pools (noise domains filtered, the engine's rule), sorted,
+    capped at _APP_ENDPOINT_CAP with the overflow declared."""
+    urls = set()
+    total = 0
+    for name in dex_names:
+        try:
+            blob = zipf.read(name)
+        except Exception:
+            continue
+        for m in _APP_STRING_RE.finditer(blob):
+            s = m.group(0).decode("ascii", "replace")
+            total += len(s)
+            for u in _APP_URL_RE.findall(s):
+                u = u.rstrip(".,;")
+                if any(nd in u for nd in _APP_NOISE_DOMAINS):
+                    continue
+                urls.add(u)
+            if total > 12_000_000:
+                break
+        if total > 12_000_000:
+            break
+    ordered = sorted(urls)
+    return ordered[:_APP_ENDPOINT_CAP], len(ordered) > _APP_ENDPOINT_CAP
+
+
+def _apk_facts(data):
+    """Parse one APK's bytes into a plain facts dict (androguard
+    + zip inventory + manifest DOM walk). Raises ValueError
+    (Arabic, user-facing) for input that is not a parseable
+    APK, RuntimeError when the parser library is unavailable."""
+    cls = _app_apk_class()
+    if cls is None:
+        raise RuntimeError(
+            "محلّل APK (androguard) غير متاح في بيئة الخدمة.")
+    try:
+        zipf = zipfile.ZipFile(io.BytesIO(data))
+        names = zipf.namelist()
+    except Exception:
+        raise ValueError(
+            "الملف ليس أرشيف ZIP — ملف APK صالح أرشيف ZIP.")
+    if "AndroidManifest.xml" not in names:
+        raise ValueError(
+            "لا يوجد AndroidManifest.xml داخل الملف — ليس ملف APK.")
+    dex_names = [n for n in names
+                 if re.fullmatch(r"classes\d*\.dex", n)]
+    so_names = sorted(n for n in names
+                      if n.startswith("lib/") and n.endswith(".so"))
+    abis = sorted({n.split("/")[1] for n in so_names
+                   if n.count("/") >= 2})
+    try:
+        apk = cls(data, raw=True)
+    except Exception as exc:
+        raise ValueError(f"تعذّر تحليل ملف APK: {type(exc).__name__}")
+    flags = {"debuggable": None, "allow_backup": None,
+             "cleartext": None, "network_config": False}
+    counts = {"activities": 0, "services": 0,
+              "receivers": 0, "providers": 0}
+    exported = []
+    dom_ok = False
+    try:
+        root = apk.get_android_manifest_xml()
+        app_el = root.find("application")
+        if app_el is not None:
+            dom_ok = True
+            flags["debuggable"] = _app_flag_state(app_el, "debuggable")
+            flags["allow_backup"] = _app_flag_state(
+                app_el, "allowBackup")
+            flags["cleartext"] = _app_flag_state(
+                app_el, "usesCleartextTraffic")
+            flags["network_config"] = app_el.get(
+                _ANDROID_NS + "networkSecurityConfig") is not None
+            tag_map = {"activity": "activities",
+                       "activity-alias": "activities",
+                       "service": "services",
+                       "receiver": "receivers",
+                       "provider": "providers"}
+            for tag, key in tag_map.items():
+                for el in root.iter(tag):
+                    counts[key] += 1
+                    filters = [_app_filter_facts(f)
+                               for f in el.findall("intent-filter")]
+                    exp_attr = el.get(_ANDROID_NS + "exported")
+                    if exp_attr is not None:
+                        is_exp = exp_attr.strip().lower() == "true"
+                    else:
+                        is_exp = bool(filters) and tag != "provider"
+                    if is_exp:
+                        exported.append({
+                            "kind": tag,
+                            "name": el.get(_ANDROID_NS + "name") or "؟",
+                            "guarded": bool(
+                                el.get(_ANDROID_NS + "permission")),
+                            "guard": el.get(_ANDROID_NS + "permission"),
+                            "filters": filters})
+    except Exception:
+        dom_ok = False
+    if not dom_ok:
+        counts = {"activities": len(apk.get_activities() or []),
+                  "services": len(apk.get_services() or []),
+                  "receivers": len(apk.get_receivers() or []),
+                  "providers": len(apk.get_providers() or [])}
+        exported = []
+    cert = None
+    try:
+        certs = apk.get_certificates()
+        if certs:
+            c = certs[0]
+            cert = {"subject": str(c.subject.human_friendly),
+                    "issuer": str(c.issuer.human_friendly),
+                    "self_signed": c.issuer == c.subject,
+                    "sha256": str(c.sha256_fingerprint)
+                              .replace(" ", "").replace(":", "").lower(),
+                    "not_after": str(
+                        getattr(c, "not_valid_after_utc", None)
+                        or getattr(c, "not_valid_after", ""))[:10]}
+    except Exception:
+        cert = None
+    permissions = sorted(set(apk.get_permissions() or []))
+    endpoints, endpoints_capped = _app_endpoints(zipf, dex_names)
+    return {
+        "package": apk.get_package(),
+        "app_name": apk.get_app_name(),
+        "version_name": apk.get_androidversion_name(),
+        "version_code": apk.get_androidversion_code(),
+        "min_sdk": apk.get_min_sdk_version(),
+        "target_sdk": apk.get_target_sdk_version(),
+        "main_activity": apk.get_main_activity(),
+        "permissions": permissions,
+        "dangerous_permissions": [
+            p for p in permissions
+            if p in _APP_DANGEROUS_PERMISSIONS],
+        "components": counts,
+        "exported": exported,
+        "flags": flags,
+        "dom_ok": dom_ok,
+        "native_libs": so_names,
+        "native_abis": abis,
+        "dex_files": dex_names,
+        "endpoints": endpoints,
+        "endpoints_capped": endpoints_capped,
+        "cleartext_endpoints": [
+            u for u in endpoints if u.startswith("http://")],
+        "certificate": cert,
+        "file_count": len(names),
+        "size": len(data),
+        "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def _apk_parse_path(path):
+    with open(path, "rb") as fh:
+        data = fh.read()
+    return _apk_facts(data)
+
+
+def apk_parse_upload(data):
+    """Parse one uploaded APK through its temp file and return
+    the facts dict. The temp file is deleted on every path."""
+    with _app_temp_file(data, ".apk") as path:
+        return _apk_parse_path(path)
+
+
+def _app_flag_text(state):
+    if state is True:
+        return "نعم — مصرّح في البيان"
+    if state is False:
+        return "لا — مصرّح في البيان"
+    return "لم يُعثر عليه في البيان"
+
+
+def _app_deep_links(facts):
+    """The deep-link census: every (scheme, host) pair declared
+    by an exported component's intent-filters, rendered as
+    scheme://host, or scheme: when no host is declared."""
+    links = set()
+    for comp in facts["exported"]:
+        for f in comp["filters"]:
+            for scheme, host in f["pairs"]:
+                links.add(f"{scheme}://{host}" if host
+                          else f"{scheme}:")
+    return sorted(links)
+
+
+def _apkdeep_render(facts, filename):
+    lines = ["🔬 التدقيق العميق للتطبيق",
+             f"الملف: {filename} · الحجم: "
+             f"{_app_fmt_bytes(facts['size'])} · "
+             f"الملفات بالداخل: {facts['file_count']}",
+             f"بصمة SHA-256 للملف: {facts['sha256']}",
+             "",
+             "📦 الهوية:",
+             f"  الحزمة: {facts['package'] or '؟'}",
+             f"  اسم التطبيق: {facts['app_name'] or '؟'}",
+             f"  الإصدار: {facts['version_name'] or '؟'} "
+             f"({facts['version_code'] or '؟'})",
+             f"  SDK الأدنى: {facts['min_sdk'] or '؟'} · "
+             f"SDK الهدف: {facts['target_sdk'] or '؟'}",
+             f"  النشاط الرئيسي: {facts['main_activity'] or '؟'}",
+             "",
+             "🚩 أعلام البيان:"]
+    flags = facts["flags"]
+    warn = " ⚠️" if flags["debuggable"] is True else ""
+    lines.append(f"  قابل للتصحيح (debuggable): "
+                 f"{_app_flag_text(flags['debuggable'])}{warn}")
+    lines.append(f"  النسخ الاحتياطي (allowBackup): "
+                 f"{_app_flag_text(flags['allow_backup'])}")
+    warn = " ⚠️" if flags["cleartext"] is True else ""
+    lines.append(f"  HTTP واضح (usesCleartextTraffic): "
+                 f"{_app_flag_text(flags['cleartext'])}{warn}")
+    lines.append(
+        "  ملف إعدادات أمان شبكة (networkSecurityConfig): "
+        + ("مُشار إليه في البيان" if flags["network_config"]
+           else "لم يُعثر عليه في البيان"))
+    counts = facts["components"]
+    lines += ["",
+              f"🧩 المكوّنات: أنشطة {counts['activities']} · "
+              f"خدمات {counts['services']} · "
+              f"مستقبِلون {counts['receivers']} · "
+              f"مزوّدون {counts['providers']}"]
+    if not facts["dom_ok"]:
+        lines.append(
+            "⚠️ تعذّرت قراءة شجرة البيان (AXML) في هذا الملف — "
+            "الأعداد أعلاه من عدّادات المحلّل، والمكوّنات "
+            "المكشوفة وأعلام البيان غير قابلة للتحديد هنا.")
+    else:
+        lines.append(f"🔓 المكوّنات المكشوفة "
+                     f"({len(facts['exported'])}):")
+        if not facts["exported"]:
+            lines.append("  لا مكوّنات مكشوفة.")
+        for comp in facts["exported"][:_APP_DEEP_COMP_CAP]:
+            kind = _APP_KIND_AR.get(comp["kind"], comp["kind"])
+            guard = (f" — محمي بصلاحية: {comp['guard']}"
+                     if comp["guarded"] else "")
+            lines.append(f"  • {kind} {comp['name']}{guard}")
+            for f in comp["filters"]:
+                if f["actions"]:
+                    lines.append("    الإجراءات: "
+                                 + "، ".join(f["actions"]))
+                if f["categories"]:
+                    lines.append("    الفئات: "
+                                 + "، ".join(f["categories"]))
+                if f["schemes"] or f["hosts"]:
+                    lines.append(
+                        "    البيانات: مخططات "
+                        + ("، ".join(f["schemes"]) or "—")
+                        + " · مضيفون "
+                        + ("، ".join(f["hosts"]) or "—"))
+        extra = len(facts["exported"]) - _APP_DEEP_COMP_CAP
+        if extra > 0:
+            lines.append(f"  …و{extra} مكوّناً مكشوفاً إضافياً "
+                         f"فوق حدّ العرض.")
+        links = _app_deep_links(facts)
+        lines += ["", f"🔗 الروابط العميقة المعلنة ({len(links)}):"]
+        if links:
+            for link in links[:_APP_LIST_CAP]:
+                lines.append(f"  {link}")
+            if len(links) > _APP_LIST_CAP:
+                lines.append(f"  …و{len(links) - _APP_LIST_CAP} "
+                             f"رابطاً إضافياً.")
+        else:
+            lines.append("  لا روابط عميقة معلنة.")
+    lines += ["",
+              f"🔑 الصلاحيات ({len(facts['permissions'])}) — "
+              f"منها خطيرة "
+              f"({len(facts['dangerous_permissions'])}):"]
+    if facts["dangerous_permissions"]:
+        for p in facts["dangerous_permissions"][:_APP_LIST_CAP]:
+            lines.append(f"  ⚠️ {p}")
+        extra = (len(facts["dangerous_permissions"])
+                 - _APP_LIST_CAP)
+        if extra > 0:
+            lines.append(f"  …و{extra} صلاحية خطيرة إضافية.")
+    else:
+        lines.append("  لا صلاحيات خطيرة من القائمة المنشورة.")
+    lines += ["",
+              f"📚 المكتبات الأصلية "
+              f"({len(facts['native_libs'])}) — المعماريات: "
+              + ("، ".join(facts["native_abis"]) or "—")]
+    for lib in facts["native_libs"][:8]:
+        lines.append(f"  {lib}")
+    if len(facts["native_libs"]) > 8:
+        lines.append(f"  …و{len(facts['native_libs']) - 8} "
+                     f"مكتبة إضافية.")
+    lines += ["",
+              f"🌐 نقاط الاتصال المستخرجة من الكود "
+              f"({len(facts['endpoints'])}"
+              + ("+" if facts["endpoints_capped"] else "")
+              + f") — منها بوضوح HTTP "
+              f"({len(facts['cleartext_endpoints'])}):"]
+    for u in facts["endpoints"][:8]:
+        lines.append(f"  {u}")
+    if len(facts["endpoints"]) > 8:
+        lines.append(f"  …و{len(facts['endpoints']) - 8} "
+                     f"نقطة إضافية.")
+    if facts["endpoints_capped"]:
+        lines.append(f"  (بلغت النقاط حدّ الاحتفاظ "
+                     f"{_APP_ENDPOINT_CAP} — العدد الكلي أكبر.)")
+    lines.append("")
+    cert = facts["certificate"]
+    if cert:
+        lines += ["✍️ شهادة التوقيع:",
+                  f"  الموضوع: {cert['subject']}",
+                  f"  المُصدِر: {cert['issuer']}"
+                  + (" (موقّعة ذاتياً)" if cert["self_signed"]
+                     else ""),
+                  f"  بصمة SHA-256: {cert['sha256']}",
+                  f"  تنتهي: {cert['not_after'] or '؟'}"]
+    else:
+        lines.append("✍️ شهادة التوقيع: تعذّر استخراجها من "
+                     "هذا الملف.")
+    lines += ["",
+              "تحليل ثابت محلي: لم يُثبَّت التطبيق ولم "
+              "يُشغَّل، وحُذف الملف فور انتهاء التحليل "
+              "ولا يُخزَّن شيء."]
+    return "\n".join(lines)
+
+
+def apkdeep_card(data, filename="app.apk"):
+    """The /apkdeep card for one uploaded APK's bytes."""
+    try:
+        facts = apk_parse_upload(data)
+    except (ValueError, RuntimeError) as exc:
+        return f"❌ {exc}"
+    return _apkdeep_render(facts, filename)
+
+
+def _app_exported_names(facts, open_only=False):
+    return {c["name"] for c in facts["exported"]
+            if not open_only or not c["guarded"]}
+
+
+def apk_diff(old, new):
+    """The factual delta between two facts dicts of the SAME
+    package: set differences + the security-shaped verdicts."""
+    perm_added = sorted(set(new["permissions"])
+                        - set(old["permissions"]))
+    perm_removed = sorted(set(old["permissions"])
+                          - set(new["permissions"]))
+    exp_added = sorted(_app_exported_names(new)
+                       - _app_exported_names(old))
+    exp_removed = sorted(_app_exported_names(old)
+                         - _app_exported_names(new))
+    open_added = sorted(_app_exported_names(new, open_only=True)
+                        - _app_exported_names(old, open_only=True))
+    libs_added = sorted(set(new["native_libs"])
+                        - set(old["native_libs"]))
+    libs_removed = sorted(set(old["native_libs"])
+                          - set(new["native_libs"]))
+    eps_added = sorted(set(new["endpoints"]) - set(old["endpoints"]))
+    eps_removed = sorted(set(old["endpoints"])
+                         - set(new["endpoints"]))
+    verdicts = []
+    for p in perm_added:
+        if p in _APP_DANGEROUS_PERMISSIONS:
+            verdicts.append(f"صلاحية خطيرة جديدة: {p}")
+    for name in open_added:
+        verdicts.append(
+            f"مكوّن صار مكشوفاً بلا حماية في النسخة الجديدة: {name}")
+    if old["flags"]["cleartext"] is not True \
+            and new["flags"]["cleartext"] is True:
+        verdicts.append(
+            "صارت حركة HTTP الواضحة مسموحة في النسخة الجديدة "
+            "(usesCleartextTraffic).")
+    if old["flags"]["debuggable"] is not True \
+            and new["flags"]["debuggable"] is True:
+        verdicts.append(
+            "صار التطبيق قابلاً للتصحيح في النسخة الجديدة "
+            "(debuggable).")
+    if old["flags"]["allow_backup"] is not True \
+            and new["flags"]["allow_backup"] is True:
+        verdicts.append(
+            "صار النسخ الاحتياطي مسموحاً في النسخة الجديدة "
+            "(allowBackup).")
+    return {"perm_added": perm_added, "perm_removed": perm_removed,
+            "exp_added": exp_added, "exp_removed": exp_removed,
+            "libs_added": libs_added, "libs_removed": libs_removed,
+            "eps_added": eps_added, "eps_removed": eps_removed,
+            "verdicts": verdicts}
+
+
+def _app_delta_lines(lines, title, added, removed):
+    lines.append(f"{title}:")
+    if added:
+        lines.append(f"  ➕ أُضيف ({len(added)}):")
+        for item in added[:_APP_LIST_CAP]:
+            lines.append(f"    {item}")
+        if len(added) > _APP_LIST_CAP:
+            lines.append(f"    …و{len(added) - _APP_LIST_CAP} "
+                         f"إضافياً.")
+    if removed:
+        lines.append(f"  ➖ حُذف ({len(removed)}):")
+        for item in removed[:_APP_LIST_CAP]:
+            lines.append(f"    {item}")
+        if len(removed) > _APP_LIST_CAP:
+            lines.append(f"    …و{len(removed) - _APP_LIST_CAP} "
+                         f"إضافياً.")
+    if not added and not removed:
+        lines.append("  لا تغيير.")
+
+
+def apkdiff_card(old, new):
+    """The /apkdiff card from two facts dicts. A package
+    mismatch is its own honest card — no diff is rendered."""
+    if (old.get("package") or "") != (new.get("package") or ""):
+        return "\n".join([
+            "🔀 مقارنة نسختي تطبيق",
+            "⚠️ حزمتان مختلفتان — لا مقارنة بينهما:",
+            f"  الأقدم: {old.get('package') or '؟'} — الإصدار "
+            f"{old.get('version_name') or '؟'} "
+            f"({old.get('version_code') or '؟'})",
+            f"  الأحدث: {new.get('package') or '؟'} — الإصدار "
+            f"{new.get('version_name') or '؟'} "
+            f"({new.get('version_code') or '؟'})",
+            "المقارنة بين نسختين تتطلب الحزمة نفسها."])
+    d = apk_diff(old, new)
+    delta = new["size"] - old["size"]
+    sign = "+" if delta >= 0 else "−"
+    lines = [
+        "🔀 مقارنة نسختي تطبيق",
+        f"📦 الحزمة: {new['package'] or '؟'}",
+        f"الإصدار: {old['version_name'] or '؟'} "
+        f"({old['version_code'] or '؟'}) ← "
+        f"{new['version_name'] or '؟'} "
+        f"({new['version_code'] or '؟'})",
+        f"الحجم: {_app_fmt_bytes(old['size'])} ← "
+        f"{_app_fmt_bytes(new['size'])} "
+        f"({sign}{_app_fmt_bytes(abs(delta))})",
+        ""]
+    _app_delta_lines(
+        lines, f"🔑 الصلاحيات ({len(old['permissions'])} ← "
+               f"{len(new['permissions'])})",
+        d["perm_added"], d["perm_removed"])
+    _app_delta_lines(
+        lines, f"🔓 المكوّنات المكشوفة "
+               f"({len(_app_exported_names(old))} ← "
+               f"{len(_app_exported_names(new))})",
+        d["exp_added"], d["exp_removed"])
+    _app_delta_lines(
+        lines, f"📚 المكتبات الأصلية "
+               f"({len(old['native_libs'])} ← "
+               f"{len(new['native_libs'])})",
+        d["libs_added"], d["libs_removed"])
+    _app_delta_lines(
+        lines, f"🌐 نقاط الاتصال المستخرجة "
+               f"({len(old['endpoints'])} ← "
+               f"{len(new['endpoints'])})",
+        d["eps_added"], d["eps_removed"])
+    lines.append("")
+    if d["verdicts"]:
+        lines.append("⚠️ فروق أمنية بارزة:")
+        for v in d["verdicts"]:
+            lines.append(f"  • {v}")
+    else:
+        lines.append("لا فروق أمنية بارزة بين النسختين في ما "
+                     "قيس هنا.")
+    lines += ["",
+              "مقارنة ثابتة محلية بين وقائع النسختين كما "
+              "استُخرجت — وحُذف الملفان فور تحليلهما ولا "
+              "يُخزَّن شيء."]
+    return "\n".join(lines)
+
+
+def _ipa_plist_from_provision(blob):
+    """Extract the XML plist region out of a .mobileprovision
+    CMS blob and parse it; None when no parseable region."""
+    start = blob.find(b"<?xml")
+    end = blob.find(b"</plist>")
+    if start < 0 or end <= start:
+        return None
+    try:
+        return plistlib.loads(blob[start:end + len(b"</plist>")])
+    except Exception:
+        return None
+
+
+def _ipa_facts(data):
+    """Parse one .ipa's bytes into a plain facts dict with the
+    stdlib alone. Raises ValueError (Arabic, user-facing) for
+    input that is not an IPA-shaped zip; pieces absent or
+    unparsable inside a valid zip are recorded as states, not
+    errors."""
+    try:
+        zipf = zipfile.ZipFile(io.BytesIO(data))
+        names = zipf.namelist()
+    except Exception:
+        raise ValueError(
+            "الملف ليس أرشيف ZIP — ملف IPA صالح أرشيف ZIP.")
+    app_dirs = sorted({
+        n.split("/")[1] for n in names
+        if n.startswith("Payload/") and len(n.split("/")) > 2
+        and n.split("/")[1].endswith(".app")})
+    if not app_dirs:
+        raise ValueError(
+            "لا يوجد مجلد Payload/*.app داخل الأرشيف — "
+            "ليس ملف IPA معتاداً.")
+    app = app_dirs[0]
+    prefix = f"Payload/{app}/"
+    facts = {"app_dir": app, "file_count": len(names),
+             "size": len(data),
+             "sha256": hashlib.sha256(data).hexdigest(),
+             "info": None, "info_state": "absent",
+             "provision": None, "provision_state": "absent",
+             "frameworks": 0, "macho": None}
+    facts["frameworks"] = len({
+        n.split("/")[3] for n in names
+        if n.startswith(prefix + "Frameworks/")
+        and len(n.split("/")) > 3
+        and n.split("/")[3].endswith(".framework")})
+    if prefix + "Info.plist" in names:
+        try:
+            info = plistlib.loads(zipf.read(prefix + "Info.plist"))
+            if not isinstance(info, dict):
+                raise ValueError("plist root is not a dict")
+            facts["info_state"] = "ok"
+            ats = info.get("NSAppTransportSecurity")
+            url_types = []
+            for entry in info.get("CFBundleURLTypes") or []:
+                if isinstance(entry, dict):
+                    url_types.append({
+                        "name": entry.get("CFBundleURLName"),
+                        "schemes": list(
+                            entry.get("CFBundleURLSchemes") or [])})
+            facts["info"] = {
+                "bundle_id": info.get("CFBundleIdentifier"),
+                "name": info.get("CFBundleName"),
+                "display_name": info.get("CFBundleDisplayName"),
+                "version": info.get("CFBundleShortVersionString"),
+                "build": info.get("CFBundleVersion"),
+                "executable": info.get("CFBundleExecutable"),
+                "min_os": info.get("MinimumOSVersion"),
+                "url_types": url_types,
+                "ats": ({"arbitrary": ats.get(
+                             "NSAllowsArbitraryLoads"),
+                         "local": ats.get(
+                             "NSAllowsLocalNetworking"),
+                         "exceptions": sorted(
+                             (ats.get("NSExceptionDomains")
+                              or {}).keys())}
+                        if isinstance(ats, dict) else None)}
+        except Exception:
+            facts["info_state"] = "unparsable"
+    exe = (facts["info"] or {}).get("executable")
+    if exe and prefix + exe in names:
+        try:
+            head = zipf.read(prefix + exe)[:4]
+            facts["macho"] = _APP_MACHO_MAGICS.get(head)
+        except Exception:
+            facts["macho"] = None
+    if prefix + "embedded.mobileprovision" in names:
+        prov = _ipa_plist_from_provision(
+            zipf.read(prefix + "embedded.mobileprovision"))
+        if prov is None:
+            facts["provision_state"] = "unparsable"
+        else:
+            facts["provision_state"] = "ok"
+            ent = prov.get("Entitlements") or {}
+            facts["provision"] = {
+                "name": prov.get("Name"),
+                "app_id_name": prov.get("AppIDName"),
+                "teams": list(prov.get("TeamIdentifier") or []),
+                "created": prov.get("CreationDate"),
+                "expires": prov.get("ExpirationDate"),
+                "has_devices": bool(prov.get("ProvisionedDevices")),
+                "platforms": list(prov.get("Platform") or []),
+                "entitlements": ent,
+                "get_task_allow": ent.get("get-task-allow")}
+    return facts
+
+
+def _ipa_parse_path(path):
+    with open(path, "rb") as fh:
+        data = fh.read()
+    return _ipa_facts(data)
+
+
+def ipa_parse_upload(data):
+    """Parse one uploaded IPA through its temp file and return
+    the facts dict. The temp file is deleted on every path."""
+    with _app_temp_file(data, ".ipa") as path:
+        return _ipa_parse_path(path)
+
+
+def _ipa_date_text(value):
+    if value is None:
+        return "؟"
+    try:
+        return value.strftime("%Y-%m-%d")
+    except Exception:
+        return str(value)[:10]
+
+
+def _ipa_render(facts, filename):
+    lines = ["🍏 تدقيق IPA",
+             f"الملف: {filename} · الحجم: "
+             f"{_app_fmt_bytes(facts['size'])} · "
+             f"الملفات بالداخل: {facts['file_count']}",
+             f"بصمة SHA-256 للملف: {facts['sha256']}",
+             f"مجلد التطبيق: Payload/{facts['app_dir']}",
+             ""]
+    info = facts["info"]
+    if facts["info_state"] == "ok" and info:
+        lines += [
+            "📦 الهوية (Info.plist):",
+            f"  معرّف الحزمة: {info['bundle_id'] or '؟'}",
+            f"  الاسم: {info['display_name'] or info['name'] or '؟'}",
+            f"  الإصدار: {info['version'] or '؟'} "
+            f"(بناء {info['build'] or '؟'})",
+            f"  الملف التنفيذي: {info['executable'] or '؟'}"
+            + (f" — {facts['macho']}" if facts["macho"]
+               else " — تعذّر التحقق من بصمة Mach-O"),
+            f"  أدنى نظام: iOS {info['min_os'] or '؟'}",
+            ""]
+        schemes = [(t["name"], s) for t in info["url_types"]
+                   for s in t["schemes"]]
+        lines.append(f"🔗 مخططات URL ({len(schemes)}):")
+        if schemes:
+            for name, scheme in schemes[:_APP_LIST_CAP]:
+                lines.append(f"  {scheme}:"
+                             + (f" ({name})" if name else ""))
+            if len(schemes) > _APP_LIST_CAP:
+                lines.append(f"  …و{len(schemes) - _APP_LIST_CAP} "
+                             f"مخططاً إضافياً.")
+        else:
+            lines.append("  لا مخططات URL معلنة.")
+        lines.append("")
+        lines.append("🛡️ أمان النقل (ATS):")
+        ats = info["ats"]
+        if ats is None:
+            lines.append("  لا مفتاح NSAppTransportSecurity — "
+                         "الافتراضي: ATS مفروض بالكامل.")
+        else:
+            arb = ats["arbitrary"]
+            if arb is True:
+                lines.append("  ⚠️ NSAllowsArbitraryLoads: "
+                             "مفعّل — كل الاتصالات مسموحة "
+                             "بلا قيود ATS.")
+            elif arb is False:
+                lines.append("  NSAllowsArbitraryLoads: معطّل "
+                             "صراحة.")
+            else:
+                lines.append("  NSAllowsArbitraryLoads: "
+                             "لم يُعثر عليه في البيان.")
+            if ats["local"] is not None:
+                lines.append(f"  NSAllowsLocalNetworking: "
+                             f"{'مفعّل' if ats['local'] else 'معطّل'}")
+            if ats["exceptions"]:
+                lines.append("  نطاقات الاستثناء: "
+                             + "، ".join(ats["exceptions"]))
+    elif facts["info_state"] == "unparsable":
+        lines.append("📦 الهوية: وُجد Info.plist لكن تعذّر "
+                     "تحليله.")
+    else:
+        lines.append("📦 الهوية: لم يُعثر على Info.plist داخل "
+                     "مجلد التطبيق.")
+    lines.append("")
+    lines.append(f"🧩 إطارات مضمّنة (Frameworks): "
+                 f"{facts['frameworks']}")
+    lines.append("")
+    prov = facts["provision"]
+    if facts["provision_state"] == "ok" and prov:
+        lines += [
+            "📜 ملف التهيئة (embedded.mobileprovision):",
+            f"  الاسم: {prov['name'] or '؟'}",
+            f"  الفريق: "
+            + ("، ".join(prov["teams"]) or "؟"),
+            f"  أُنشئ: {_ipa_date_text(prov['created'])} · "
+            f"ينتهي: {_ipa_date_text(prov['expires'])}",
+            "  التوزيع: "
+            + ("مقيّد بأجهزة مسجّلة (تطوير/مخصص)"
+               if prov["has_devices"]
+               else "بلا قائمة أجهزة (متجر/مؤسسي)"),
+            "  get-task-allow (قابلية التصحيح): "
+            + ("نعم ⚠️" if prov["get_task_allow"] is True
+               else "لا" if prov["get_task_allow"] is False
+               else "لم يُعثر عليه في البيان"),
+            ""]
+        ent = prov["entitlements"]
+        lines.append(f"🔐 الصلاحيات (Entitlements) "
+                     f"({len(ent)}):")
+        if ent:
+            for key in sorted(ent)[:_APP_LIST_CAP]:
+                value = ent[key]
+                if isinstance(value, bool):
+                    shown = "نعم" if value else "لا"
+                elif isinstance(value, (list, tuple)):
+                    shown = "، ".join(str(v) for v in value)
+                elif isinstance(value, dict):
+                    shown = f"({len(value)} عنصراً)"
+                else:
+                    shown = str(value)
+                lines.append(f"  {key}: {shown}")
+            if len(ent) > _APP_LIST_CAP:
+                lines.append(f"  …و{len(ent) - _APP_LIST_CAP} "
+                             f"صلاحية إضافية.")
+        else:
+            lines.append("  لا صلاحيات داخل ملف التهيئة.")
+    elif facts["provision_state"] == "unparsable":
+        lines.append("📜 ملف التهيئة: وُجد "
+                     "embedded.mobileprovision لكن تعذّر "
+                     "استخراج قائمة خصائصه.")
+    else:
+        lines.append("📜 ملف التهيئة: غير مضمّن في هذا "
+                     "الملف — معتاد في نسخ متجر التطبيقات، "
+                     "فتُقرأ الهوية من Info.plist وحده.")
+    lines += ["",
+              "تحليل ثابت محلي بالكامل: لم يُثبَّت التطبيق "
+              "ولم يُشغَّل، وحُذف الملف فور انتهاء التحليل "
+              "ولا يُخزَّن شيء."]
+    return "\n".join(lines)
+
+
+def ipa_card(data, filename="app.ipa"):
+    """The /ipa card for one uploaded IPA's bytes."""
+    try:
+        facts = ipa_parse_upload(data)
+    except (ValueError, RuntimeError) as exc:
+        return f"❌ {exc}"
+    return _ipa_render(facts, filename)
+
+
+_APP_FILE_STEPS = ("apkdiff_await_old", "apkdiff_await_new",
+                   "apkdeep_await_file", "ipa_await_file")
+
+
+def app_file_step(msg, chat_id, state):
+    """The document step for the whole app-file family. A
+    failed upload keeps the step alive for a resend; /start
+    cancels. In /apkdiff the first file's FACTS (never its
+    bytes) ride in the state to the second step."""
+    step = state["step"]
+    is_ipa = step == "ipa_await_file"
+    ext = ".ipa" if is_ipa else ".apk"
+    if not msg.get("document"):
+        send(chat_id, f"❌ أرسل ملف {ext} كمستند، أو /start "
+                      f"للإلغاء.")
+        return
+    doc = msg["document"]
+    filename = doc.get("file_name") or ("app" + ext)
+    if doc.get("file_name") and not filename.lower().endswith(ext):
+        send(chat_id, f"❌ امتداد غير مدعوم لهذه الأداة — "
+                      f"المطلوب {ext}. أعد الإرسال أو /start "
+                      f"للإلغاء.")
+        return
+    if (doc.get("file_size") or 0) > _APP_MAX_BYTES:
+        send(chat_id, "❌ حجم الملف يتجاوز حد التحليل "
+                      "(20MB) — وهو حدّ واجهة تيليجرام "
+                      "لتنزيل ملفات البوتات.")
+        return
+    try:
+        data = download_app_bytes(doc["file_id"])
+    except Exception as exc:
+        send(chat_id, f"❌ تعذّر تنزيل الملف: {exc} أعد "
+                      f"الإرسال أو /start للإلغاء.")
+        return
+    if step == "apkdeep_await_file":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ التدقيق الثابت في الملف…")
+        send_long(chat_id, apkdeep_card(data, filename), MAIN_KB)
+        return
+    if step == "ipa_await_file":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔎 جارٍ التدقيق الثابت في الملف…")
+        send_long(chat_id, ipa_card(data, filename), MAIN_KB)
+        return
+    try:
+        facts = apk_parse_upload(data)
+    except (ValueError, RuntimeError) as exc:
+        send(chat_id, f"❌ {exc} أعد إرسال ملف APK صالح، أو "
+                      f"/start للإلغاء.")
+        return
+    except Exception as exc:
+        send(chat_id, f"❌ تعذّر إكمال التحليل: {exc} أعد "
+                      f"الإرسال أو /start للإلغاء.")
+        return
+    if step == "apkdiff_await_old":
+        STATE[chat_id] = {"step": "apkdiff_await_new",
+                          "apkdiff_old": facts}
+        send(chat_id,
+             f"✅ قُبلت النسخة الأقدم: "
+             f"{facts['package'] or '؟'} — الإصدار "
+             f"{facts['version_name'] or '؟'} "
+             f"({facts['version_code'] or '؟'}).\n"
+             "الآن أرسل ملف النسخة الأحدث (APK) كمستند "
+             "(حتى 20MB)، أو /start للإلغاء.")
+        return
+    old = state.get("apkdiff_old") or {}
+    STATE.pop(chat_id, None)
+    send_long(chat_id, apkdiff_card(old, facts), MAIN_KB)
 # ---------------------------------------------------------------- v12.70
 # «أرشيف الروابط وأشباحه» (bot v12.70):
 # stage T2 of the students' 100-tool table
@@ -38743,6 +39880,18 @@ def handle_message(msg):
                 "step": "codemine_await_query"}
             send(chat_id, CODEMINE_PROMPT)
         return
+    if text.startswith("/apkdiff"):
+        STATE[chat_id] = {"step": "apkdiff_await_old"}
+        send(chat_id, APKDIFF_PROMPT_OLD)
+        return
+    if text.startswith("/apkdeep"):
+        STATE[chat_id] = {"step": "apkdeep_await_file"}
+        send(chat_id, APKDEEP_PROMPT)
+        return
+    if text.startswith("/ipa"):
+        STATE[chat_id] = {"step": "ipa_await_file"}
+        send(chat_id, IPA_PROMPT)
+        return
     if text.startswith("/exposed"):
         STATE[chat_id] = {"step": "exposed_await_target"}
         send(chat_id, EXPOSED_PROMPT)
@@ -40810,6 +41959,9 @@ def handle_message(msg):
             report = f"❌ تعذّر إكمال فحص التبعيات: {exc}"
         send_long(chat_id, report, MAIN_KB)
         return
+    if state and state["step"] in _APP_FILE_STEPS:
+        app_file_step(msg, chat_id, state)
+        return
     if state and state["step"] == "pcap_await_file":
         if not msg.get("document"):
             send(chat_id, "❌ أرسل ملف الالتقاط كمستند (.pcap أو "
@@ -41188,6 +42340,15 @@ def handle_callback(cb):
     elif data == "codemine_card":
         STATE[chat_id] = {"step": "codemine_await_query"}
         send(chat_id, CODEMINE_PROMPT)
+    elif data == "apkdiff_card":
+        STATE[chat_id] = {"step": "apkdiff_await_old"}
+        send(chat_id, APKDIFF_PROMPT_OLD)
+    elif data == "apkdeep_card":
+        STATE[chat_id] = {"step": "apkdeep_await_file"}
+        send(chat_id, APKDEEP_PROMPT)
+    elif data == "ipa_card":
+        STATE[chat_id] = {"step": "ipa_await_file"}
+        send(chat_id, IPA_PROMPT)
     elif data == "exposed_files":
         STATE[chat_id] = {"step": "exposed_await_target"}
         send(chat_id, EXPOSED_PROMPT)
