@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.88"
+BOT_VERSION = "v12.89"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1734,6 +1734,57 @@ CATALOG_NOTE = (
     "مكان، وذيلها يرسل "
     "الطالب إلى /reportqa "
     "قبل إرساله بنفسه. "
+    "(88) وصفة مختبر المطابقة — "
+    "وصفة تدرّب تُجمَّع من بصمة "
+    "توأم الطالب المحفوظة "
+    "ومحتوى البوت المنشور وحدهما: "
+    "بنود بصمة التقنية كما حفظها "
+    "/twin، ومواضيع تدرّب من جدول "
+    "مطابقة بصمة→موضوع منشور "
+    "ومحدود (ووردبريس وPHP "
+    "وGraphQL وتدفقات التفويض "
+    "وغيرها — لا يطابِق إلا بحضور "
+    "الإشارة حرفياً في بند "
+    "محفوظ)، وإشارات البصمة التي "
+    "طابَقها الجدول، ومؤشرات "
+    "لدروس المسارات التخصصية "
+    "(تُقرأ من بيانات TRACKS "
+    "نفسها) وبطاقات مكتبة "
+    "الأنماط (تُقرأ من _PLIB_SEEDS "
+    "نفسها — لا قائمة ثانية "
+    "منسوخة في أي مكان)، وقائمة "
+    "إعداد مختبر محلي بالكلمات "
+    "وحدها بلا أي أمر: تثبيت نفس "
+    "البرمجية مفتوحة المصدر "
+    "محلياً بالإصدار الذي تعلنه "
+    "البصمة نفسها بجانب اسم "
+    "المنتج (إصدار لا يُخترع "
+    "أبداً — وغيابه يُطبع سطراً "
+    "أخفّ)، وحسابان محليان "
+    "ببيانات مميزة، ولقطة قبل "
+    "التمرّن وبعده. المواضيع "
+    "مواضيع تدرّب على نسخة "
+    "الطالب المحلية وقراءته — "
+    "لا خطوة ضد أي نظام حيّ "
+    "في الوصفة كلها، وقسم الهدف "
+    "الحقيقي سطر توثيق واحد "
+    "يرسل إلى /proofchain. "
+    "بصمة لا يطابِقها أي حكم "
+    "تأخذ المواضيع العامة "
+    "المنشورة مع سطر الصدق "
+    "«لا مواضيع مخصصة لهذه "
+    "البصمة بعد»، وقرب مطابقة "
+    "لا يمنح وصفة مخصصة. "
+    "توأم بلا بنود تقنية مقاسة "
+    "يُطبع بصدق مع إعادة بناء "
+    "/twin، وبرنامج بلا توأم "
+    "يُطبع بغيابه (وملفّه بلا "
+    "توأم فرع معلن). الوصفة "
+    "تُحسَب لحظياً ولا تُخزَّن: "
+    "صفر شبكة وصفر كتابة "
+    "(مُثبَتان بتسميم urlopen "
+    "وجاسوس المحوّل)، ولا ترى "
+    "إلا توائم صاحبها. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -3511,6 +3562,7 @@ MAIN_KB = kb([
     [("📈 محلل اتجاهات الاستغلال", "trend_card")],
     [("🌐 مترجم ردود المحكّمين", "triage_card")],
     [("🧾 بانية سلسلة الإثبات", "proofchain_card")],
+    [("🧪 وصفة مختبر المطابقة", "labrecipe_card")],
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
@@ -40200,6 +40252,699 @@ def proofchain_family_of(text):
             return key
     return None
 
+# ---------------------------------------------------------------- v12.89
+# «🧪 وصفة مختبر المطابقة» (bot v12.89):
+# stage E9 of the expert list — a matching-
+# lab practice recipe. The student picks
+# one of HIS OWN stored twins (/twin) and
+# the bot assembles a PRACTICE PLAN for
+# that twin's fingerprint out of stored
+# data and the bot's own published content
+# alone: the twin's tech items as stored,
+# a PUBLISHED stack→theme mapping table,
+# pointers into the specialization tracks
+# (TRACKS, v12.63) and the pattern library
+# (_PLIB_SEEDS, v12.68) — read from those
+# data structures themselves, never a
+# second copied list — a local-lab setup
+# checklist in words, and ONE closing line
+# for the real target (documentation only,
+# pointing at /proofchain).
+#
+# DOCTRINE:
+# * ASSEMBLY ONLY: the card reads
+#   twin_get (+ program_get_dossier for
+#   one honesty variant) and nothing
+#   else — zero network (test-poisoned),
+#   zero writes (adapter-spy pinned).
+#   The recipe is computed on the spot
+#   and never stored.
+# * THE RECIPE TRAINS THE STUDENT ON HIS
+#   OWN LOCAL LAB AND HIS OWN READING.
+#   Themes are TOPICS to practise on his
+#   own local copy — never steps against
+#   any real system; the lab checklist
+#   carries no commands; the real-target
+#   section is a single documentation
+#   line. Nothing here is a procedure
+#   against the target.
+# * THE MAPPING IS PUBLISHED AND FINITE
+#   (_LABR_RULES below, mirrored in the
+#   README chapter): a rule fires only
+#   when one of its needles literally
+#   appears in a stored tech item's
+#   name/detail text. A stack no rule
+#   matches gets the published generic
+#   fallback themes AND the honest line
+#   «لا مواضيع مخصصة لهذه البصمة بعد» —
+#   a near-miss never earns a custom
+#   recipe.
+# * VERSIONS ARE THE FINGERPRINT'S OWN:
+#   an install line names a product +
+#   version ONLY when the stored detail
+#   itself prints that version next to
+#   the product's name; an installable
+#   product with no stored version gets
+#   the softer «no version disclosed»
+#   line — a version is never invented.
+# * POINTERS RESOLVE OR DO NOT PRINT:
+#   track pointers name lessons of the
+#   TRACKS data and pattern pointers
+#   name seed cards of _PLIB_SEEDS; the
+#   integrity tests pin every rule's
+#   track keys against TRACKS and every
+#   class against the seed classes, so
+#   a pointer can never dangle.
+
+LABRECIPE_PROMPT = (
+    "🧪 وصفة مختبر المطابقة: اختر "
+    "توأماً من توائمك المحفوظة، وسأبني "
+    "لك وصفة تدرّب على مختبرك المحلي "
+    "من بصمته المحفوظة وحدها: مواضيع "
+    "تدرّب من جدول مطابقة منشور، "
+    "ودروساً وبطاقات من محتوى البوت "
+    "نفسه، وقائمة إعداد لمختبرك — "
+    "بلا شبكة وبلا كتابة.")
+
+_LABR_THEME_CAP = 9
+_LABR_ITEM_CAP = 12
+_LABR_LESSONS_PER_TRACK = 3
+_LABR_OSS_CAP = 3
+
+# The published stack→theme mapping.
+# Order is significant: rules are
+# evaluated in table order, themes and
+# pointers accumulate in that order,
+# and duplicates collapse to the first
+# occurrence. «oss» is (display name,
+# locally-installable open source) or
+# None; the version is read from the
+# stored fingerprint, never from here.
+_LABR_RULES = (
+    {"key": "wordpress",
+     "label": "ووردبريس",
+     "needles": ("wordpress",),
+     "themes": (
+         "إدارة الإضافات والقوالب "
+         "وصلاحياتها في نسختك المحلية",
+         "أدوار المستخدمين وقدراتهم — "
+         "من المشرف إلى المشترك",
+         "واجهة REST API في ووردبريس "
+         "ومساراتها العامة"),
+     "tracks": ("api",),
+     "classes": ("access", "auth",
+                 "config"),
+     "oss": ("WordPress", True)},
+    {"key": "joomla",
+     "label": "جوملا",
+     "needles": ("joomla",),
+     "themes": (
+         "إدارة المكوّنات والقوالب "
+         "وصالحياتها في نسختك المحلية",
+         "مستويات الوصول وأدوار "
+         "المستخدمين",
+         "تهيئة مسارات الإدارة وحمايتها"),
+     "tracks": (),
+     "classes": ("access", "config"),
+     "oss": ("Joomla", True)},
+    {"key": "drupal",
+     "label": "دروبال",
+     "needles": ("drupal",),
+     "themes": (
+         "نظام الأذونات والأدوار في "
+         "دروبال",
+         "إدارة الوحدات وتحديثاتها",
+         "تهيئة الوصول إلى الملفات "
+         "والأدلة"),
+     "tracks": (),
+     "classes": ("access", "config"),
+     "oss": ("Drupal", True)},
+    {"key": "magento",
+     "label": "ماجنتو",
+     "needles": ("magento",),
+     "themes": (
+         "أدوار الإدارة ونطاقات "
+         "صلاحياتها",
+         "منطق الأسعار والعروض "
+         "والكوبونات في متجرك المحلي"),
+     "tracks": ("logic",),
+     "classes": ("logic", "access"),
+     "oss": ("Magento", True)},
+    {"key": "shopify",
+     "label": "شوبيفاي",
+     "needles": ("shopify",),
+     "themes": (
+         "منطق الخصومات والأسعار في "
+         "متجر تطوير تملكه",
+         "تطبيقات المتجر وصلاحيات "
+         "وصولها لبياناته"),
+     "tracks": ("logic",),
+     "classes": ("logic",),
+     "oss": None},
+    {"key": "laravel",
+     "label": "لارافيل",
+     "needles": ("laravel",),
+     "themes": (
+         "مسارات التطبيق ووسطاء "
+         "التفويض (Middleware)",
+         "إدارة الجلسات ورموز CSRF "
+         "في لارافيل"),
+     "tracks": ("api",),
+     "classes": ("access", "auth"),
+     "oss": ("Laravel", True)},
+    {"key": "django",
+     "label": "جانغو",
+     "needles": ("django",),
+     "themes": (
+         "نموذج أذونات Django ولوحة "
+         "الإدارة",
+         "إدارة الجلسات ورموز CSRF "
+         "في Django"),
+     "tracks": ("api",),
+     "classes": ("access", "auth"),
+     "oss": ("Django", True)},
+    {"key": "aspnet",
+     "label": "ASP.NET",
+     "needles": ("asp.net", "aspnet"),
+     "themes": (
+         "حالة العرض (ViewState) "
+         "كمفهوم وكيف تُحمى",
+         "جلسات ASP.NET وتهيئة ملفات "
+         "تعريف الارتباط"),
+     "tracks": (),
+     "classes": ("auth", "config"),
+     "oss": ("ASP.NET", False)},
+    {"key": "rails",
+     "label": "Ruby on Rails",
+     "needles": ("ruby on rails",),
+     "themes": (
+         "مسارات التطبيق وأدوار "
+         "الإدارة",
+         "إدارة الجلسات ورموز CSRF "
+         "في Rails"),
+     "tracks": ("api",),
+     "classes": ("access", "auth"),
+     "oss": ("Ruby on Rails", True)},
+    {"key": "express",
+     "label": "Node.js/Express",
+     "needles": ("express", "node.js",
+                 "nodejs"),
+     "themes": (
+         "سلاسل الوسطاء (Middleware) "
+         "وترتيبها",
+         "إدارة جلسات Node ورموز "
+         "الوصول"),
+     "tracks": ("api",),
+     "classes": ("api", "auth"),
+     "oss": ("Node.js", True)},
+    {"key": "php",
+     "label": "PHP",
+     "needles": ("php",),
+     "themes": (
+         "إدارة الجلسات وملفات تعريف "
+         "الارتباط في تطبيق PHP من "
+         "بنائك",
+         "رفع الملفات ومعالجتها بأمان "
+         "في تطبيقك المحلي",
+         "تضمين الملفات والمسارات — "
+         "المفهوم وكيف يُسدّ"),
+     "tracks": (),
+     "classes": ("auth", "config"),
+     "oss": ("PHP", True)},
+    {"key": "graphql",
+     "label": "GraphQL",
+     "needles": ("graphql",),
+     "themes": (
+         "الاستعلامات المتداخلة وحدود "
+         "العمق في خادم GraphQL "
+         "تشغّله أنت",
+         "الاستبطان (Introspection): "
+         "متى يبقى ومتى يُعطَّل",
+         "التفويض على مستوى الحقل لا "
+         "على مستوى المسار"),
+     "tracks": ("api",),
+     "classes": ("api", "access"),
+     "oss": None},
+    {"key": "authflow",
+     "label": "تدفقات التفويض والهوية",
+     "needles": ("jwt", "oauth",
+                 "openid", "saml"),
+     "themes": (
+         "تدفقات التفويض (OAuth 2.0) "
+         "من الطرف إلى الطرف في "
+         "مختبرك",
+         "رموز الهوية (JWT) وبنيتها "
+         "وانتهاؤها",
+         "انضباط redirect_uri وتسجيل "
+         "النطاقات"),
+     "tracks": ("sso",),
+     "classes": ("auth",),
+     "oss": None},
+    {"key": "jquery",
+     "label": "jQuery",
+     "needles": ("jquery",),
+     "themes": (
+         "المكتبات القديمة في "
+         "الصفحة: ما الذي تعلنه عن "
+         "نفسها",
+         "إدخال المحتوى إلى DOM — "
+         "المفهوم وكيف يُرمَّز"),
+     "tracks": (),
+     "classes": ("xss",),
+     "oss": None},
+    {"key": "frontend",
+     "label": "أطر الواجهات",
+     "needles": ("next.js", "nuxt",
+                 "angular", "react",
+                 "vue"),
+     "themes": (
+         "كل ما يصل المتصفح كتاب "
+         "مفتوح: قراءة حزمة الواجهة",
+         "الروابط العميقة ومعاملاتها "
+         "في تطبيقات الصفحة الواحدة"),
+     "tracks": (),
+     "classes": ("info", "xss"),
+     "oss": None},
+    {"key": "server",
+     "label": "خوادم الويب",
+     "needles": ("apache", "nginx",
+                 "microsoft-iis",
+                 "litespeed", "openresty"),
+     "themes": (
+         "تهيئة الخادم: ما الذي "
+         "يعلنه في ترويساته ولماذا "
+         "يُخفى",
+         "ملفات التهيئة والأدلة "
+         "الحساسة وحدود الوصول إليها"),
+     "tracks": (),
+     "classes": ("config", "info"),
+     "oss": None},
+)
+
+_LABR_FALLBACK_THEMES = (
+    "قراءة بصمة أي نظام: ما الذي "
+    "يعلنه عن نفسه ولماذا",
+    "بناء حسابين محليين وزرع بيانات "
+    "مميزة للمقارنة بينهما",
+    "توثيق ما تراه: لقطات وملاحظات "
+    "قبل أي استنتاج")
+
+# Server products named by the twin's
+# own «الخادم» items, token -> (display,
+# locally installable). Read from the
+# stored detail's token/version pairs —
+# the same pairs _cve_products reads.
+_LABR_SERVER_PRODUCTS = {
+    "apache": ("Apache HTTP Server", True),
+    "nginx": ("nginx", True),
+    "openresty": ("OpenResty", True),
+    "microsoft-iis": ("Microsoft IIS",
+                      False),
+    "litespeed": ("LiteSpeed", False)}
+
+_LABR_DOCTRINE = (
+    "وصفة تدرّب تُبنى من بصمة توأمك "
+    "المحفوظة ومحتوى البوت المنشور "
+    "وحدهما: مواضيع تدرّب على مختبرك "
+    "المحلي وقراءتك — لا إجراء هنا "
+    "ضد أي نظام حيّ.")
+
+_LABR_TARGET_LINE = (
+    "📌 على الهدف الحقيقي لاحقاً: "
+    "التوثيق فقط — ابنِ سلسلة إثباتك "
+    "بـ/proofchain، وراجع مسودّتك "
+    "بـ/reportqa قبل أن ترسل بنفسك "
+    "وباسمك.")
+
+
+def labrecipe_fingerprint(twin):
+    """The twin's stored tech items,
+    deduplicated by (name, detail) in
+    stored order, from the current
+    snapshot's roots whose tech leg
+    measured ok. Nothing else of the
+    twin is read."""
+    items, seen = [], set()
+    snap = (twin or {}).get("current") \
+        or {}
+    for _root, legs in (snap.get("roots")
+                        or {}).items():
+        tech = (legs or {}).get("tech") \
+            or {}
+        if not tech.get("ok"):
+            continue
+        for it in tech.get("items") or []:
+            name = (it.get("name")
+                    or "").strip()
+            detail = (it.get("detail")
+                      or "").strip()
+            if not name and not detail:
+                continue
+            key = (name, detail)
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append({"name": name,
+                          "detail": detail})
+    return items
+
+
+def _labr_item_text(item):
+    return (f"{item.get('name', '')} "
+            f"{item.get('detail', '')}").lower()
+
+
+def labrecipe_match(items):
+    """The published mapping applied:
+    [(rule, [matched items])] in table
+    order, for every rule with at least
+    one needle literally present in a
+    stored item's name/detail text."""
+    out = []
+    for rule in _LABR_RULES:
+        hits = [it for it in items
+                if any(n in _labr_item_text(it)
+                       for n in rule["needles"])]
+        if hits:
+            out.append((rule, hits))
+    return out
+
+
+def labrecipe_themes(matched):
+    """(themes, overflow): the matched
+    rules' themes in table order,
+    deduplicated, capped at
+    _LABR_THEME_CAP with the overflow
+    counted. Empty match -> the
+    published fallback themes, no
+    overflow."""
+    if not matched:
+        return (list(_LABR_FALLBACK_THEMES),
+                0)
+    themes = []
+    for rule, _hits in matched:
+        for t in rule["themes"]:
+            if t not in themes:
+                themes.append(t)
+    overflow = max(
+        0, len(themes) - _LABR_THEME_CAP)
+    return (themes[:_LABR_THEME_CAP],
+            overflow)
+
+
+def labrecipe_pointers(matched):
+    """(track_lines, plib_lines): the
+    «من البوت» pointers, resolved
+    against the live TRACKS lessons and
+    _PLIB_SEEDS cards — a pointer is
+    printed only for content that
+    exists in those structures.
+    Tracks: each matched track once
+    (rule order), with its first
+    _LABR_LESSONS_PER_TRACK lesson
+    titles. Patterns: each matched
+    class once (rule order), with
+    every seed card of that class."""
+    track_keys, classes = [], []
+    for rule, _hits in matched:
+        for k in rule["tracks"]:
+            if k not in track_keys:
+                track_keys.append(k)
+        for c in rule["classes"]:
+            if c not in classes:
+                classes.append(c)
+    track_lines = []
+    for key in track_keys:
+        track = TRACKS.get(key)
+        if not track:
+            continue
+        lessons = track.get("lessons") \
+            or []
+        shown = lessons[
+            :_LABR_LESSONS_PER_TRACK]
+        for lesson in shown:
+            track_lines.append(
+                f"📚 {lesson['title']} — "
+                f"افتحه بـ/tracks "
+                f"({track['name']})")
+        if len(lessons) > len(shown):
+            track_lines.append(
+                f"…وبقية دروس "
+                f"{track['name']} في "
+                f"/tracks")
+    plib_lines = []
+    for cls in classes:
+        label = _QA_CLASS_LABELS.get(
+            cls, cls)
+        for card in _PLIB_SEEDS:
+            if card["class"] == cls:
+                plib_lines.append(
+                    f"📚 {card['title']} — "
+                    f"افتحها بـ/plib "
+                    f"(صنف {label})")
+    return track_lines, plib_lines
+
+
+def _labr_version_for(product, texts):
+    """The version the fingerprint
+    itself prints next to the product's
+    name («WordPress 6.4.2»,
+    «Apache/2.4.49») — else None. A
+    version is never taken from
+    anywhere else."""
+    pat = re.compile(
+        re.escape(product)
+        + r"[/ ]\s*v?(\d+\.\d+"
+          r"(?:\.\d+)?)",
+        re.IGNORECASE)
+    for t in texts:
+        m = pat.search(t or "")
+        if m:
+            return m.group(1)
+    return None
+
+
+def _labr_lab_lines(items, matched):
+    """The local-lab checklist lines:
+    install lines for the matched
+    rules' installable open-source
+    products and for server products
+    the stored «الخادم» items name
+    (versioned from the fingerprint
+    when it prints one), then the
+    generic lab-hygiene lines. No
+    commands anywhere — words only."""
+    lines, named = [], set()
+
+    def add_install(display, version):
+        if display in named or \
+                len(named) >= _LABR_OSS_CAP:
+            return
+        named.add(display)
+        if version:
+            lines.append(
+                f"• ثبّت {display} "
+                f"{version} محلياً على "
+                f"جهازك — نفس الإصدار "
+                f"المعلن في البصمة — "
+                f"وتدرّب عليه وحده")
+        else:
+            lines.append(
+                f"• ثبّت {display} "
+                f"محلياً على جهازك "
+                f"(البصمة لم تعلن "
+                f"إصداراً — ثبّت إصداراً "
+                f"مستقراً ودوّن إصداره "
+                f"في ملاحظاتك)")
+
+    for rule, hits in matched:
+        oss = rule.get("oss")
+        if not oss or not oss[1]:
+            continue
+        texts = [it.get("detail", "")
+                 for it in hits]
+        add_install(
+            oss[0],
+            _labr_version_for(oss[0],
+                              texts))
+    server_texts = [
+        it.get("detail", "")
+        for it in items
+        if it.get("name") == "الخادم"]
+    for text in server_texts:
+        for token, version in re.findall(
+                r"([A-Za-z][\w.-]*)/"
+                r"(\d[\w.-]*)", text or ""):
+            entry = _LABR_SERVER_PRODUCTS.get(
+                token.lower())
+            if entry and entry[1]:
+                add_install(
+                    entry[0],
+                    version.rstrip(".-"))
+    lines += [
+        "• أنشئ حسابين محليين منفصلين "
+        "(أ) و(ب) وازرع في كلٍّ منهما "
+        "بيانات مميّزة تعرفها — منهجية "
+        "الحسابين توثّق الفروق لا "
+        "الانطباعات",
+        "• خذ نسخة احتياطية أو لقطة "
+        "من مختبرك قبل التمرّن وبعده، "
+        "وقارن الحالتين",
+        "• كل التمرّن على نسختك "
+        "المحلية وحدها — لا على أي "
+        "نظام حيّ"]
+    return lines
+
+
+def _labr_no_twin_card(user_id, name):
+    """The honest card when the caller
+    has no stored twin under this name:
+    a dossier-without-twin variant when
+    he owns a dossier of that name."""
+    dossier = program_get_dossier(
+        user_id, name) if name else None
+    lines = ["🧪 وصفة مختبر المطابقة"]
+    if dossier is not None:
+        lines.append(
+            f"❌ لديك ملفّ برنامج "
+            f"«{dossier['name']}» لكن "
+            f"لا توأم محفوظاً له بعد — "
+            f"الوصفة تُبنى من بصمة "
+            f"التوأم.")
+    else:
+        lines.append(
+            f"❌ لا توأم محفوظاً باسم "
+            f"«{name}» عندك — الوصفة "
+            f"تُبنى من بصمة توأم "
+            f"محفوظ.")
+    lines.append(
+        "ابنِ التوأم بـ/twin ثم ارجع "
+        "هنا — ما إن تُحفظ بصمته حتى "
+        "تُبنى وصفتك منها.")
+    return "\n".join(lines)
+
+
+def labrecipe_card(user_id, program):
+    """The recipe card for one of the
+    caller's own stored twins — computed
+    from the twin's stored fingerprint
+    + the bot's published content only,
+    writes nothing, touches no
+    network."""
+    name = (program or "").strip()
+    twin = twin_get(user_id, name) \
+        if name else None
+    if twin is None:
+        return _labr_no_twin_card(
+            user_id, name)
+    items = labrecipe_fingerprint(twin)
+    if not items:
+        return "\n".join([
+            "🧪 وصفة مختبر المطابقة — "
+            f"«{twin['program']}»",
+            "❌ التوأم محفوظ، لكن ساق "
+            "التقنية فيه لم تقس أي بند "
+            "— لا بصمة تُبنى عليها "
+            "وصفة.",
+            "أعد بناء التوأم بـ/twin "
+            "ليقيس البصمة، ثم ارجع "
+            "هنا."])
+    matched = labrecipe_match(items)
+    themes, overflow = labrecipe_themes(
+        matched)
+    track_lines, plib_lines = \
+        labrecipe_pointers(matched)
+    lines = [
+        "🧪 وصفة مختبر المطابقة — "
+        f"«{twin['program']}»",
+        _LABR_DOCTRINE,
+        "",
+        "🧬 البصمة (كما حفظها /twin):"]
+    shown = items[:_LABR_ITEM_CAP]
+    for it in shown:
+        if it["detail"]:
+            lines.append(
+                f"• {it['name']}: "
+                f"{it['detail']}")
+        else:
+            lines.append(f"• {it['name']}")
+    extra = len(items) - len(shown)
+    if extra > 0:
+        lines.append(
+            f"…و{extra} بنداً آخر في "
+            f"البصمة المحفوظة")
+    if matched:
+        lines.append(
+            "🔎 إشارات طابَقها جدول "
+            "المطابقة: "
+            + " • ".join(
+                rule["label"]
+                for rule, _h in matched))
+    lines.append("")
+    lines.append(
+        "🎯 مواضيع التدرّب (في مختبرك "
+        "المحلي):")
+    if not matched:
+        lines.append(
+            "لا مواضيع مخصصة لهذه "
+            "البصمة بعد — هذه مواضيع "
+            "تدرّب عامة:")
+    for t in themes:
+        lines.append(f"• {t}")
+    if overflow > 0:
+        lines.append(
+            f"…و{overflow} مواضيع أخرى "
+            f"في جدول المطابقة")
+    lines.append("")
+    lines.append("📚 من البوت:")
+    if track_lines or plib_lines:
+        lines.extend(track_lines)
+        lines.extend(plib_lines)
+    else:
+        lines.append(
+            "📌 لا محتوى مخصّصاً في "
+            "البوت لهذه البصمة بعد — "
+            "الأقرب عموماً: 🌐 مسار "
+            "API في /tracks ومكتبة "
+            "الأنماط في /plib")
+    lines.append("")
+    lines.append("🛠️ إعداد مختبرك "
+                 "المحلي:")
+    lines.extend(_labr_lab_lines(
+        items, matched))
+    lines.append("")
+    lines.append(_LABR_TARGET_LINE)
+    return "\n".join(lines)
+
+
+def labrecipe_twins_kb(user_id):
+    rows = []
+    for i, row in enumerate(
+            twin_rows_for(user_id)):
+        rows.append([(
+            f"👥 {row['program']}",
+            f"labr_p:{i}")])
+    return kb(rows)
+
+
+def labrecipe_twins_card(user_id):
+    """(text, keyboard|None): the twin
+    picker — or the honest no-twin card
+    when the caller has none."""
+    mine = twin_rows_for(user_id)
+    if not mine:
+        return ("\n".join([
+            "🧪 وصفة مختبر المطابقة",
+            "❌ لا توائم محفوظة عندك "
+            "بعد — الوصفة تُبنى من "
+            "بصمة توأم محفوظ.",
+            "ابنِ أول توأم بـ/twin "
+            "(لبرنامج من ملفّاتك)، ثم "
+            "ارجع هنا."]), None)
+    return (LABRECIPE_PROMPT,
+            labrecipe_twins_kb(user_id))
+
+
 # ---------------------------------------------------------------- v12.84
 # «🛡️ رادار الانتحال والتصيّد» (bot v12.84):
 # expert-list stage E4 — DEFENSIVE brand
@@ -47999,6 +48744,26 @@ def handle_message(msg):
                     "step": "proofchain_await_program"}
                 send(chat_id, txt, mkb)
         return
+    if text.startswith("/labrecipe"):
+        arg = text[len("/labrecipe"):].strip()
+        if arg:
+            try:
+                card = labrecipe_card(
+                    user.get("id"), arg)
+            except Exception as exc:
+                card = (f"❌ تعذّر إكمال "
+                        f"الوصفة: {exc}")
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            txt, mkb = labrecipe_twins_card(
+                user.get("id"))
+            if mkb is None:
+                send_long(chat_id, txt, MAIN_KB)
+            else:
+                STATE[chat_id] = {
+                    "step": "labrecipe_await_program"}
+                send(chat_id, txt, mkb)
+        return
     if text.startswith("/headers"):
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
@@ -49100,6 +49865,16 @@ def handle_message(msg):
                 user.get("id"), prog, fam)
         except Exception as exc:
             card = f"❌ تعذّر إكمال البطاقة: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "labrecipe_await_program":
+        STATE.pop(chat_id, None)
+        try:
+            card = labrecipe_card(
+                user.get("id"), text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الوصفة: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "exposed_await_target":
@@ -50712,6 +51487,36 @@ def handle_callback(cb):
                 card = (f"❌ تعذّر إكمال "
                         f"البطاقة: {exc}")
             send_long(chat_id, card, MAIN_KB)
+    elif data == "labrecipe_card":
+        txt, mkb = labrecipe_twins_card(
+            user.get("id"))
+        if mkb is None:
+            send_long(chat_id, txt, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "labrecipe_await_program"}
+            send(chat_id, txt, mkb)
+    elif data.startswith("labr_p:"):
+        try:
+            idx = int(data[len("labr_p:"):])
+        except ValueError:
+            idx = -1
+        mine = twin_rows_for(
+            user.get("id"))
+        if 0 <= idx < len(mine):
+            STATE.pop(chat_id, None)
+            try:
+                card = labrecipe_card(
+                    user.get("id"),
+                    mine[idx]["program"])
+            except Exception as exc:
+                card = (f"❌ تعذّر إكمال "
+                        f"الوصفة: {exc}")
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            send(chat_id, "❌ تغيّرت قائمة "
+                          "التوائم — ابدأ من "
+                          "جديد بـ /labrecipe.")
     elif data == "apkdiff_card":
         STATE[chat_id] = {"step": "apkdiff_await_old"}
         send(chat_id, APKDIFF_PROMPT_OLD)
