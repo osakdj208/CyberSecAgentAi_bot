@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.84"
+BOT_VERSION = "v12.85"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1493,6 +1493,58 @@ CATALOG_NOTE = (
     "قد يكون مشروعاً أو انتحالاً، "
     "التحقق يدوي؛ فالوجود إشارة لا "
     "اتهام. "
+    "(84) بطاقة استخبارات المنظمة — "
+    "تجميع فقط: بطاقة علنية واحدة عن "
+    "منظمة من سيقان موجودة أصلاً، كل "
+    "قسم بساقه ويُعلَن فشله وحده ولا "
+    "يُخمَّن غائبه. التسجيل من قراءة "
+    "RDAP واحدة على نفس نقطة النهاية "
+    "وأداة الجلب اللتين تستعملهما "
+    "بطاقة النطاق الفورية: المسجّل "
+    "وتاريخا الإنشاء والانتهاء "
+    "والحالة، ومنظمة المسجِّل وبلده "
+    "من كيان المسجِّل حين ينشرهما "
+    "السجلّ (الاسم الشخصي للمسجِّل لا "
+    "يُطبع أبداً، وما لم يُنشر يُطبع "
+    "«غير منشور»). والعمر العلني "
+    "ثلاث حقائق مؤرّخة مستقلة "
+    "بمصادرها مسمّاة — إنشاء النطاق "
+    "في RDAP، وأول شهادة في سجلّات "
+    "الشفافية، وأول لقطة في فهرسَي "
+    "الأرشيف — لا تُدمج في عمر "
+    "مخترع؛ وسطر «حضور علني موثّق "
+    "منذ» يأخذ أقدم الحقائق الموجودة "
+    "باسم مصدرها وبذات دقّتها (السنة "
+    "تبقى سنة)، وحقيقة فشل مصدرها "
+    "تُعلَن في سطرها ولا تنافس على "
+    "الأقدمية. وملخّص البنية يستدعي "
+    "مصنّفات /dna وجدولَيها نفسهما "
+    "(مزوّد DNS والبريد والاستضافة "
+    "ومُصدِر الشهادة) لا نسخاً عنها. "
+    "وقنوات الاتصال المنشورة "
+    "تُستخرج بنمط نصّي من جسم "
+    "الصفحة الرئيسية الذي جلبته ساق "
+    "التقنية أصلاً فقط — لا صفحة "
+    "أخرى تُجلب أبداً — والاستخراج "
+    "من صفحة أجابت بحالة دون 400 "
+    "فقط فلا تُنسب عناوين صفحة خطأ "
+    "إلى المنظمة، ولواحق ملفات "
+    "الصور والأنماط (png وjpg وsvg "
+    "وcss وjs ونحوها) ليست نطاقات "
+    "بريد، ونطاقات المثال النائبة "
+    "(example.com وأخواتها و"
+    "domain.com) نصّ قوالب لا قنوات "
+    "اتصال، والمكرر ينهار بحساسية "
+    "حالة الأحرف محتفظاً بأول ظهور "
+    "كما طُبع، والحدّ 5 عناوين "
+    "والباقي يُحتسب، وأسماء "
+    "abuse وsecurity وcontact "
+    "تُعلَّم «قناة إبلاغ». وسطر "
+    "سطح بعدد أسماء سجلّات الشفافية "
+    "وبصمات التقنية. والتذييل "
+    "يوجّه: /twin للخريطة الكاملة، "
+    "/relmap للعلاقات، /history "
+    "للخط الزمني. ولا يُخزَّن شيء. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -3266,6 +3318,7 @@ MAIN_KB = kb([
      ("🕸️ خريطة علاقات الأصول", "relmap_card")],
     [("🕰️ آلة زمن الأصول", "history_card"),
      ("🎣 مؤشرات CNAME المعلّق", "dangle_card")],
+    [("🏢 بطاقة استخبارات المنظمة", "orgcard_card")],
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
@@ -36863,6 +36916,740 @@ def dangle_card_lookup(text, **kw):
         "التالية. ولا يُخزَّن شيء.")
     return "\n".join(lines)
 
+# ---------------------------------------------------------------- v12.85
+# «🏢 بطاقة استخبارات المنظمة» (bot v12.85):
+# stage E5 of the expert list — ONE
+# assembled public profile of an
+# organization (/orgcard), answering the
+# question no single existing card answers
+# in one screen: «what is publicly known
+# about this organization — its
+# registration, its documented public age,
+# its infrastructure, and the contact
+# channels it publishes itself?».
+#
+# DOCTRINE: ASSEMBLY ONLY.
+# * Every section is an EXISTING leg's
+#   observed output, independently
+#   declared on failure; a failed section
+#   prints its own failure line and never
+#   blocks the card. Nothing is inferred:
+#   no founding date is guessed from a
+#   certificate, no owner is guessed from
+#   hosting, and a field the registry did
+#   not publish prints «غير منشور».
+# * REGISTRATION: one RDAP read of the
+#   domain over the same public endpoint
+#   and JSON helper _domain_rdap uses
+#   (rdap.org/domain/<domain> via
+#   _bot_get_json). The digest mirrors
+#   _domain_rdap's published extraction
+#   (registrar, registration/expiration
+#   events, status) and ADDITIONALLY
+#   surfaces the registrant ENTITY's org
+#   and country when the registry
+#   publishes them — fields the older
+#   instant card never read. Only org +
+#   country are taken from the registrant
+#   entity; a registrant's personal name
+#   is never printed.
+# * THE PUBLIC-AGE TRIPLE: three
+#   INDEPENDENT dated facts, each printed
+#   with its source named — the RDAP
+#   registration date, the oldest CT
+#   first-seen (radar_census over
+#   _crtsh_entries), and the first archive
+#   capture year (the v12.70 collectors +
+#   _hist_archive_span). The card NEVER
+#   merges them into one invented «age»;
+#   the single summary line «حضور علني
+#   موثّق منذ» takes the EARLIEST of the
+#   facts that exist, labelled with that
+#   fact's own source, each fact keeping
+#   its native precision (a year stays a
+#   year). A fact whose source failed is
+#   declared in its own line and simply
+#   does not compete for «earliest».
+# * INFRASTRUCTURE SUMMARY: the v12.81
+#   DNA classifier helpers and tables
+#   THEMSELVES — _dna_provider_summary
+#   over _DNA_NS_PROVIDERS /
+#   _DNA_MX_PROVIDERS, _dna_host_of,
+#   _ipinfo_lookup, tls_probe's issuer
+#   chain — called, never copied. The
+#   full detail stays in /dna; this is
+#   the summary.
+# * PUBLISHED CONTACTS: email addresses
+#   extracted by regex from the homepage
+#   body THE TECH LEG ALREADY FETCHED
+#   (_tech_fetch) — no other page is
+#   fetched, ever. Extraction runs only
+#   when the homepage answered < 400: an
+#   error page's addresses are not the
+#   organization's published contacts and
+#   are never attributed to it.
+#   Published extraction rules: file-
+#   extension TLDs (png/jpg/svg/css/js/…)
+#   are not mail domains; the placeholder
+#   domains example.com/.org/.net and
+#   domain.com are template text, not
+#   contacts; duplicates collapse
+#   case-insensitively, first occurrence
+#   keeps its printed form and position.
+#   At most _ORGCARD_EMAIL_CAP (5)
+#   addresses print, the overflow is
+#   counted. Local parts abuse / security
+#   / contact are flagged «قناة إبلاغ» —
+#   they are the channels an organization
+#   publishes for reports.
+# * SURFACE LINE: the CT name count and
+#   the tech fingerprint summary in one
+#   compact section.
+# * The footer points deeper verbatim:
+#   /twin for the full map, /relmap for
+#   relationships, /history for the
+#   timeline.
+# * Nothing is stored anywhere.
+
+_ORGCARD_EMAIL_CAP = 5
+_ORGCARD_TECH_CAP = 6
+_ORGCARD_HOST_CAP = 3
+
+_ORGCARD_REPORT_LOCALS = frozenset(
+    {"abuse", "security", "contact"})
+
+_ORGCARD_EMAIL_TLD_SKIP = frozenset({
+    "png", "jpg", "jpeg", "gif", "svg",
+    "webp", "ico", "css", "js", "woff",
+    "woff2", "ttf", "eot", "mp4", "zip"})
+
+_ORGCARD_PLACEHOLDER_DOMAINS = frozenset(
+    {"example.com", "example.org",
+     "example.net", "domain.com"})
+
+_ORGCARD_EMAIL_RE = re.compile(
+    r"[A-Za-z0-9._%+-]+@"
+    r"[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+
+_ORGCARD_DOCTRINE = (
+    "بطاقة مُجمَّعة من سجلّات وقياسات "
+    "علنية موجودة أصلاً فقط — كل واقعة "
+    "بمصدرها المسمّى بجانبها، وما لم "
+    "ينشره مصدره يُطبع «غير منشور» ولا "
+    "يُخمَّن أبداً.")
+
+ORGCARD_PROMPT = (
+    "🏢 بطاقة استخبارات المنظمة: أرسل "
+    "اسم النطاق (مثال: example.com) — "
+    "أجمّع ملفّ المنظمة العلني في بطاقة "
+    "واحدة: التسجيل (المسجّل والتواريخ "
+    "ومنظمة المسجِّل وبلده كما نُشرت)، "
+    "والعمر العلني الموثّق بثلاثة مصادر "
+    "مستقلة، وملخّص البنية، وقنوات "
+    "الاتصال التي تنشرها المنظمة في "
+    "صفحتها الرئيسية، وحجم سطحها في "
+    "سجلّات الشفافية.")
+
+
+def _orgcard_rdap(domain):
+    """One RDAP read of the domain -> the
+    registration digest (see the section
+    header): registrar, created, expires,
+    status, and — when the registry
+    publishes a registrant entity — its
+    org and country ONLY. None when the
+    lookup failed or answered empty."""
+    try:
+        d = _bot_get_json(
+            f"https://rdap.org/domain/"
+            f"{domain}", timeout=15)
+    except Exception:
+        return None
+    if not isinstance(d, dict) or \
+            d.get("errorCode"):
+        return None
+    info = {}
+    for ev in d.get("events") or []:
+        if ev.get("eventAction") == \
+                "registration" and \
+                ev.get("eventDate"):
+            info["created"] = str(
+                ev["eventDate"])[:10]
+        elif ev.get("eventAction") == \
+                "expiration" and \
+                ev.get("eventDate"):
+            info["expires"] = str(
+                ev["eventDate"])[:10]
+    if d.get("status"):
+        info["status"] = [
+            str(s) for s in d["status"]][:6]
+    for ent in d.get("entities") or []:
+        roles = ent.get("roles") or []
+        vcard = ent.get("vcardArray") or []
+        items = vcard[1] if len(vcard) > 1 \
+            and isinstance(vcard[1], list) \
+            else []
+        if "registrar" in roles and \
+                "registrar" not in info:
+            for item in items:
+                if item and item[0] == "fn" \
+                        and len(item) > 3:
+                    info["registrar"] = str(
+                        item[3])[:120]
+                    break
+        if "registrant" in roles:
+            for item in items:
+                if not item or \
+                        len(item) <= 3:
+                    continue
+                if item[0] == "org" and \
+                        "registrant_org" \
+                        not in info:
+                    info["registrant_org"] \
+                        = str(item[3])[:120]
+                elif item[0] == "adr":
+                    value = item[3]
+                    if isinstance(value,
+                                  list) and \
+                            len(value) > 6 \
+                            and value[6]:
+                        info.setdefault(
+                            "registrant_country",
+                            str(value[6])[:60])
+    return info or None
+
+
+def _orgcard_emails(body):
+    """Email addresses printed on a
+    homepage body -> [(printed, is_report)]
+    in page order, under the published
+    extraction rules (see the section
+    header). Pure function, no network."""
+    out = []
+    seen = set()
+    for match in _ORGCARD_EMAIL_RE.finditer(
+            body or ""):
+        email = match.group(0)
+        local, _, host = email.partition("@")
+        host = host.lower()
+        tld = host.rsplit(".", 1)[-1] \
+            if "." in host else ""
+        if tld in _ORGCARD_EMAIL_TLD_SKIP:
+            continue
+        if host in \
+                _ORGCARD_PLACEHOLDER_DOMAINS:
+            continue
+        key = email.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        bare_local = local.split("+", 1)[0] \
+            .lower()
+        out.append((email, bare_local in
+                    _ORGCARD_REPORT_LOCALS))
+    return out
+
+
+def orgcard_collect(text, rdap_fn=None,
+                    crtsh_entries=None,
+                    wayback_fetch=None,
+                    cc_fetch=None, doh=None,
+                    tls_fn=None, tech_fetch=None,
+                    ipinfo_fn=None):
+    """The full /orgcard assembly for one
+    domain -> {"domain", "reg", "ct",
+    "archive", "infra", "tech"} on success;
+    {"domain": None, "error"} when the
+    target itself is refused. Every
+    section is an EXISTING leg behind its
+    own guard; a failed section carries
+    ok=False and contributes nothing but
+    its own declaration."""
+    domain, error = _dna_domain_of(text)
+    if domain is None:
+        return {"domain": None,
+                "error": error}
+    doh = doh or _doh_query
+    # ---- registration (RDAP) ----
+    reg = {"ok": False}
+    try:
+        info = (rdap_fn or
+                _orgcard_rdap)(domain)
+    except Exception:
+        info = None
+    if info:
+        reg = {"ok": True,
+               "registrar":
+                   info.get("registrar"),
+               "created": info.get("created"),
+               "expires": info.get("expires"),
+               "status": info.get("status"),
+               "registrant_org":
+                   info.get("registrant_org"),
+               "registrant_country":
+                   info.get(
+                       "registrant_country")}
+    # ---- CT census: count + oldest ----
+    ct = {"ok": False}
+    try:
+        entries = (crtsh_entries or
+                   _crtsh_entries)(domain)
+    except Exception:
+        entries = None
+    if entries is not None:
+        census = radar_census(entries, domain)
+        dated = [day for day in
+                 census.values()
+                 if day is not None]
+        ct = {"ok": True,
+              "count": len(census),
+              "oldest": min(dated)
+              if dated else None}
+    # ---- archive legs: capture spans ----
+    archive = {}
+    for key, fetcher in (
+            ("wayback", wayback_fetch or
+             _arch_fetch_wayback),
+            ("commoncrawl", cc_fetch or
+             _arch_fetch_commoncrawl)):
+        try:
+            result = fetcher(domain)
+        except Exception:
+            result = None
+        if result is None:
+            archive[key] = {"ok": False}
+            continue
+        rows, _truncated = result
+        archive[key] = {
+            "ok": True,
+            "span": _hist_archive_span(rows)}
+    # ---- infrastructure summary ----
+    infra = {}
+    try:
+        raw = doh(domain, "NS")
+        if raw is None:
+            infra["ns"] = {"ok": False}
+        else:
+            hosts = sorted({
+                h for h in
+                (_dna_host_of(v) for v in raw)
+                if h})
+            infra["ns"] = {
+                "ok": True, "hosts": hosts,
+                "provider":
+                    _dna_provider_summary(
+                        hosts,
+                        _DNA_NS_PROVIDERS)}
+    except Exception:
+        infra["ns"] = {"ok": False}
+    try:
+        raw = doh(domain, "MX")
+        if raw is None:
+            infra["mx"] = {"ok": False}
+        else:
+            hosts = sorted({
+                h for h in
+                (_dna_host_of(v) for v in raw)
+                if h})
+            infra["mx"] = {
+                "ok": True, "hosts": hosts,
+                "provider":
+                    _dna_provider_summary(
+                        hosts,
+                        _DNA_MX_PROVIDERS)}
+    except Exception:
+        infra["mx"] = {"ok": False}
+    try:
+        raw = doh(domain, "A")
+        if raw is None:
+            infra["hosting"] = {
+                "ok": False,
+                "note": "تعذّر استعلام A"}
+        elif not raw:
+            infra["hosting"] = {
+                "ok": False,
+                "note": "لا سجل A معلناً"}
+        else:
+            ip = sorted(
+                str(v).strip() for v in raw
+                if str(v).strip())[0]
+            info = None
+            try:
+                info = (ipinfo_fn or
+                        _ipinfo_lookup)(ip)
+            except Exception:
+                info = None
+            infra["hosting"] = {
+                "ok": True, "ip": ip,
+                "org": (info or {}).get("org"),
+                "city": (info or {}).get(
+                    "city"),
+                "country": (info or {}).get(
+                    "country")}
+    except Exception:
+        infra["hosting"] = {
+            "ok": False, "note": "تعذّرت الساق"}
+    try:
+        probe = (tls_fn or tls_probe)(domain)
+        cert = probe.get("cert")
+        default = probe.get("default") or {}
+        if not default.get("ok") or \
+                not cert:
+            infra["tls"] = {"ok": False}
+        else:
+            infra["tls"] = {
+                "ok": True,
+                "issuer": cert.get(
+                    "issuer_org")
+                or cert.get("issuer_cn")
+                or cert.get("issuer")}
+    except Exception:
+        infra["tls"] = {"ok": False}
+    # ---- tech leg: fingerprints + the ----
+    # ---- homepage's published contacts ----
+    tech = {"ok": False}
+    try:
+        fetched = (tech_fetch or
+                   _tech_fetch)(
+            "https://" + domain)
+        status = fetched.get("status")
+        emails = []
+        if status is None or status < 400:
+            emails = _orgcard_emails(
+                fetched.get("body"))
+        tech = {"ok": True,
+                "status": status,
+                "found": tech_detect(fetched),
+                "emails": emails}
+    except Exception:
+        tech = {"ok": False}
+    return {"domain": domain, "reg": reg,
+            "ct": ct, "archive": archive,
+            "infra": infra, "tech": tech}
+
+
+def _orgcard_age_facts(res):
+    """The public-age triple as comparable
+    facts: [(sort_day, display, source)]
+    — only facts that EXIST compete for
+    «earliest»; a fact whose source failed
+    is absent here and declared in its own
+    card line instead. Native precision is
+    kept: the archive fact displays (and
+    is labelled) as a year."""
+    facts = []
+    reg = res["reg"]
+    if reg["ok"]:
+        day = _cert_day(reg.get("created"))
+        if day is not None:
+            facts.append((
+                day, day.isoformat(),
+                "تاريخ إنشاء النطاق (RDAP)"))
+    ct = res["ct"]
+    if ct["ok"] and ct.get("oldest") is not \
+            None:
+        day = ct["oldest"]
+        facts.append((
+            day, day.isoformat(),
+            "أول شهادة في سجلّات الشفافية"))
+    years = []
+    for key, label in (
+            ("wayback", "Wayback Machine"),
+            ("commoncrawl", "Common Crawl")):
+        leg = res["archive"][key]
+        if leg["ok"] and leg.get("span"):
+            years.append(
+                (leg["span"][0], label))
+    if years:
+        first = min(y for y, _ in years)
+        sources = " و".join(
+            label for y, label in years
+            if y == first)
+        facts.append((
+            datetime.date(first, 1, 1),
+            str(first),
+            f"أول لقطة أرشيف ({sources})"))
+    return facts
+
+
+def orgcard_card_lookup(text, **kw):
+    """The /orgcard card: one assembled
+    public profile of an organization —
+    registration, the public-age triple,
+    an infrastructure summary, the
+    contacts the organization publishes on
+    its own homepage, and its CT surface.
+    Nothing is stored."""
+    res = orgcard_collect(text, **kw)
+    if res["domain"] is None:
+        return res["error"]
+    domain = res["domain"]
+    lines = [f"🏢 بطاقة استخبارات المنظمة "
+             f"— {domain}",
+             _ORGCARD_DOCTRINE, ""]
+    # ---- registration ----
+    reg = res["reg"]
+    lines.append(
+        "📋 التسجيل (RDAP — سجلّ التسجيل "
+        "العلني):")
+    if not reg["ok"]:
+        lines.append(
+            "  ⚠️ تعذّر جلب بيانات التسجيل "
+            "الآن — لا تخمين")
+    else:
+        def _field(label, value):
+            return (f"  {label}: "
+                    + (str(value) if value
+                       else "غير منشور"))
+        lines.append(_field(
+            "المسجّل", reg.get("registrar")))
+        lines.append(_field(
+            "تاريخ الإنشاء",
+            reg.get("created")))
+        lines.append(_field(
+            "انتهاء التسجيل",
+            reg.get("expires")))
+        lines.append(_field(
+            "الحالة",
+            "، ".join(reg["status"])
+            if reg.get("status") else None))
+        lines.append(_field(
+            "منظمة المسجِّل (المالك "
+            "المسجّل)", reg.get(
+                "registrant_org")))
+        lines.append(_field(
+            "بلد المسجِّل", reg.get(
+                "registrant_country")))
+    lines.append("")
+    # ---- the public-age triple ----
+    lines.append(
+        "⏳ العمر العلني الموثّق (ثلاثة "
+        "مصادر مستقلة):")
+    if not reg["ok"]:
+        lines.append(
+            "  • إنشاء النطاق (RDAP): ⚠️ "
+            "تعذّر قياسه الآن")
+    elif reg.get("created"):
+        lines.append(
+            f"  • إنشاء النطاق (RDAP): "
+            f"{reg['created']}")
+    else:
+        lines.append(
+            "  • إنشاء النطاق (RDAP): غير "
+            "منشور في التسجيل")
+    ct = res["ct"]
+    if not ct["ok"]:
+        lines.append(
+            "  • أول شهادة (سجلّات "
+            "الشفافية): ⚠️ تعذّر قياسها الآن")
+    elif ct.get("oldest") is not None:
+        lines.append(
+            "  • أول شهادة (سجلّات "
+            f"الشفافية): "
+            f"{ct['oldest'].isoformat()}")
+    else:
+        lines.append(
+            "  • أول شهادة (سجلّات "
+            "الشفافية): لا شهادات مؤرّخة "
+            "منشورة")
+    arch = res["archive"]
+    arch_years = []
+    arch_failed = []
+    for key, label in (
+            ("wayback", "Wayback Machine"),
+            ("commoncrawl", "Common Crawl")):
+        leg = arch[key]
+        if not leg["ok"]:
+            arch_failed.append(label)
+        elif leg.get("span"):
+            arch_years.append(
+                (leg["span"][0], label))
+    if arch_years:
+        first = min(y for y, _ in arch_years)
+        sources = " و".join(
+            label for y, label in arch_years
+            if y == first)
+        line = (f"  • أول لقطة أرشيف: "
+                f"{first} ({sources})")
+        if arch_failed:
+            line += (f" — وتعذّر مصدر "
+                     f"{' و'.join(arch_failed)}")
+        lines.append(line)
+    elif arch_failed and len(arch_failed) \
+            == 2:
+        lines.append(
+            "  • أول لقطة أرشيف: ⚠️ تعذّر "
+            "قياسها من المصدرين الآن")
+    else:
+        line = ("  • أول لقطة أرشيف: لا "
+                "لقطات مفهرسة")
+        if arch_failed:
+            line += (f" — وتعذّر مصدر "
+                     f"{' و'.join(arch_failed)}")
+        lines.append(line)
+    facts = _orgcard_age_facts(res)
+    if facts:
+        _day, display, source = min(
+            facts, key=lambda f: f[0])
+        lines.append(
+            f"  🏁 حضور علني موثّق منذ: "
+            f"{display} — بحسب {source} "
+            "(أقدم الحقائق الثلاث أعلاه، "
+            "لا دمج ولا تخمين)")
+    else:
+        lines.append(
+            "  🏁 لا تاريخ علني قابل "
+            "للتوثيق من المصادر الثلاثة "
+            "الآن")
+    lines.append("")
+    # ---- infrastructure summary ----
+    lines.append(
+        "🏗️ البنية (ملخّص — التفاصيل في "
+        "/dna):")
+    infra = res["infra"]
+    ns = infra["ns"]
+    if not ns["ok"]:
+        lines.append(
+            "  🌐 مزوّد DNS: ⚠️ تعذّر قياسه "
+            "الآن")
+    elif not ns["hosts"]:
+        lines.append(
+            "  🌐 مزوّد DNS: لا سجلات NS "
+            "معلنة")
+    else:
+        lines.append(
+            "  🌐 مزوّد DNS: "
+            + (ns["provider"] or "مزود آخر")
+            + " — "
+            + _dna_join_capped(
+                ns["hosts"], _ORGCARD_HOST_CAP))
+    mx = infra["mx"]
+    if not mx["ok"]:
+        lines.append(
+            "  ✉️ مزوّد البريد: ⚠️ تعذّر "
+            "قياسه الآن")
+    elif not mx["hosts"]:
+        lines.append(
+            "  ✉️ مزوّد البريد: لا سجلات MX "
+            "معلنة")
+    else:
+        lines.append(
+            "  ✉️ مزوّد البريد: "
+            + (mx["provider"] or "مزود آخر")
+            + " — "
+            + _dna_join_capped(
+                mx["hosts"], _ORGCARD_HOST_CAP))
+    hosting = infra["hosting"]
+    if not hosting["ok"]:
+        lines.append(
+            "  🖥️ الاستضافة: ⚠️ "
+            + (hosting.get("note")
+               or "تعذّر قياسها الآن"))
+    else:
+        line = (f"  🖥️ الاستضافة: "
+                f"{hosting['ip']}")
+        if hosting.get("org"):
+            line += f" — {hosting['org']}"
+            place = "، ".join(
+                x for x in (hosting.get(
+                    "city"),
+                            hosting.get(
+                                "country"))
+                if x)
+            if place:
+                line += f" ({place})"
+        else:
+            line += (" — تعذّر جلب منظمة "
+                     "العنوان")
+        lines.append(line)
+    tls = infra["tls"]
+    if not tls["ok"]:
+        lines.append(
+            "  🔐 مُصدِر الشهادة: ⚠️ تعذّر "
+            "قياسه الآن")
+    else:
+        lines.append(
+            "  🔐 مُصدِر الشهادة: "
+            + (tls.get("issuer")
+               or "غير معلن"))
+    lines.append("")
+    # ---- published contacts ----
+    tech = res["tech"]
+    lines.append(
+        "📮 قنوات الاتصال المنشورة (من "
+        "الصفحة الرئيسية نفسها):")
+    if not tech["ok"]:
+        lines.append(
+            "  ⚠️ تعذّرت زيارة الصفحة "
+            "الرئيسية الآن — لا تخمين")
+    elif tech.get("status") is not None \
+            and tech["status"] >= 400:
+        lines.append(
+            f"  الصفحة الرئيسية أعادت حالة "
+            f"{tech['status']} — لا عناوين "
+            "تُنسب إلى المنظمة من صفحة خطأ")
+    elif not tech["emails"]:
+        lines.append(
+            "  لا عناوين منشورة في الصفحة "
+            "الرئيسية")
+    else:
+        for email, is_report in \
+                tech["emails"][
+                    :_ORGCARD_EMAIL_CAP]:
+            line = f"  • {email}"
+            if is_report:
+                line += " — 📣 قناة إبلاغ"
+            lines.append(line)
+        extra = len(tech["emails"]) - \
+            _ORGCARD_EMAIL_CAP
+        if extra > 0:
+            lines.append(
+                f"  وو{extra} عنواناً آخر "
+                "في الصفحة")
+    lines.append("")
+    # ---- surface line ----
+    lines.append("🌐 السطح العلني:")
+    if not ct["ok"]:
+        lines.append(
+            "  📜 سجلّات الشفافية: ⚠️ تعذّر "
+            "قياسها الآن")
+    else:
+        lines.append(
+            f"  📜 سجلّات الشفافية: "
+            f"{ct['count']} اسماً معروفاً")
+    if not tech["ok"]:
+        lines.append(
+            "  👆 بصمات التقنية: ⚠️ تعذّر "
+            "قياسها الآن")
+    elif not tech["found"]:
+        lines.append(
+            "  👆 بصمات التقنية: لم تُلتقط "
+            "بصمات معلنة في هذه الزيارة")
+    else:
+        parts = [
+            f"{item['name']}: "
+            f"{item['detail']}"
+            for item in
+            tech["found"][:_ORGCARD_TECH_CAP]]
+        extra = len(tech["found"]) - \
+            _ORGCARD_TECH_CAP
+        if extra > 0:
+            parts.append(f"و{extra} أخرى")
+        lines.append(
+            "  👆 بصمات التقنية: "
+            + " • ".join(parts))
+    lines.append("")
+    lines.append(
+        "للتعمق: /twin للخريطة الكاملة، "
+        "/relmap للعلاقات، /history للخط "
+        "الزمني")
+    lines.append(
+        "كل قسم قِيس بساق البوت الموجودة "
+        "أصلاً لحظة الطلب، وقنوات الاتصال "
+        "هي ما نشرته المنظمة بنفسها في "
+        "صفحتها الرئيسية. ولا يُخزَّن شيء.")
+    return "\n".join(lines)
+
 # ---------------------------------------------------------------- v12.84
 # «🛡️ رادار الانتحال والتصيّد» (bot v12.84):
 # expert-list stage E4 — DEFENSIVE brand
@@ -44582,6 +45369,21 @@ def handle_message(msg):
                 "step": "dangle_await_domain"}
             send(chat_id, DANGLE_PROMPT)
         return
+    if text.startswith("/orgcard"):
+        arg = text[len("/orgcard"):].strip()
+        if arg:
+            send(chat_id, "🏢 جارٍ تجميع "
+                          "بطاقة المنظمة العلنية…")
+            try:
+                card = orgcard_card_lookup(arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال البطاقة: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "orgcard_await_domain"}
+            send(chat_id, ORGCARD_PROMPT)
+        return
     if text.startswith("/headers"):
         STATE[chat_id] = {"step": "headers_await_target"}
         send(chat_id, HEADERS_PROMPT)
@@ -45607,6 +46409,16 @@ def handle_message(msg):
             card = dangle_card_lookup(text)
         except Exception as exc:
             card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "orgcard_await_domain":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🏢 جارٍ تجميع بطاقة "
+                      "المنظمة العلنية…")
+        try:
+            card = orgcard_card_lookup(text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال البطاقة: {exc}"
         send_long(chat_id, card, MAIN_KB)
         return
     if state and state["step"] == "exposed_await_target":
@@ -47166,6 +47978,9 @@ def handle_callback(cb):
     elif data == "dangle_card":
         STATE[chat_id] = {"step": "dangle_await_domain"}
         send(chat_id, DANGLE_PROMPT)
+    elif data == "orgcard_card":
+        STATE[chat_id] = {"step": "orgcard_await_domain"}
+        send(chat_id, ORGCARD_PROMPT)
     elif data == "apkdiff_card":
         STATE[chat_id] = {"step": "apkdiff_await_old"}
         send(chat_id, APKDIFF_PROMPT_OLD)
