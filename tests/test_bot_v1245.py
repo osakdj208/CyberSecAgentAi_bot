@@ -259,7 +259,7 @@ class ForecastHandlerTest(unittest.TestCase):
         bot.STATE.pop(777002, None)
 
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.96")
+        self.assertEqual(bot.BOT_VERSION, "v12.97")
 
     def test_menu_button(self):
         flat = [b for row in bot.MAIN_KB["inline_keyboard"]
