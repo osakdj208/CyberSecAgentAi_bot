@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.75"
+BOT_VERSION = "v12.76"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -1075,6 +1075,39 @@ CATALOG_NOTE = (
     "وتترك المحفوظ كما هو بلا حكم من غياب. "
     "والقوائم من التخزين وحده، وبيانات كل "
     "طالب له وحده. "
+    "(70) رادار شهادات الأسطول — الشقيق "
+    "الأقوى لبطاقة TLS العميقة لمضيف واحد: "
+    "أسطول شهادات كامل (من ملف برنامج الطالب: "
+    "جذوره داخل النطاق وأسماء تعداد شهاداته "
+    "المحفوظة من خريطته وتوأمه، أو قائمة "
+    "مضيفين يدوية — حتى 3 مراقبات و30 مضيفاً "
+    "لكل مراقبة) تُقاس شهادة كل مضيف فيه "
+    "بمصافحة TLS مهذّبة واحدة بآلية بطاقة "
+    "TLS نفسها خطَّ أساس (المصدِر والصلاحية "
+    "والأسماء البديلة وهوية شهادة محسوبة "
+    "بتجزئة SHA-256 على ما توفّره المصافحة "
+    "فعلاً — إذ لا يقرأ محلّل الشهادات الرقم "
+    "التسلسلي)، ثم يُعاد القياس كسولاً كل 24 "
+    "ساعة ولا يُنبَّه الطالب إلا عند حدث "
+    "فعلي: عبور عتبة انتهاء (30 ثم 14 ثم 7 "
+    "أيام — كل عتبة مرة واحدة لكل شهادة "
+    "وتُصفَّر المجموعة عند التجديد)، أو "
+    "استبدال الشهادة (المصدِر والانتهاء "
+    "القديمان والجديدان)، أو سقوط اتصال TLS "
+    "كان ينجح (مرة واحدة ما دام ساقطاً، "
+    "وعودته تُذكَر مرة). والأيام المتبقية "
+    "تُعاد حسابها من تاريخ الانتهاء أمام "
+    "ساعة الفحص نفسها لا من لقطة قديمة. "
+    "صدق خط الأساس منضبط كالرادارات: اللقطة "
+    "الأولى أساس لا حدث أبداً، والعتبات "
+    "التي دخلتها شهادة وهي تُولد مسجّلة "
+    "كأنها أُعلنت فلا تنبيه على ماضٍ لم "
+    "نره، والمضيف الفاشل قياسُه الأول بلا "
+    "خط أساس يُبنى عند أول نجاح لاحق "
+    "بصمت. وبطاقة /certcheck فحص فوري "
+    "بتوقّع كامل مرتب — الأقرب انتهاءً "
+    "أولاً. والقوائم من التخزين وحده، "
+    "وبيانات كل طالب له وحده. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -1198,6 +1231,21 @@ _PG_DDL = (
            aaaa_json TEXT,
            check_ts DOUBLE PRECISION,
            PRIMARY KEY (user_id, fleet, asset))""",
+    """CREATE TABLE IF NOT EXISTS cert_watches(
+           user_id BIGINT, name TEXT, source TEXT,
+           created_ts DOUBLE PRECISION,
+           last_check_ts DOUBLE PRECISION,
+           PRIMARY KEY (user_id, name))""",
+    """CREATE TABLE IF NOT EXISTS cert_hosts(
+           user_id BIGINT, watch TEXT, host TEXT,
+           has_baseline INTEGER DEFAULT 0,
+           identity TEXT, issuer TEXT,
+           subject TEXT, sans_json TEXT,
+           not_before_ts DOUBLE PRECISION,
+           not_after_ts DOUBLE PRECISION,
+           alerted_json TEXT, down INTEGER DEFAULT 0,
+           check_ts DOUBLE PRECISION,
+           PRIMARY KEY (user_id, watch, host))""",
     """CREATE TABLE IF NOT EXISTS honor_results(
            id TEXT PRIMARY KEY, user_id BIGINT,
            program TEXT, outcome TEXT,
@@ -1504,6 +1552,28 @@ def _db_sqlite():
                aaaa_json TEXT, check_ts REAL,
                PRIMARY KEY (user_id, fleet,
                asset))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS cert_watches(
+               user_id INTEGER, name TEXT,
+               source TEXT, created_ts REAL,
+               last_check_ts REAL,
+               PRIMARY KEY (user_id, name))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS cert_hosts(
+               user_id INTEGER, watch TEXT,
+               host TEXT,
+               has_baseline INTEGER DEFAULT 0,
+               identity TEXT, issuer TEXT,
+               subject TEXT, sans_json TEXT,
+               not_before_ts REAL,
+               not_after_ts REAL,
+               alerted_json TEXT,
+               down INTEGER DEFAULT 0,
+               check_ts REAL,
+               PRIMARY KEY (user_id, watch,
+               host))"""
     )
     conn.execute(
         """CREATE TABLE IF NOT EXISTS honor_results(
@@ -2730,6 +2800,7 @@ MAIN_KB = kb([
      ("👥 توأم الهدف", "twin_card")],
     [("🔭 رادار تغيير التكنولوجيا", "techwatch_card")],
     [("💓 نبض الأسطول", "fleet_card")],
+    [("⏳ رادار شهادات الأسطول", "certwatch_card")],
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🪦 خريطة المقابر والحقول البكر", "satmap_card")],
@@ -30870,6 +30941,995 @@ def fleet_lazy_tick(now=None):
     threading.Thread(target=_run, daemon=True).start()
     return True
 
+# ---------------------------------------------------------------- v12.76
+# «رادار شهادات الأسطول» (bot v12.76): the
+# stronger sibling of the single-site /tls deep
+# card (item 17) — instead of one host's
+# certificate read once, a whole FLEET's
+# certificates kept over time: expiry
+# forecasting across every host, and alerts
+# only on real certificate events. A student
+# registers a watch (a program's hosts from his
+# own dossier map / twin census, or a manual
+# host list); the bot baselines each host's
+# certificate through the EXISTING tls_probe
+# machinery, re-probes lazily on the
+# radar/techwatch/fleet pattern, and alerts
+# ONLY on events:
+# * an expiry threshold crossing — 30, then
+#   14, then 7 days remaining; each threshold
+#   alerts ONCE per certificate (the alerted
+#   set is stored per host), and a renewed
+#   certificate resets the set;
+# * the certificate being replaced (identity
+#   change) — old issuer/expiry -> new;
+# * TLS failing where it previously succeeded
+#   — once, never re-alerted while it stays
+#   down; the recovery is noted once when it
+#   succeeds again (the fleet pulse's
+#   came-alive choice).
+# Certificate identity: parse_cert_der does
+# NOT expose the X.509 serial number, so the
+# identity is a SHA-256 over the canonical
+# tuple the probe DOES provide — issuer,
+# subject, not_before, not_after and the
+# sorted SAN list. Any change to issuer,
+# holder, validity window or names is a new
+# certificate by this measure.
+# Days-left is always recomputed here from
+# not_after against the check's own clock —
+# never trusted from the probe — so a stored
+# forecast ages honestly between checks.
+# Baseline honesty (the v12.60/v12.65/v12.75
+# doctrine, test-asserted):
+# * A first snapshot is a baseline, never an
+#   event; the thresholds a certificate has
+#   ALREADY passed when its baseline is built
+#   are recorded as alerted silently — a
+#   certificate born at 20 days does not
+#   «cross» 30 for us.
+# * A failed probe builds NO baseline; the
+#   host registers «بلا خط أساس» and its first
+#   later success builds the baseline silently
+#   — in the lazy runner it never alerts, in
+#   the manual card it is named as built.
+# * A probe «succeeds» only when the default
+#   handshake succeeds AND the certificate
+#   parses with a validity window; anything
+#   else is a failed probe. For a baselined
+#   host a failed probe is the down event
+#   (once); for a never-baselined host it
+#   proves nothing and changes nothing.
+# Storage is two new tables on the same
+# adapter (cert_watches / cert_hosts). Access:
+# a student sees only his own watches — every
+# query is keyed by the caller's user_id.
+
+_CW_MAX_WATCHES = 3
+_CW_MAX_HOSTS = 30
+_CW_THRESHOLDS = (30, 14, 7)
+_CW_ALERT_CAP = 30
+_CW_INTERVAL_H = _WATCH_DEFAULT_INTERVAL_H
+
+_CW_HONEST_LINE = (
+    "رادار شهادات الأسطول يقيس الشهادات من "
+    "الخارج فقط: مصافحة TLS مهذّبة واحدة لكل "
+    "مضيف بآلية بطاقة TLS العميقة نفسها — لا "
+    "يفحص ولا يخترق؛ انتهاء قريب أو شهادة "
+    "مستبدَلة أو اتصال ساقط إشارة تستحق فهمك "
+    "اليدوي داخل قواعد برنامجك.")
+
+CERTWATCH_PROMPT = (
+    "⏳ رادار شهادات الأسطول: سجّل مراقبة "
+    "شهادات (برنامجاً أو قائمة مضيفين)، وسأقيس "
+    "شهادة كل مضيف الآن بمصافحة TLS مهذّبة "
+    "واحدة — المصدِر وتاريخ الانتهاء والأيام "
+    "المتبقية — ثم أعيد القياس دورياً ولا "
+    "أُنبّهك إلا عند حدث فعلي: عبور عتبة "
+    "انتهاء (30 ثم 14 ثم 7 أيام — كل عتبة "
+    "مرة واحدة لكل شهادة)، أو استبدال "
+    "الشهادة، أو سقوط اتصال TLS كان ينجح.\n"
+    "الصيغتان:\n"
+    "١) اسم برنامج له ملف عندك (/program) "
+    "وحده في رسالتك — تُؤخذ جذوره داخل النطاق "
+    "وأسماء تعداد شهاداته المحفوظة (من خريطة "
+    "الملف وتوأم الهدف إن وُجد) مضيفين.\n"
+    "٢) أو: السطر الأول اسم من عندك "
+    "للمراقبة، ثم مضيف واحد في كل سطر (أو "
+    "مفصولة بفواصل).\n"
+    "مثال:\n"
+    "شهاداتي\n"
+    "example.com\n"
+    "example.org\n"
+    f"الحدود: {_CW_MAX_WATCHES} مراقبات لكل "
+    f"طالب، و{_CW_MAX_HOSTS} مضيفاً لكل "
+    "مراقبة.\n"
+    + _CW_HONEST_LINE)
+
+CERTCHECK_PROMPT = (
+    "⏳ فحص شهادات فوري: أرسل اسم المراقبة "
+    "كما سجّلتها، وسأعيد قياس شهادات مضيفيها "
+    "الآن وأعرض توقّع الانتهاء مرتباً — "
+    "الأقرب انتهاءً أولاً — مع أي حدث جديد؛ "
+    "والصمت في الفحص التلقائي يعني لا أحداث.")
+
+CERTREMOVE_PROMPT = (
+    "⏳ إزالة مراقبة من رادار شهادات الأسطول: "
+    "أرسل اسم المراقبة كما سجّلتها بالضبط، "
+    "وستُحذف مع مضيفيها وشهاداتها المحفوظة.")
+
+
+def _cw_cert_identity(cert):
+    """The certificate identity: parse_cert_der
+    exposes no serial number, so identity is a
+    SHA-256 over (issuer, subject, not_before,
+    not_after, sorted SANs) — the full tuple
+    the probe actually provides."""
+    parts = [
+        cert.get("issuer") or "",
+        cert.get("subject") or "",
+        cert["not_before"].isoformat()
+        if cert.get("not_before") else "",
+        cert["not_after"].isoformat()
+        if cert.get("not_after") else "",
+        ",".join(sorted(
+            set(cert.get("sans") or [])))]
+    return hashlib.sha256(
+        "\n".join(parts).encode("utf-8")
+    ).hexdigest()
+
+
+def _cw_snapshot_of(result, now):
+    """One tls_probe result -> (snapshot,
+    error). A snapshot exists only when the
+    default handshake succeeded AND the
+    certificate parsed with a validity window;
+    anything else is a failed probe carrying
+    its error class. Days-left is recomputed
+    from not_after against THIS check's clock.
+    """
+    default = (result or {}).get("default") \
+        or {}
+    if not default.get("ok"):
+        return None, (default.get("error")
+                      or "خطأ اتصال")
+    cert = result.get("cert")
+    if not cert or not cert.get("not_after"):
+        return None, "تعذّرت قراءة الشهادة"
+    now_dt = datetime.datetime.fromtimestamp(
+        float(now), datetime.timezone.utc)
+    not_after = cert["not_after"]
+    return {
+        "identity": _cw_cert_identity(cert),
+        "issuer": (cert.get("issuer_org")
+                   or cert.get("issuer_cn")
+                   or cert.get("issuer") or "—"),
+        "subject": (cert.get("subject_cn")
+                    or cert.get("subject_org")
+                    or cert.get("subject") or "—"),
+        "sans": sorted(
+            set(cert.get("sans") or [])),
+        "not_before_ts": (
+            cert["not_before"].timestamp()
+            if cert.get("not_before") else None),
+        "not_after_ts": not_after.timestamp(),
+        "days_left": (not_after - now_dt).days,
+    }, None
+
+
+def _cw_days_left(not_after_ts, now):
+    """Whole days from the check clock to a
+    stored expiry timestamp (negative once
+    expired) — the same .days convention
+    tls_probe uses."""
+    if not_after_ts is None:
+        return None
+    delta = datetime.datetime.fromtimestamp(
+        float(not_after_ts),
+        datetime.timezone.utc) - \
+        datetime.datetime.fromtimestamp(
+            float(now), datetime.timezone.utc)
+    return delta.days
+
+
+def _cw_initial_alerted(days_left):
+    """The thresholds a fresh baseline has
+    ALREADY passed: recorded as alerted at
+    birth, silently — a baseline never fires
+    the events it was born inside."""
+    return [t for t in _CW_THRESHOLDS
+            if days_left <= t]
+
+
+def _cw_fmt_date(ts):
+    if not ts:
+        return "—"
+    return datetime.datetime.fromtimestamp(
+        float(ts), datetime.timezone.utc
+    ).strftime("%Y-%m-%d")
+
+
+def _cw_days_text(days):
+    if days is None:
+        return "غير مقيس"
+    if days < 0:
+        return f"منتهية منذ {-days} يوماً"
+    if days == 0:
+        return "تنتهي اليوم"
+    if days == 1:
+        return "بقي يوم واحد"
+    if days == 2:
+        return "بقي يومان"
+    return f"بقي {days} يوماً"
+
+
+def certwatch_parse_registration(text):
+    """(name, [hosts]) from the registration
+    message: the first non-empty line is the
+    watch name; the rest are hosts, one per
+    line or comma/space separated. An EMPTY
+    host list is meaningful — program mode,
+    where the name must match one of the
+    caller's dossiers — and is not an error
+    here. Raises ValueError with an Arabic
+    reason on any defect."""
+    lines = [ln.strip() for ln in
+             (text or "").splitlines() if ln.strip()]
+    if not lines:
+        raise ValueError(
+            "أرسل اسم المراقبة في السطر الأول.")
+    name = lines[0]
+    if not (2 <= len(name) <= 60):
+        raise ValueError(
+            "اسم المراقبة يجب أن يكون بين "
+            "حرفين و60 حرفاً.")
+    tokens = []
+    for ln in lines[1:]:
+        tokens.extend(t.strip() for t in
+                      re.split(r"[,\s]+", ln)
+                      if t.strip())
+    if len(tokens) > _CW_MAX_HOSTS:
+        raise ValueError(
+            f"عدد المضيفين {len(tokens)} يتجاوز "
+            f"الحدّ ({_CW_MAX_HOSTS} لكل "
+            "مراقبة).")
+    hosts = []
+    for tok in tokens:
+        raw = tok
+        if raw.startswith(("http://", "https://")):
+            raw = urllib.parse.urlparse(raw).hostname \
+                or ""
+        raw = raw.split("/")[0].rstrip(".").lower()
+        try:
+            host = validate_host(raw)
+        except ValueError:
+            raise ValueError(
+                f"«{tok}» ليس اسم مضيف صالحاً — "
+                "أرسل مضيفين مثل example.com.")
+        if host not in hosts:
+            hosts.append(host)
+    return name, hosts
+
+
+def certwatch_watches_for(user_id):
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, name, source,"
+            " created_ts, last_check_ts"
+            " FROM cert_watches WHERE user_id=?"
+            " ORDER BY created_ts ASC",
+            (user_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def certwatch_get_watch(user_id, name):
+    """The caller's own watch by name (matched
+    case-insensitively on the stripped name),
+    or None. Another user's watch is invisible
+    — the query is keyed by user_id first."""
+    target = (name or "").strip().lower()
+    for w in certwatch_watches_for(user_id):
+        if w["name"].strip().lower() == target:
+            return w
+    return None
+
+
+def certwatch_hosts_for(user_id, watch):
+    with db() as c:
+        rows = c.execute(
+            "SELECT host, has_baseline, identity,"
+            " issuer, subject, sans_json,"
+            " not_before_ts, not_after_ts,"
+            " alerted_json, down, check_ts"
+            " FROM cert_hosts WHERE user_id=?"
+            " AND watch=? ORDER BY host ASC",
+            (user_id, watch)).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        for key, col in (("sans", "sans_json"),
+                         ("alerted",
+                          "alerted_json")):
+            try:
+                val = json.loads(d.pop(col)
+                                 or "null")
+            except Exception:
+                val = None
+            d[key] = val if isinstance(
+                val, list) else []
+        d["down"] = 1 if d.get("down") else 0
+        out.append(d)
+    return out
+
+
+def _cw_store_host(user_id, watch, host, state,
+                   now):
+    with db() as c:
+        c.execute(
+            "UPDATE cert_hosts SET"
+            " has_baseline=?, identity=?,"
+            " issuer=?, subject=?, sans_json=?,"
+            " not_before_ts=?, not_after_ts=?,"
+            " alerted_json=?, down=?, check_ts=?"
+            " WHERE user_id=? AND watch=?"
+            " AND host=?",
+            (1 if state["has_baseline"] else 0,
+             state["identity"], state["issuer"],
+             state["subject"],
+             json.dumps(state["sans"],
+                        ensure_ascii=False),
+             state["not_before_ts"],
+             state["not_after_ts"],
+             json.dumps(state["alerted"]),
+             1 if state["down"] else 0,
+             float(now), user_id, watch, host))
+
+
+def _cw_baseline_state(snap):
+    """The stored state for a certificate seen
+    for the first time: a baseline whose
+    already-passed thresholds are recorded as
+    alerted, silently."""
+    return {"has_baseline": True,
+            "identity": snap["identity"],
+            "issuer": snap["issuer"],
+            "subject": snap["subject"],
+            "sans": snap["sans"],
+            "not_before_ts":
+                snap["not_before_ts"],
+            "not_after_ts":
+                snap["not_after_ts"],
+            "alerted": _cw_initial_alerted(
+                snap["days_left"]),
+            "down": 0}
+
+
+def _cw_baseline_line(host, snap, error):
+    """The registration-card line for one
+    host's fresh baseline — or its declared
+    absence, never dressed."""
+    if snap is None:
+        return (f"• {host} — بلا خط أساس: تعذّر "
+                f"اتصال TLS الآن ({error}) — "
+                "سيُبنى عند أول فحص ناجح.")
+    return (f"• {host} — خط الأساس: المصدِر "
+            f"{snap['issuer']} — تنتهي "
+            f"{_cw_fmt_date(snap['not_after_ts'])}"
+            f" ({_cw_days_text(snap['days_left'])}"
+            ")")
+
+
+def certwatch_register_card(user_id, text,
+                            probe=None, now=None):
+    """Validate, bound, register, and baseline
+    every host's certificate immediately.
+    Program mode (no hosts in the message):
+    the name must match one of the caller's
+    dossiers; the hosts are its in-scope roots
+    plus the stored CT names of its map/twin
+    (the fleet pulse's derivation, reused). A
+    host whose probe fails is registered
+    WITHOUT a baseline — named as such — and
+    its baseline is built at the first
+    successful check, never faked here."""
+    if probe is None:
+        probe = tls_probe
+    now = time.time() if now is None else now
+    try:
+        name, hosts = \
+            certwatch_parse_registration(text)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    if certwatch_get_watch(user_id, name):
+        return (f"⏳ مراقبة «{name}» مسجّلة في "
+                "رادار شهادات الأسطول أصلاً. "
+                "قائمتك في /certlist، ولفحص "
+                "فوري: /certcheck.")
+    mine = certwatch_watches_for(user_id)
+    if len(mine) >= _CW_MAX_WATCHES:
+        return (f"❌ بلغت حدّ الرادار "
+                f"({_CW_MAX_WATCHES} مراقبات). "
+                "قائمتك في /certlist — أزل "
+                "مراقبة بـ /certremove أولاً إن "
+                "أردت التبديل.")
+    skipped = []
+    if hosts:
+        source = "manual"
+        watch_hosts = hosts
+    else:
+        dossier = program_get_dossier(user_id,
+                                      name)
+        if not dossier:
+            return (
+                f"❌ «{name}» ليس اسم ملف "
+                "برنامج عندك، ولم تُرسل قائمة "
+                "مضيفين. إما أنشئ ملف البرنامج "
+                "أولاً بـ /program ثم سجّل "
+                "باسمه، أو أرسل الاسم في سطر ثم "
+                "المضيفين تحته سطراً لكل مضيف.")
+        name = dossier["name"]
+        all_hosts = _fl_program_assets(
+            user_id, dossier)
+        watch_hosts = all_hosts[:_CW_MAX_HOSTS]
+        skipped = all_hosts[_CW_MAX_HOSTS:]
+        if not watch_hosts:
+            return (
+                f"❌ ملف برنامج «{name}» بلا "
+                "جذور داخل النطاق ولا أسماء "
+                "تعداد محفوظة يمكن قياس "
+                "شهاداتها — لا مراقبة بلا "
+                "مضيفين. حدّث ملف برنامجك "
+                "أولاً بـ /program.")
+        source = "dossier"
+    with db() as c:
+        c.execute(
+            "INSERT INTO cert_watches"
+            " (user_id, name, source, created_ts,"
+            " last_check_ts) VALUES (?,?,?,?,?)",
+            (user_id, name, source, now, None))
+        for host in watch_hosts:
+            c.execute(
+                "INSERT INTO cert_hosts"
+                " (user_id, watch, host,"
+                " has_baseline) VALUES (?,?,?,?)",
+                (user_id, name, host, 0))
+    lines = [f"⏳ سُجّلت مراقبة «{name}» في "
+             "رادار شهادات الأسطول.",
+             f"المصدر: "
+             f"{_FL_SOURCE_LABELS[source]} — "
+             f"{len(watch_hosts)} مضيفاً."]
+    any_ok = False
+    for host in watch_hosts:
+        try:
+            result = probe(host)
+        except Exception as exc:
+            result = {"default": {
+                "ok": False,
+                "error": type(exc).__name__},
+                "cert": None}
+        snap, error = _cw_snapshot_of(result,
+                                      now)
+        if snap is not None:
+            _cw_store_host(
+                user_id, name, host,
+                _cw_baseline_state(snap), now)
+            any_ok = True
+        lines.append(_cw_baseline_line(host,
+                                       snap,
+                                       error))
+    if skipped:
+        shown = "، ".join(skipped[:10])
+        extra = len(skipped) - 10
+        if extra > 0:
+            shown += f"…و{extra} اسماً آخر"
+        lines.append(
+            "⚠️ مضيفون فوق حدّ المراقبة "
+            f"({_CW_MAX_HOSTS}) لم يُسجَّلوا: "
+            + shown + ".")
+    if any_ok:
+        with db() as c:
+            c.execute(
+                "UPDATE cert_watches SET"
+                " last_check_ts=? WHERE user_id=?"
+                " AND name=?",
+                (now, user_id, name))
+    lines.append(
+        "هذه لقطة أساس: لا «حدث» قبلها، وكل "
+        "فحص لاحق يُقارن بها — والعتبات التي "
+        "دخلتها شهادة وهي تُولد مسجّلة كأنها "
+        "أُعلنت، فلا تنبيه على ماضٍ لم نره.")
+    lines.append(
+        "الفحص التلقائي يجري عند نشاط الخدمة "
+        f"كل {int(_CW_INTERVAL_H)} ساعة "
+        "تقريباً؛ والفحص اليدوي بـ /certcheck "
+        "فوري دائماً ويعرض التوقّع كاملاً. وأي "
+        "حدث فعلي يجده الفحص التلقائي يصلك "
+        "تنبيهاً هنا — الصمت يعني لا أحداث.")
+    lines.append(_CW_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def certwatch_run_check(user_id, watch,
+                        probe=None, now=None):
+    """One certificate check of one of the
+    caller's watches: re-probe every host,
+    diff against the stored certificate, and
+    store the new state. A host with no
+    baseline yet builds it from this probe
+    (its certificate is a baseline, NOT an
+    event); a baselined host yields events —
+    threshold crossings (each once per
+    certificate), replacement, down (once
+    while down), recovery (once). Returns
+    {watch, events, failed, baseline_built,
+    checked}."""
+    if probe is None:
+        probe = tls_probe
+    now = time.time() if now is None else now
+    name = watch["name"]
+    events, failed, built, checked = {}, [], [], []
+    for row in certwatch_hosts_for(user_id,
+                                   name):
+        host = row["host"]
+        try:
+            result = probe(host)
+        except Exception as exc:
+            result = {"default": {
+                "ok": False,
+                "error": type(exc).__name__},
+                "cert": None}
+        snap, error = _cw_snapshot_of(result,
+                                      now)
+        checked.append(host)
+        if not row["has_baseline"]:
+            if snap is not None:
+                _cw_store_host(
+                    user_id, name, host,
+                    _cw_baseline_state(snap),
+                    now)
+                built.append(host)
+            else:
+                failed.append(host)
+            continue
+        if snap is None:
+            if not row["down"]:
+                state = dict(row)
+                state["down"] = 1
+                _cw_store_host(user_id, name,
+                               host, state, now)
+                events[host] = [{
+                    "kind": "down",
+                    "error": error}]
+            else:
+                state = dict(row)
+                _cw_store_host(user_id, name,
+                               host, state, now)
+            continue
+        host_events = []
+        if row["down"]:
+            host_events.append({
+                "kind": "recovered",
+                "days_left": snap["days_left"]})
+        if snap["identity"] != row["identity"]:
+            host_events.append({
+                "kind": "replaced",
+                "old": {
+                    "issuer": row["issuer"],
+                    "not_after_ts":
+                        row["not_after_ts"]},
+                "new": {
+                    "issuer": snap["issuer"],
+                    "not_after_ts":
+                        snap["not_after_ts"],
+                    "days_left":
+                        snap["days_left"]}})
+            state = _cw_baseline_state(snap)
+        else:
+            alerted = list(row["alerted"])
+            for t in _CW_THRESHOLDS:
+                if snap["days_left"] <= t \
+                        and t not in alerted:
+                    host_events.append({
+                        "kind": "threshold",
+                        "threshold": t,
+                        "days_left":
+                            snap["days_left"],
+                        "not_after_ts":
+                            snap["not_after_ts"]})
+                    alerted.append(t)
+            state = {
+                "has_baseline": True,
+                "identity": snap["identity"],
+                "issuer": snap["issuer"],
+                "subject": snap["subject"],
+                "sans": snap["sans"],
+                "not_before_ts":
+                    snap["not_before_ts"],
+                "not_after_ts":
+                    snap["not_after_ts"],
+                "alerted": alerted,
+                "down": 0}
+        _cw_store_host(user_id, name, host,
+                       state, now)
+        if host_events:
+            events[host] = host_events
+    if checked:
+        with db() as c:
+            c.execute(
+                "UPDATE cert_watches SET"
+                " last_check_ts=? WHERE user_id=?"
+                " AND name=?",
+                (now, user_id, name))
+    return {"watch": name, "events": events,
+            "failed": failed,
+            "baseline_built": built,
+            "checked": checked}
+
+
+def _cw_event_lines(host, events):
+    lines = []
+    for e in events:
+        if e["kind"] == "threshold":
+            lines.append(
+                f"⏰ {host} — عبرت شهادته عتبة "
+                f"{e['threshold']} يوماً: "
+                f"{_cw_days_text(e['days_left'])}"
+                f" (تنتهي "
+                f"{_cw_fmt_date(e['not_after_ts'])}"
+                ").")
+        elif e["kind"] == "replaced":
+            old, new = e["old"], e["new"]
+            lines.append(
+                f"🔄 {host} — استُبدلت الشهادة: "
+                f"المصدِر كان {old['issuer']} "
+                f"(ينتهي "
+                f"{_cw_fmt_date(old['not_after_ts'])}"
+                f") فصار {new['issuer']} "
+                f"(ينتهي "
+                f"{_cw_fmt_date(new['not_after_ts'])}"
+                f" — "
+                f"{_cw_days_text(new['days_left'])}"
+                "). عتبات الشهادة الجديدة تُرصَد "
+                "من جديد.")
+        elif e["kind"] == "down":
+            lines.append(
+                f"🔴 {host} — تعذّر اتصال TLS "
+                f"({e['error']}) — كان ينجح من "
+                "قبل. لن يتكرّر هذا التنبيه ما "
+                "دام ساقطاً.")
+        elif e["kind"] == "recovered":
+            lines.append(
+                f"🟢 {host} — عاد اتصال TLS "
+                f"ونجح ("
+                f"{_cw_days_text(e['days_left'])}"
+                " على انتهاء شهادته).")
+    return lines
+
+
+def certwatch_events_card(name, events,
+                          alert=False):
+    """The event listing shared by the lazy
+    alert and the manual check card: per-host
+    threshold / replacement / down / recovery
+    lines, the detail list capped with the
+    overflow counted."""
+    head = ("⏳ تنبيه رادار شهادات الأسطول"
+            if alert else
+            "⏳ فحص رادار شهادات الأسطول")
+    lines = [f"{head} — مراقبة «{name}»",
+             f"أحداث شهادات في {len(events)} "
+             "مضيفاً:"]
+    blocks = {h: _cw_event_lines(h, events[h])
+              for h in events}
+    shown = 0
+    for host in sorted(events):
+        room = _CW_ALERT_CAP - shown
+        if room <= 0:
+            break
+        for ln in blocks[host][:room]:
+            lines.append(ln)
+            shown += 1
+    extra = sum(len(b) for b in
+                blocks.values()) - shown
+    if extra > 0:
+        lines.append(
+            f"…و{extra} سطر حدث آخر فوق حدّ "
+            "العرض — الحالات الجديدة محفوظة "
+            "وستُقارَن بها الفحوص القادمة.")
+    lines.append("\n" + _CW_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def _cw_forecast_rows(user_id, watch, now):
+    """The stored fleet sorted for the
+    forecast: baselined hosts by days-left
+    ascending (recomputed against the render
+    clock from the stored expiry — the
+    forecast ages honestly between checks),
+    then hosts without a baseline by name."""
+    rows = certwatch_hosts_for(user_id, watch)
+    based, nobase = [], []
+    for r in rows:
+        if r["has_baseline"]:
+            r = dict(r)
+            r["days_left"] = _cw_days_left(
+                r["not_after_ts"], now)
+            based.append(r)
+        else:
+            nobase.append(r)
+    based.sort(key=lambda r: (
+        r["days_left"] is None,
+        r["days_left"] if r["days_left"]
+        is not None else 0, r["host"]))
+    nobase.sort(key=lambda r: r["host"])
+    return based, nobase
+
+
+def _cw_forecast_lines(user_id, watch, now):
+    based, nobase = _cw_forecast_rows(
+        user_id, watch, now)
+    lines = ["📅 التوقّع — الأقرب انتهاءً "
+             "أولاً:"]
+    for r in based:
+        d = r["days_left"]
+        if r["down"]:
+            state = (" — 🔴 تعذّر اتصال TLS "
+                     "في آخر فحص")
+        elif d is not None and d < 0:
+            state = " — 🔴 منتهية"
+        elif d is not None and d <= 7:
+            state = " — ⏰ حرجة"
+        elif d is not None and d <= 30:
+            state = " — ⚠️ قريبة"
+        else:
+            state = ""
+        lines.append(
+            f"• {r['host']} — المصدِر "
+            f"{r['issuer']} — تنتهي "
+            f"{_cw_fmt_date(r['not_after_ts'])}"
+            f" ({_cw_days_text(d)}){state}")
+    for r in nobase:
+        lines.append(
+            f"• {r['host']} — بلا خط أساس "
+            "(تعذّر أول قياس) — سيُبنى عند أول "
+            "فحص ناجح")
+    if not based and not nobase:
+        lines.append("لا مضيفين في هذه "
+                     "المراقبة.")
+    return lines
+
+
+def certwatch_check_card(user_id, name,
+                         probe=None, now=None):
+    """The /certcheck card for ONE of the
+    caller's watches: a fresh probe round —
+    the events it found first, then the full
+    forecast sorted nearest-expiry-first,
+    rendered from the just-updated storage.
+    Baselines built and failed probes are
+    named in both cases."""
+    watch = certwatch_get_watch(user_id, name)
+    if not watch:
+        return (f"❌ «{(name or '').strip()}» "
+                "ليست من مراقباتك. قائمتك في "
+                "/certlist.")
+    now = time.time() if now is None else now
+    res = certwatch_run_check(
+        user_id, watch, probe=probe, now=now)
+    lines = [f"⏳ فحص رادار شهادات الأسطول — "
+             f"مراقبة «{watch['name']}»"]
+    if res["events"]:
+        blocks = {h: _cw_event_lines(
+            h, res["events"][h])
+            for h in res["events"]}
+        lines.append(
+            f"أحداث شهادات في "
+            f"{len(res['events'])} مضيفاً:")
+        shown = 0
+        for host in sorted(res["events"]):
+            room = _CW_ALERT_CAP - shown
+            if room <= 0:
+                break
+            for ln in blocks[host][:room]:
+                lines.append(ln)
+                shown += 1
+        extra = sum(len(b) for b in
+                    blocks.values()) - shown
+        if extra > 0:
+            lines.append(
+                f"…و{extra} سطر حدث آخر فوق "
+                "حدّ العرض — الحالات الجديدة "
+                "محفوظة.")
+    else:
+        lines.append("لا أحداث منذ خط الأساس.")
+    if res["baseline_built"]:
+        lines.append(
+            "بُني خط الأساس الآن لمضيفين: "
+            + "، ".join(res["baseline_built"])
+            + " — شهاداتهم أساس لا «حدث».")
+    if res["failed"]:
+        lines.append(
+            "⚠️ تعذّر قياس مضيفين الآن: "
+            + "، ".join(res["failed"])
+            + " — بلا خط أساس بعد، وسيُبنى "
+            "عند أول فحص ناجح.")
+    lines.extend(_cw_forecast_lines(
+        user_id, watch["name"], now))
+    lines.append(_CW_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def certwatch_list_card(user_id, now=None):
+    """The /certlist card: the caller's watches
+    with their stated source, per-watch host
+    counts and the nearest expiry — all from
+    storage, no network."""
+    now = time.time() if now is None else now
+    mine = certwatch_watches_for(user_id)
+    lines = ["⏳ رادار شهادات الأسطول — "
+             "مراقباتك"]
+    if not mine:
+        lines.append("لا مراقبات مسجّلة بعد. "
+                     "سجّل أول مراقبة بـ "
+                     "/certwatch.")
+        return "\n".join(lines)
+    for w in mine:
+        hosts = certwatch_hosts_for(
+            user_id, w["name"])
+        based = [h for h in hosts
+                 if h["has_baseline"]]
+        down_n = sum(1 for h in hosts
+                     if h["down"])
+        lines.append(
+            f"\n• مراقبة «{w['name']}» — "
+            f"المصدر: "
+            f"{_FL_SOURCE_LABELS.get(w['source'], w['source'])}"
+            f" — آخر فحص: "
+            f"{_watch_fmt_ts(w['last_check_ts'])}")
+        lines.append(
+            f"  مضيفون: {len(hosts)} (بخط "
+            f"أساس: {len(based)}، بلا خط "
+            f"أساس: {len(hosts) - len(based)}، "
+            f"تعذّر اتصاله أخيراً: {down_n})")
+        if based:
+            nearest = min(
+                based,
+                key=lambda h: (
+                    h["not_after_ts"] is None,
+                    h["not_after_ts"] or 0))
+            d = _cw_days_left(
+                nearest["not_after_ts"], now)
+            lines.append(
+                f"  الأقرب انتهاءً: "
+                f"{nearest['host']} — تنتهي "
+                f"{_cw_fmt_date(nearest['not_after_ts'])}"
+                f" ({_cw_days_text(d)})")
+        else:
+            lines.append(
+                "  لا انتهاءات مقيسة بعد — كل "
+                "المضيفين بلا خط أساس.")
+    lines.append(
+        "\nالفحص التلقائي يجري عند نشاط "
+        "الخدمة؛ والفحص اليدوي بـ /certcheck "
+        "فوري دائماً ويعرض التوقّع كاملاً.")
+    lines.append("لإزالة مراقبة: /certremove "
+                 "ثم أرسل اسمها.")
+    lines.append(_CW_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def certwatch_remove(user_id, name):
+    """Delete one of the caller's own watches
+    with its hosts and stored certificates.
+    Another user's watch of the same name is
+    untouched — every delete is keyed by
+    user_id."""
+    watch = certwatch_get_watch(user_id, name)
+    if not watch:
+        return False
+    with db() as c:
+        c.execute(
+            "DELETE FROM cert_hosts WHERE"
+            " user_id=? AND watch=?",
+            (user_id, watch["name"]))
+        c.execute(
+            "DELETE FROM cert_watches WHERE"
+            " user_id=? AND name=?",
+            (user_id, watch["name"]))
+    return True
+
+
+def certwatch_due(now=None):
+    """(user_id, watch name) pairs whose last
+    check (or registration, when never
+    checked) is older than the watch
+    interval."""
+    now = time.time() if now is None else now
+    due = []
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, name, created_ts,"
+            " last_check_ts FROM cert_watches"
+        ).fetchall()
+    for r in rows:
+        base = r["last_check_ts"]
+        if base is None:
+            base = r["created_ts"]
+        if now - float(base) >= \
+                _CW_INTERVAL_H * 3600:
+            due.append((r["user_id"], r["name"]))
+    return due
+
+
+def certwatch_run_due(due, probe=None,
+                      now=None, notify=None):
+    """Run due certificate checks; alert each
+    owner on REAL EVENTS ONLY (silence means
+    no events, exactly as the registration
+    card promised — baselines built and failed
+    probes stay silent here and surface in
+    /certlist). Returns {(user_id, watch):
+    result}."""
+    notify = notify or send
+    results = {}
+    for user_id, name in due:
+        watch = certwatch_get_watch(user_id,
+                                    name)
+        if not watch:
+            continue
+        try:
+            res = certwatch_run_check(
+                user_id, watch, probe=probe,
+                now=now)
+        except Exception as exc:
+            print(f"certwatch check failed for "
+                  f"{name}: {exc}")
+            continue
+        results[(user_id, name)] = res
+        if res["events"]:
+            try:
+                notify(user_id,
+                       certwatch_events_card(
+                           name, res["events"],
+                           alert=True))
+            except Exception:
+                pass
+    return results
+
+
+_CW_LAZY_LOCK = threading.Lock()
+_CW_LAZY_RUNNING = {"on": False}
+
+
+def certwatch_lazy_tick(now=None):
+    """The certificate radar's lazy scheduler —
+    same honesty as /watch, the asset radar,
+    the tech radar and the fleet pulse: if any
+    watch is due and no lazy run is in flight,
+    run the due checks in a background daemon
+    thread. Cheap no-op otherwise. Called on
+    boot and on handled updates, alongside
+    fleet_lazy_tick."""
+    try:
+        due = certwatch_due(now)
+    except Exception:
+        return False
+    if not due:
+        return False
+    with _CW_LAZY_LOCK:
+        if _CW_LAZY_RUNNING["on"]:
+            return False
+        _CW_LAZY_RUNNING["on"] = True
+
+    def _run():
+        try:
+            certwatch_run_due(due, now=now)
+        finally:
+            with _CW_LAZY_LOCK:
+                _CW_LAZY_RUNNING["on"] = False
+
+    threading.Thread(target=_run, daemon=True).start()
+    return True
 # ---------------------------------------------------------------- v12.70
 # «أرشيف الروابط وأشباحه» (bot v12.70):
 # stage T2 of the students' 100-tool table
@@ -36328,6 +37388,66 @@ def handle_message(msg):
                 "step": "techwatch_await_registration"}
             send(chat_id, TECHWATCH_PROMPT)
         return
+    if text.startswith("/certlist"):
+        send(chat_id, certwatch_list_card(
+            user.get("id")), MAIN_KB)
+        return
+    if text.startswith("/certcheck"):
+        arg = text[len("/certcheck"):].strip()
+        if arg:
+            send(chat_id, "⏳ جارٍ إعادة قياس "
+                          "شهادات المراقبة "
+                          "ومقارنتها بخطوط "
+                          "أساسها…")
+            try:
+                card = certwatch_check_card(
+                    user.get("id"), arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال الفحص: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "certcheck_await_name"}
+            send(chat_id, CERTCHECK_PROMPT)
+        return
+    if text.startswith("/certremove"):
+        arg = text[len("/certremove"):].strip()
+        if arg:
+            watch = certwatch_get_watch(
+                user.get("id"), arg)
+            if watch and certwatch_remove(
+                    user.get("id"), watch["name"]):
+                send(chat_id,
+                     f"⏳ أُزيلت مراقبة "
+                     f"«{watch['name']}» من رادار "
+                     "شهادات الأسطول، مع مضيفيها "
+                     "وشهاداتها المحفوظة.", MAIN_KB)
+            else:
+                send(chat_id,
+                     f"❌ «{arg}» ليست من "
+                     "مراقباتك.", MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "certremove_await_name"}
+            send(chat_id, CERTREMOVE_PROMPT)
+        return
+    if text.startswith("/certwatch"):
+        arg = text[len("/certwatch"):].strip()
+        if arg:
+            send(chat_id, "⏳ جارٍ تسجيل "
+                          "المراقبة وقياس شهادات "
+                          "الأساس لمضيفيها…")
+            try:
+                card = certwatch_register_card(
+                    user.get("id"), arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال التسجيل: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "cert_await_registration"}
+            send(chat_id, CERTWATCH_PROMPT)
+        return
     if text.startswith("/fleetlist"):
         send(chat_id, fleet_list_card(
             user.get("id")), MAIN_KB)
@@ -37896,6 +39016,49 @@ def handle_message(msg):
                  "مراقباتك.", MAIN_KB)
         return
     if state and state["step"] == \
+            "cert_await_registration":
+        STATE.pop(chat_id, None)
+        send(chat_id, "⏳ جارٍ تسجيل المراقبة "
+                      "وقياس شهادات الأساس "
+                      "لمضيفيها…")
+        try:
+            card = certwatch_register_card(
+                user.get("id"), text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التسجيل: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "certcheck_await_name":
+        STATE.pop(chat_id, None)
+        send(chat_id, "⏳ جارٍ إعادة قياس "
+                      "شهادات المراقبة ومقارنتها "
+                      "بخطوط أساسها…")
+        try:
+            card = certwatch_check_card(
+                user.get("id"), text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "certremove_await_name":
+        STATE.pop(chat_id, None)
+        watch = certwatch_get_watch(
+            user.get("id"), text)
+        if watch and certwatch_remove(
+                user.get("id"), watch["name"]):
+            send(chat_id,
+                 f"⏳ أُزيلت مراقبة "
+                 f"«{watch['name']}» من رادار "
+                 "شهادات الأسطول، مع مضيفيها "
+                 "وشهاداتها المحفوظة.", MAIN_KB)
+        else:
+            send(chat_id,
+                 f"❌ «{text.strip()}» ليست من "
+                 "مراقباتك.", MAIN_KB)
+        return
+    if state and state["step"] == \
             "fleet_await_registration":
         STATE.pop(chat_id, None)
         send(chat_id, "💓 جارٍ تسجيل الأسطول "
@@ -38878,6 +40041,10 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "fleet_await_registration"}
         send(chat_id, FLEET_PROMPT)
+    elif data == "certwatch_card":
+        STATE[chat_id] = {
+            "step": "cert_await_registration"}
+        send(chat_id, CERTWATCH_PROMPT)
     elif data == "reportqa_card":
         STATE[chat_id] = {
             "step": "reportqa_await_program"}
@@ -39482,6 +40649,7 @@ def process_update(update):
     radar_lazy_tick()
     techwatch_lazy_tick()
     fleet_lazy_tick()
+    certwatch_lazy_tick()
     if "message" in update:
         handle_message(update["message"])
     elif "callback_query" in update:
@@ -39567,6 +40735,7 @@ def main():
     radar_lazy_tick()
     techwatch_lazy_tick()
     fleet_lazy_tick()
+    certwatch_lazy_tick()
     if not TOKEN and not HELPER:
         raise SystemExit("Set TELEGRAM_BOT_TOKEN or TELEGRAM_API_HELPER (see .env.example)")
     if not ADMIN_ID:
