@@ -287,7 +287,7 @@ class ExposureInheritanceTest(unittest.TestCase):
 
 class WiringTest(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.76")
+        self.assertEqual(bot.BOT_VERSION, "v12.77")
 
     def test_prompt_count_updated(self):
         self.assertIn("أكثر من 70 مسار", bot.EXPOSED_PROMPT)
