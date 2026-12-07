@@ -321,7 +321,7 @@ class WiringTest(unittest.TestCase):
         self.assertIn("exposed_files", callbacks)
 
     def test_version_bumped(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.59")
+        self.assertEqual(bot.BOT_VERSION, "v12.60")
 
     def test_read_cap_is_64kb(self):
         self.assertEqual(bot._EXPOSED_MAX_BYTES, 65536)
