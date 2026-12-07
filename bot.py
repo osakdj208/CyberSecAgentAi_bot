@@ -57,7 +57,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.64"
+BOT_VERSION = "v12.65"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -770,6 +770,37 @@ CATALOG_NOTE = (
     "مبوّبة: تركيب على الأرجل العلنية "
     "القائمة وحدها، وكل طالب يرى توائمه "
     "وحده. "
+    "(59) رادار تغيير التكنولوجيا — للطالب "
+    "الصياد: يسجّل الطالب برنامجاً (أصوله جذور "
+    "ملف برنامجه داخل النطاق، وإن وُجد له توأم "
+    "غذّت ساقُ التوأم التقنية خطوطَ الأساس التي "
+    "تغطّيها ويُسمّى المصدر في البطاقة) أو "
+    "قائمة مضيفين صريحة (حتى ٥ مراقبات × ١٥ "
+    "أصلاً)، فيلقط البوت بصمة تقنية كل أصل "
+    "بآلية /tech نفسها (زيارة واحدة مهذّبة + "
+    "tech_detect) مُطبَّعة إلى سجلّات — لا "
+    "يُحتفَظ بإصدار إلا ما أفصحت عنه البصمة "
+    "نفسها — ثم يعيد البصمة كسولاً كل ٢٤ ساعة "
+    "على نمط رادار الأصول ولا يُنبّه إلا عند "
+    "تغيّر حقيقي: تقنية ظهرت أو اختفت أو إصدار "
+    "مُفصَح عنه تحرّك. الصدق مفروض في الشيفرة: "
+    "أول لقطة خطُّ أساس لا «تغيير» أبداً، "
+    "والأصل الذي تتعذّر بصمته عند التسجيل "
+    "يُحفَظ «بلا خط أساس» ويُبنى أساسه عند أول "
+    "نجاح لاحق دون أن يُبلَّغ تغييراً؛ وفرق "
+    "الإصدار لا يُدّعى إلا حين يُفصِح الطرفان "
+    "عن إصدار لنفس الهوية، وتغيّر إشارة بلا "
+    "إصدار (أو ظهور إصدار أو اختفاؤه على "
+    "الهوية) يُبلَّغ ظهوراً واختفاءً لا حركة "
+    "إصدار. وعند التغيّر تُربَط الحزمة الجديدة "
+    "بكتالوج CISA KEV بآلية /cve نفسها "
+    "(_cve_products و_kev_feed): العدد هو عدد "
+    "إدخالات KEV المطابقة فعلياً لكلمات "
+    "المنتج، وفشل قراءة الكتالوج يُعلَن في "
+    "البطاقة ولا يُخترَع رقم، والحزمة بلا "
+    "منتج له كلمات في خرائط KEV لا سطر لها. "
+    "فشل أي أصل يُسمّى ويترك حزمته المحفوظة "
+    "بلا حكم. وكل طالب يرى مراقباته وحده. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -869,6 +900,17 @@ _PG_DDL = (
            previous_json TEXT,
            previous_ts DOUBLE PRECISION,
            PRIMARY KEY (user_id, program))""",
+    """CREATE TABLE IF NOT EXISTS tech_watches(
+           user_id BIGINT, name TEXT, source TEXT,
+           created_ts DOUBLE PRECISION,
+           last_check_ts DOUBLE PRECISION,
+           PRIMARY KEY (user_id, name))""",
+    """CREATE TABLE IF NOT EXISTS tech_watch_assets(
+           user_id BIGINT, watch TEXT, asset TEXT,
+           baseline_ok INTEGER DEFAULT 0,
+           stack_json TEXT,
+           stack_ts DOUBLE PRECISION,
+           PRIMARY KEY (user_id, watch, asset))""",
     """CREATE TABLE IF NOT EXISTS shield_reports(
            id TEXT PRIMARY KEY, reporter_id BIGINT,
            url TEXT, url_key TEXT, note TEXT,
@@ -1132,6 +1174,21 @@ def _db_sqlite():
                previous_json TEXT,
                previous_ts REAL,
                PRIMARY KEY (user_id, program))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS tech_watches(
+               user_id INTEGER, name TEXT,
+               source TEXT, created_ts REAL,
+               last_check_ts REAL,
+               PRIMARY KEY (user_id, name))"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS tech_watch_assets(
+               user_id INTEGER, watch TEXT,
+               asset TEXT,
+               baseline_ok INTEGER DEFAULT 0,
+               stack_json TEXT, stack_ts REAL,
+               PRIMARY KEY (user_id, watch, asset))"""
     )
     conn.execute(
         """CREATE TABLE IF NOT EXISTS shield_reports(
@@ -2340,6 +2397,7 @@ MAIN_KB = kb([
     [("📡 رادار أصول البرامج", "radar_card")],
     [("🗂️ ملف البرنامج", "program_card"),
      ("👥 توأم الهدف", "twin_card")],
+    [("🔭 رادار تغيير التكنولوجيا", "techwatch_card")],
     [("📊 مدقق جاهزية التقرير", "reportqa_card"),
      ("🧠 أنماط المحكّم", "patterns_card")],
     [("🤝 درع المجتمع", "shield_card")],
@@ -28376,6 +28434,852 @@ def twin_build_card(user_id, name, now=None,
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- v12.65
+# «رادار تغيير التكنولوجيا» (bot v12.65): the sixth
+# stage of the student program. A student registers
+# a program (assets = the in-scope roots of his own
+# /program dossier — or, when he has one, the tech
+# leg of his /twin feeding the baselines it covers)
+# or an explicit host list; the bot snapshots each
+# asset's technology fingerprint with the /tech
+# leg's own machinery (_tech_fetch + tech_detect),
+# normalized into versioned records, and re-checks
+# lazily on the asset radar's 24h pattern. The
+# owner is alerted ONLY when the stack actually
+# changes — a technology appears, one vanishes, or
+# a DISCLOSED version moves — because a stack
+# change is a new surface, often a forgotten
+# deployment. Honesty rules, enforced in code:
+# * A first snapshot is a BASELINE, never a
+#   change; an asset whose fingerprint fails at
+#   registration is stored «بلا خط أساس» and its
+#   first later success builds that baseline — it
+#   is never reported as a change.
+# * A version move is claimed ONLY when BOTH
+#   snapshots disclose a version for the same
+#   technology identity and they differ. A change
+#   in an unversioned signal (or a version
+#   appearing / vanishing on an identity) is
+#   reported as appearance + vanishing — never
+#   dressed as a version move.
+# * KEV correlation reuses the /cve section's own
+#   machinery (_cve_products keyword mapping +
+#   _kev_feed, matched exactly as cve_collect
+#   matches): the printed count is the real number
+#   of CISA KEV entries matching the product's
+#   keywords in the NEW stack. A feed failure is
+#   declared in the card — never an invented
+#   number; a stack mapping to no KEV product
+#   prints no KEV line at all.
+# * The source of every watch is stated (dossier /
+#   twin / manual list); when a twin feeds a
+#   baseline, that asset's line says so.
+# * A failed fingerprint is named by asset and
+#   leaves the stored stack untouched — no verdict
+#   is ever drawn from missing data.
+# Storage is two new tables on the same adapter
+# (tech_watches / tech_watch_assets). Access: a
+# student sees only his own watches — every query
+# is keyed by the caller's user_id.
+
+_TW_MAX_WATCHES = 5
+_TW_MAX_ASSETS = 15
+_TW_ALERT_CAP = 30
+_TW_KEV_CAP = 10
+_TW_INTERVAL_H = _WATCH_DEFAULT_INTERVAL_H
+
+_TW_HONEST_LINE = (
+    "رادار التكنولوجيا يبصم الصفحات العامة "
+    "للأصول العلنية فقط (زيارة واحدة مهذّبة لكل "
+    "أصل) — لا يفحص ولا يخترق؛ تغيّر الحزمة "
+    "إشارة سطح جديد تستحق فهمك اليدوي داخل "
+    "قواعد برنامجك.")
+
+_TW_SOURCE_LABELS = {
+    "dossier": "ملف البرنامج",
+    "twin": "توأم الهدف",
+    "manual": "قائمة يدوية"}
+
+TECHWATCH_PROMPT = (
+    "🔭 رادار تغيير التكنولوجيا: سجّل برنامجاً "
+    "أو قائمة مضيفين، وسألقط بصمة تقنية كل أصل "
+    "(الخادم والإطار ونظام المحتوى والمكتبات كما "
+    "تُعلنها صفحته العامة) ثم أعيد البصمة دورياً "
+    "ولا أُنبّهك إلا عند تغيّر فعلي: تقنية ظهرت "
+    "أو اختفت أو إصدار مُعلن تحرّك — فتغيّر "
+    "الحزمة سطح جديد، وغالباً نشر منسيّ.\n"
+    "الصيغتان:\n"
+    "١) اسم برنامج له ملف عندك (/program) وحده "
+    "في رسالتك — تُؤخذ جذوره داخل النطاق "
+    "أصولاً، وإن وُجد له توأم غذّت ساقُه "
+    "التقنية خطوطَ الأساس التي تغطّيها.\n"
+    "٢) أو: السطر الأول اسم من عندك للمراقبة، "
+    "ثم مضيف واحد في كل سطر (أو مفصولة "
+    "بفواصل).\n"
+    "مثال:\n"
+    "مراقبتي\n"
+    "example.com\n"
+    "example.org\n"
+    f"الحدود: {_TW_MAX_WATCHES} مراقبات لكل "
+    f"طالب، و{_TW_MAX_ASSETS} أصلاً لكل "
+    "مراقبة.\n"
+    + _TW_HONEST_LINE)
+
+TECHWATCHCHECK_PROMPT = (
+    "🔭 فحص فوري لرادار التكنولوجيا: أرسل اسم "
+    "المراقبة كما سجّلتها، وسأعيد بصمة أصولها "
+    "الآن وأقارنها بخطوط أساسها — التغيير وحده "
+    "يُبلَّغ، والصمت في الفحص التلقائي يعني لا "
+    "تغيير.")
+
+TECHWATCHREMOVE_PROMPT = (
+    "🔭 إزالة مراقبة من رادار التكنولوجيا: "
+    "أرسل اسم المراقبة كما سجّلتها بالضبط، "
+    "وستُحذف مع أصولها وحزمها المحفوظة.")
+
+
+def _tw_display(rec):
+    if rec.get("version"):
+        return f"{rec['label']} {rec['version']}"
+    return rec["label"]
+
+
+def _tw_stack_summary(stack, cap=6):
+    if not stack:
+        return "لا تقنية معلنة"
+    shown = "، ".join(
+        _tw_display(r) for r in stack[:cap])
+    extra = len(stack) - cap
+    if extra > 0:
+        shown += f"…و{extra} أخرى"
+    return shown
+
+
+_TW_VERSION_RE = re.compile(r"\d+\.\d+(?:\.\d+)?")
+
+
+def _tw_clean_detail(detail):
+    text = (detail or "").replace("(إصدار معلن)", "")
+    return " ".join(text.split()).strip()
+
+
+def techwatch_stack(detected):
+    """tech_detect items -> the watch's normalized
+    stack: [{key, label, version}] sorted by key.
+    Identity = (category, version-stripped
+    detail); a version is kept ONLY when the
+    fingerprint itself discloses one. The Server
+    header is split into its product/version
+    tokens (the token rule _cve_products uses) so
+    one product's version move is not hidden
+    inside a composite header string. Duplicate
+    identities merge, preferring the record that
+    carries a version."""
+    records = {}
+
+    def put(key, label, version):
+        key = key.lower()
+        old = records.get(key)
+        if old is None:
+            records[key] = {"key": key,
+                            "label": label,
+                            "version": version}
+        elif old["version"] is None and version:
+            old["version"] = version
+            old["label"] = label
+
+    for item in detected or []:
+        name = item.get("name") or ""
+        detail = _tw_clean_detail(item.get("detail"))
+        if not detail:
+            continue
+        if name == "الخادم":
+            tokens = re.findall(
+                r"([A-Za-z][\w.-]*)/(\d[\w.-]*)",
+                detail)
+            if tokens:
+                for token, version in tokens:
+                    put(f"server:{token}", token,
+                        version.rstrip(".-"))
+                continue
+            put(f"server:{detail}", detail, None)
+            continue
+        match = _TW_VERSION_RE.search(detail)
+        if match:
+            base = " ".join(
+                (detail[:match.start()] + " "
+                 + detail[match.end():]).split()
+            ).strip(" /")
+            put(f"{name}:{base or detail}",
+                base or detail, match.group(0))
+        else:
+            put(f"{name}:{detail}", detail, None)
+    return [records[k] for k in sorted(records)]
+
+
+def techwatch_diff(old_stack, new_stack):
+    """The change set between two stored stacks:
+    {added, removed, version, total}. A version
+    move is claimed ONLY when both sides disclose
+    a version for the same identity and they
+    differ; a version appearing or vanishing on
+    an identity is an appearance + a vanishing
+    (the observable signal changed — it is never
+    dressed as a version move). Pure function,
+    no network."""
+    old = {r["key"]: r for r in old_stack or []}
+    new = {r["key"]: r for r in new_stack or []}
+    added, removed, version = [], [], []
+    for key in sorted(set(new) - set(old)):
+        added.append(new[key])
+    for key in sorted(set(old) - set(new)):
+        removed.append(old[key])
+    for key in sorted(set(old) & set(new)):
+        o, n = old[key], new[key]
+        if o.get("version") and n.get("version"):
+            if o["version"] != n["version"]:
+                version.append({
+                    "label": n["label"],
+                    "old": o["version"],
+                    "new": n["version"]})
+        elif bool(o.get("version")) != \
+                bool(n.get("version")):
+            removed.append(o)
+            added.append(n)
+    added.sort(key=lambda r: r["key"])
+    removed.sort(key=lambda r: r["key"])
+    return {"added": added, "removed": removed,
+            "version": version,
+            "total": len(added) + len(removed)
+            + len(version)}
+
+
+def techwatch_kev_counts(detected, kev_fetch=None):
+    """{product: KEV entry count} for the NEW
+    stack, via the /cve section's own machinery:
+    _cve_products maps the fingerprint to products
+    with KEV keywords; the count is the number of
+    _kev_feed entries whose vendor/product text
+    contains any of the product's keywords — the
+    exact match cve_collect performs. Returns
+    None when the feed cannot be read (the caller
+    declares it; no count is ever fabricated) and
+    {} when the stack maps to no KEV product."""
+    if kev_fetch is None:
+        kev_fetch = _kev_feed
+    keywords = {}
+    for product in _cve_products(detected):
+        for kw in product.get("kev") or []:
+            keywords.setdefault(
+                product["product"], set()).add(kw)
+    if not keywords:
+        return {}
+    try:
+        entries = kev_fetch()
+    except Exception:
+        return None
+    counts = {}
+    for product, kws in keywords.items():
+        hits = 0
+        for entry in entries or []:
+            haystack = (
+                (entry.get("vendorProject") or "")
+                + " " +
+                (entry.get("product") or "")).lower()
+            if any(kw in haystack for kw in kws):
+                hits += 1
+        if hits:
+            counts[product] = hits
+    return counts
+
+
+def _tw_fingerprint(asset, tech_fetch):
+    """(stack, detected) for one asset via the
+    /tech machinery, or (None, None) when the
+    polite GET fails — a transport failure, never
+    dressed as an empty stack."""
+    try:
+        fetched = tech_fetch(f"https://{asset}")
+        detected = tech_detect(fetched)
+    except Exception:
+        return None, None
+    return techwatch_stack(detected), detected
+
+
+def techwatch_watches_for(user_id):
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, name, source, created_ts,"
+            " last_check_ts FROM tech_watches"
+            " WHERE user_id=? ORDER BY created_ts ASC",
+            (user_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def techwatch_get_watch(user_id, name):
+    """The caller's own watch by name (matched
+    case-insensitively on the stripped name), or
+    None. Another user's watch is invisible — the
+    query is keyed by user_id first."""
+    target = (name or "").strip().lower()
+    for w in techwatch_watches_for(user_id):
+        if w["name"].strip().lower() == target:
+            return w
+    return None
+
+
+def techwatch_assets_for(user_id, watch):
+    with db() as c:
+        rows = c.execute(
+            "SELECT asset, baseline_ok, stack_json,"
+            " stack_ts FROM tech_watch_assets"
+            " WHERE user_id=? AND watch=?"
+            " ORDER BY asset ASC",
+            (user_id, watch)).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            stack = json.loads(d["stack_json"]
+                               or "null")
+        except Exception:
+            stack = None
+        d["stack"] = stack if isinstance(
+            stack, list) else None
+        out.append(d)
+    return out
+
+
+def _tw_store_stack(user_id, watch, asset, stack,
+                    now):
+    with db() as c:
+        c.execute(
+            "UPDATE tech_watch_assets SET"
+            " baseline_ok=1, stack_json=?,"
+            " stack_ts=? WHERE user_id=? AND watch=?"
+            " AND asset=?",
+            (json.dumps(stack, ensure_ascii=False),
+             float(now), user_id, watch, asset))
+
+
+def techwatch_parse_registration(text):
+    """(name, [hosts]) from the registration
+    message: the first non-empty line is the
+    watch name; the rest are hosts, one per line
+    or comma/space separated. An EMPTY host list
+    is meaningful — program mode, where the name
+    must match one of the caller's dossiers — and
+    is not an error here. Raises ValueError with
+    an Arabic reason on any defect."""
+    lines = [ln.strip() for ln in
+             (text or "").splitlines() if ln.strip()]
+    if not lines:
+        raise ValueError(
+            "أرسل اسم المراقبة في السطر الأول.")
+    name = lines[0]
+    if not (2 <= len(name) <= 60):
+        raise ValueError(
+            "اسم المراقبة يجب أن يكون بين حرفين "
+            "و60 حرفاً.")
+    tokens = []
+    for ln in lines[1:]:
+        tokens.extend(t.strip() for t in
+                      re.split(r"[,\s]+", ln)
+                      if t.strip())
+    if len(tokens) > _TW_MAX_ASSETS:
+        raise ValueError(
+            f"عدد الأصول {len(tokens)} يتجاوز "
+            f"الحدّ ({_TW_MAX_ASSETS} لكل مراقبة).")
+    hosts = []
+    for tok in tokens:
+        raw = tok
+        if raw.startswith(("http://", "https://")):
+            raw = urllib.parse.urlparse(raw).hostname \
+                or ""
+        raw = raw.split("/")[0].rstrip(".").lower()
+        try:
+            host = validate_host(raw)
+        except ValueError:
+            raise ValueError(
+                f"«{tok}» ليس اسم مضيف صالحاً — "
+                "أرسل مضيفين مثل example.com.")
+        if host not in hosts:
+            hosts.append(host)
+    return name, hosts
+
+
+def techwatch_register_card(user_id, text,
+                            tech_fetch=None, now=None):
+    """Validate, bound, register, and snapshot the
+    baseline stack of every asset immediately.
+    Program mode (no hosts in the message): the
+    name must match one of the caller's dossiers;
+    the assets are its in-scope roots, and a
+    same-name twin's stored tech leg feeds the
+    baselines it covers (that source is named per
+    asset). An asset whose fingerprint fails is
+    registered WITHOUT a baseline — named as
+    such — and its baseline is built at the first
+    successful check, never faked here."""
+    if tech_fetch is None:
+        tech_fetch = _tech_fetch
+    now = time.time() if now is None else now
+    try:
+        name, hosts = techwatch_parse_registration(
+            text)
+    except ValueError as exc:
+        return f"❌ {exc}"
+    if techwatch_get_watch(user_id, name):
+        return (f"🔭 مراقبة «{name}» مسجّلة في "
+                "رادار تقنيتك أصلاً. قائمتك في "
+                "/techwatchlist، ولفحص فوري: "
+                "/techwatchcheck.")
+    mine = techwatch_watches_for(user_id)
+    if len(mine) >= _TW_MAX_WATCHES:
+        return (f"❌ بلغت حدّ الرادار "
+                f"({_TW_MAX_WATCHES} مراقبات). "
+                "قائمتك في /techwatchlist — أزل "
+                "مراقبة بـ /techwatchremove أولاً "
+                "إن أردت التبديل.")
+    skipped = []
+    twin_stacks = {}
+    if hosts:
+        source = "manual"
+        assets = hosts
+    else:
+        dossier = program_get_dossier(user_id, name)
+        if not dossier:
+            return (
+                f"❌ «{name}» ليس اسم ملف برنامج "
+                "عندك، ولم تُرسل قائمة مضيفين. "
+                "إما أنشئ ملف البرنامج أولاً بـ "
+                "/program ثم سجّل باسمه، أو أرسل "
+                "الاسم في سطر ثم المضيفين تحته "
+                "سطراً لكل مضيف.")
+        name = dossier["name"]
+        roots = _prog_roots_of(dossier["in"])
+        assets = roots[:_TW_MAX_ASSETS]
+        skipped = roots[_TW_MAX_ASSETS:]
+        if not assets:
+            return (
+                f"❌ ملف برنامج «{name}» بلا جذور "
+                "داخل النطاق يمكن بصمتها — لا "
+                "مراقبة بلا أصول. حدّث ملف "
+                "برنامجك أولاً بـ /program.")
+        source = "dossier"
+        twin = twin_get(user_id, name)
+        if twin and twin.get("current"):
+            for root, legs in (
+                    (twin["current"].get("roots")
+                     or {}).items()):
+                leg = (legs or {}).get("tech") or {}
+                if leg.get("ok"):
+                    twin_stacks[root] = \
+                        techwatch_stack(
+                            leg.get("items") or [])
+            if twin_stacks:
+                source = "twin"
+    with db() as c:
+        c.execute(
+            "INSERT INTO tech_watches"
+            " (user_id, name, source, created_ts,"
+            " last_check_ts) VALUES (?,?,?,?,?)",
+            (user_id, name, source, now, None))
+        for asset in assets:
+            c.execute(
+                "INSERT INTO tech_watch_assets"
+                " (user_id, watch, asset,"
+                " baseline_ok, stack_json, stack_ts)"
+                " VALUES (?,?,?,?,?,?)",
+                (user_id, name, asset, 0, None,
+                 None))
+    lines = [f"🔭 سُجّلت مراقبة «{name}» في رادار "
+             "تغيير التكنولوجيا.",
+             f"المصدر: "
+             f"{_TW_SOURCE_LABELS[source]} — "
+             f"{len(assets)} أصلاً."]
+    any_ok = False
+    for asset in assets:
+        if asset in twin_stacks:
+            stack = twin_stacks[asset]
+            _tw_store_stack(user_id, name, asset,
+                            stack, now)
+            any_ok = True
+            lines.append(
+                f"• {asset} — خط الأساس من توأم "
+                f"الهدف: {_tw_stack_summary(stack)}")
+            continue
+        stack, _detected = _tw_fingerprint(
+            asset, tech_fetch)
+        if stack is None:
+            lines.append(
+                f"• {asset} — تعذّرت البصمة الآن: "
+                "بلا خط أساس — سيُبنى عند أول فحص "
+                "ناجح.")
+            continue
+        _tw_store_stack(user_id, name, asset,
+                        stack, now)
+        any_ok = True
+        lines.append(
+            f"• {asset} — خط الأساس: "
+            f"{_tw_stack_summary(stack)}")
+    if skipped:
+        lines.append(
+            "⚠️ جذور داخل النطاق فوق حدّ الأصول "
+            f"({_TW_MAX_ASSETS}) لم تُسجَّل: "
+            + "، ".join(skipped) + ".")
+    if any_ok:
+        with db() as c:
+            c.execute(
+                "UPDATE tech_watches SET"
+                " last_check_ts=? WHERE user_id=?"
+                " AND name=?", (now, user_id, name))
+    lines.append(
+        "هذه لقطة أساس: لا «تغيير» قبلها، وكل فحص "
+        "لاحق يُقارن بها.")
+    lines.append(
+        "الفحص التلقائي يجري عند نشاط الخدمة كل "
+        f"{int(_TW_INTERVAL_H)} ساعة تقريباً؛ "
+        "والفحص اليدوي بـ /techwatchcheck فوري "
+        "دائماً. وأي تغيّر حقيقي يجده الفحص "
+        "التلقائي يصلك تنبيهاً هنا — الصمت يعني "
+        "لا تغيير.")
+    lines.append(_TW_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def techwatch_run_check(user_id, watch,
+                        tech_fetch=None, kev_fetch=None,
+                        now=None):
+    """One check of one of the caller's watches:
+    re-fingerprint every asset, diff against the
+    stored baseline, and store the new stack on
+    change. An asset with no baseline yet builds
+    it from this fingerprint (its stack is a
+    baseline, NOT a change). A failed fingerprint
+    is reported by asset name and leaves the
+    stored stack untouched. KEV counts are
+    computed over the watch's NEW stacks (the /cve
+    machinery) only when at least one asset
+    changed — the correlation rides the change
+    card. Returns {watch, changes, failed,
+    baseline_built, checked, kev}."""
+    if tech_fetch is None:
+        tech_fetch = _tech_fetch
+    now = time.time() if now is None else now
+    name = watch["name"]
+    changes, failed, built, checked = {}, [], [], []
+    detected_all = []
+    for row in techwatch_assets_for(user_id, name):
+        asset = row["asset"]
+        stack, detected = _tw_fingerprint(
+            asset, tech_fetch)
+        if stack is None:
+            failed.append(asset)
+            continue
+        checked.append(asset)
+        detected_all.extend(detected or [])
+        if not row["baseline_ok"] or \
+                row["stack"] is None:
+            _tw_store_stack(user_id, name, asset,
+                            stack, now)
+            built.append(asset)
+            continue
+        diff = techwatch_diff(row["stack"], stack)
+        if diff["total"]:
+            _tw_store_stack(user_id, name, asset,
+                            stack, now)
+            changes[asset] = diff
+    if checked:
+        with db() as c:
+            c.execute(
+                "UPDATE tech_watches SET"
+                " last_check_ts=? WHERE user_id=?"
+                " AND name=?", (now, user_id, name))
+    kev = None
+    if changes:
+        kev = techwatch_kev_counts(
+            detected_all, kev_fetch=kev_fetch)
+    return {"watch": name, "changes": changes,
+            "failed": failed, "baseline_built": built,
+            "checked": checked, "kev": kev}
+
+
+def _tw_change_lines(asset, diff):
+    lines = [f"🌐 {asset}:"]
+    if diff["added"]:
+        lines.append(
+            "  ➕ ظهرت: " + "، ".join(
+                _tw_display(r) for r in diff["added"]))
+    if diff["removed"]:
+        lines.append(
+            "  ➖ اختفت: " + "، ".join(
+                _tw_display(r)
+                for r in diff["removed"]))
+    for v in diff["version"]:
+        lines.append(
+            f"  🔁 إصدار {v['label']}: كان "
+            f"{v['old']} فصار {v['new']}")
+    return lines
+
+
+def techwatch_changes_card(name, changes, kev,
+                           alert=False):
+    """The change listing shared by the lazy alert
+    and the manual check card: per-asset appeared /
+    vanished / version-moved lines, the detail
+    list capped with the overflow counted, then
+    the KEV correlation of the NEW stack — real
+    counts from the /cve machinery; a failed feed
+    is declared, never replaced by an invented
+    number; no KEV-mapped product means no KEV
+    section at all."""
+    head = ("🔭 تنبيه رادار تغيير التكنولوجيا"
+            if alert else
+            "🔭 فحص رادار تغيير التكنولوجيا")
+    total = sum(d["total"] for d in changes.values())
+    lines = [f"{head} — مراقبة «{name}»",
+             f"تغيّرات في {len(changes)} أصلاً "
+             f"({total} تغيّراً):"]
+    shown = 0
+    for asset in sorted(changes):
+        block = _tw_change_lines(asset,
+                                 changes[asset])
+        room = _TW_ALERT_CAP - shown
+        if room <= 0:
+            break
+        lines.append(block[0])
+        for ln in block[1:][:room]:
+            lines.append(ln)
+            shown += 1
+    extra = total - shown
+    if extra > 0:
+        lines.append(
+            f"…و{extra} تغيّراً آخر فوق حدّ "
+            "العرض — الحزم الجديدة محفوظة "
+            "وستُقارَن بها الفحوص القادمة.")
+    if kev is None:
+        lines.append(
+            "ℹ️ تعذّرت قراءة كتالوج CISA KEV "
+            "الآن — لم تُحتسَب أي مطابقة، ولا "
+            "رقم مخترعاً مكانها.")
+    elif kev:
+        lines.append(
+            "\n⚠️ ارتباط KEV — في الحزمة الجديدة "
+            "تقنيات لها ثغرات مُستغَلة فعلياً:")
+        for product in sorted(kev)[:_TW_KEV_CAP]:
+            lines.append(
+                f"⚠️ {product} — له إدخالات "
+                f"مُستغَلة فعلياً في كتالوج KEV "
+                f"({kev[product]})")
+        extra_k = len(kev) - _TW_KEV_CAP
+        if extra_k > 0:
+            lines.append(
+                f"…و{extra_k} منتجاً آخر له "
+                "إدخالات في KEV.")
+    lines.append("\n" + _TW_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def techwatch_check_card(user_id, name,
+                         tech_fetch=None, kev_fetch=None,
+                         now=None):
+    """The /techwatchcheck card for ONE of the
+    caller's watches: the changes card when a
+    stack moved, else an honest «لا تغيير» — with
+    baselines built and failures named in both
+    cases."""
+    watch = techwatch_get_watch(user_id, name)
+    if not watch:
+        return (f"❌ «{(name or '').strip()}» ليست "
+                "من مراقبات رادار تقنيتك. قائمتك "
+                "في /techwatchlist.")
+    res = techwatch_run_check(
+        user_id, watch, tech_fetch=tech_fetch,
+        kev_fetch=kev_fetch, now=now)
+    tail = []
+    if res["baseline_built"]:
+        tail.append(
+            "بُني خط الأساس الآن لأصول: "
+            + "، ".join(res["baseline_built"])
+            + " — حزمها أساس لا «تغيير».")
+    if res["failed"]:
+        tail.append(
+            "⚠️ تعذّرت بصمة أصول الآن: "
+            + "، ".join(res["failed"])
+            + " — بقيت حزمها المحفوظة كما هي، "
+            "بلا حكم.")
+    if res["changes"]:
+        card = techwatch_changes_card(
+            watch["name"], res["changes"],
+            res["kev"], alert=False)
+        if tail:
+            card += "\n" + "\n".join(tail)
+        return card
+    lines = [f"🔭 «{watch['name']}»: لا تغيير في "
+             "حزم الأصول منذ خط الأساس."]
+    lines.extend(tail)
+    lines.append(_TW_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def techwatch_list_card(user_id, now=None):
+    """The /techwatchlist card: the caller's
+    watches with their stated source, asset
+    counts (with / without baseline), each
+    asset's stored stack summary, and the last
+    check — all from storage, no network."""
+    mine = techwatch_watches_for(user_id)
+    lines = ["🔭 رادار تغيير التكنولوجيا — "
+             "مراقباتك"]
+    if not mine:
+        lines.append("لا مراقبات مسجّلة بعد. "
+                     "سجّل أول مراقبة بـ /techwatch.")
+        return "\n".join(lines)
+    for w in mine:
+        assets = techwatch_assets_for(
+            user_id, w["name"])
+        with_base = sum(1 for a in assets
+                        if a["baseline_ok"])
+        lines.append(
+            f"\n• مراقبة «{w['name']}» — المصدر: "
+            f"{_TW_SOURCE_LABELS.get(w['source'], w['source'])}"
+            f" — آخر فحص: "
+            f"{_watch_fmt_ts(w['last_check_ts'])}")
+        lines.append(
+            f"  أصول: {len(assets)} (بخط أساس: "
+            f"{with_base})")
+        for a in assets:
+            if a["baseline_ok"]:
+                lines.append(
+                    f"  – {a['asset']}: "
+                    f"{_tw_stack_summary(a['stack'] or [])}")
+            else:
+                lines.append(
+                    f"  – {a['asset']}: بلا خط "
+                    "أساس بعد — سيُبنى عند أول "
+                    "فحص ناجح")
+    lines.append(
+        "\nالفحص التلقائي يجري عند نشاط الخدمة؛ "
+        "والفحص اليدوي بـ /techwatchcheck فوري "
+        "دائماً.")
+    lines.append("لإزالة مراقبة: /techwatchremove "
+                 "ثم أرسل اسمها.")
+    lines.append(_TW_HONEST_LINE)
+    return "\n".join(lines)
+
+
+def techwatch_remove(user_id, name):
+    """Delete one of the caller's own watches with
+    its assets and stored stacks. Another user's
+    watch of the same name is untouched — every
+    delete is keyed by user_id."""
+    watch = techwatch_get_watch(user_id, name)
+    if not watch:
+        return False
+    with db() as c:
+        c.execute(
+            "DELETE FROM tech_watch_assets WHERE"
+            " user_id=? AND watch=?",
+            (user_id, watch["name"]))
+        c.execute(
+            "DELETE FROM tech_watches WHERE"
+            " user_id=? AND name=?",
+            (user_id, watch["name"]))
+    return True
+
+
+def techwatch_due(now=None):
+    """(user_id, watch name) pairs whose last
+    check (or registration, when never checked) is
+    older than the techwatch interval."""
+    now = time.time() if now is None else now
+    due = []
+    with db() as c:
+        rows = c.execute(
+            "SELECT user_id, name, created_ts,"
+            " last_check_ts FROM tech_watches"
+        ).fetchall()
+    for r in rows:
+        base = r["last_check_ts"]
+        if base is None:
+            base = r["created_ts"]
+        if now - float(base) >= \
+                _TW_INTERVAL_H * 3600:
+            due.append((r["user_id"], r["name"]))
+    return due
+
+
+def techwatch_run_due(due, tech_fetch=None,
+                      kev_fetch=None, now=None,
+                      notify=None):
+    """Run due techwatch checks; alert each owner
+    on REAL STACK CHANGES ONLY (silence means no
+    change, exactly as the registration card
+    promised — baselines built and failures stay
+    silent here and surface in /techwatchlist).
+    Returns {(user_id, watch): result}."""
+    notify = notify or send
+    results = {}
+    for user_id, name in due:
+        watch = techwatch_get_watch(user_id, name)
+        if not watch:
+            continue
+        try:
+            res = techwatch_run_check(
+                user_id, watch,
+                tech_fetch=tech_fetch,
+                kev_fetch=kev_fetch, now=now)
+        except Exception as exc:
+            print(f"techwatch check failed for "
+                  f"{name}: {exc}")
+            continue
+        results[(user_id, name)] = res
+        if res["changes"]:
+            try:
+                notify(user_id,
+                       techwatch_changes_card(
+                           name, res["changes"],
+                           res["kev"], alert=True))
+            except Exception:
+                pass
+    return results
+
+
+_TW_LAZY_LOCK = threading.Lock()
+_TW_LAZY_RUNNING = {"on": False}
+
+
+def techwatch_lazy_tick(now=None):
+    """The tech radar's lazy scheduler — same
+    honesty as /watch and the asset radar: if any
+    watch is due and no lazy run is in flight, run
+    the due checks in a background daemon thread.
+    Cheap no-op otherwise. Called on boot and on
+    handled updates, alongside radar_lazy_tick."""
+    try:
+        due = techwatch_due(now)
+    except Exception:
+        return False
+    if not due:
+        return False
+    with _TW_LAZY_LOCK:
+        if _TW_LAZY_RUNNING["on"]:
+            return False
+        _TW_LAZY_RUNNING["on"] = True
+
+    def _run():
+        try:
+            techwatch_run_due(due, now=now)
+        finally:
+            with _TW_LAZY_LOCK:
+                _TW_LAZY_RUNNING["on"] = False
+
+    threading.Thread(target=_run, daemon=True).start()
+    return True
+
+
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user = msg.get("from", {})
@@ -28440,6 +29344,65 @@ def handle_message(msg):
     if text.startswith("/tls"):
         STATE[chat_id] = {"step": "tls_await_host"}
         send(chat_id, TLS_PROMPT)
+        return
+    if text.startswith("/techwatchlist"):
+        send(chat_id, techwatch_list_card(
+            user.get("id")), MAIN_KB)
+        return
+    if text.startswith("/techwatchcheck"):
+        arg = text[len("/techwatchcheck"):].strip()
+        if arg:
+            send(chat_id, "🔭 جارٍ إعادة بصمة أصول "
+                          "المراقبة ومقارنتها بخطوط "
+                          "أساسها…")
+            try:
+                card = techwatch_check_card(
+                    user.get("id"), arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال الفحص: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "techwatchcheck_await_name"}
+            send(chat_id, TECHWATCHCHECK_PROMPT)
+        return
+    if text.startswith("/techwatchremove"):
+        arg = text[len("/techwatchremove"):].strip()
+        if arg:
+            watch = techwatch_get_watch(
+                user.get("id"), arg)
+            if watch and techwatch_remove(
+                    user.get("id"), watch["name"]):
+                send(chat_id,
+                     f"🔭 أُزيلت مراقبة "
+                     f"«{watch['name']}» من رادار "
+                     "تغيير التكنولوجيا، مع أصولها "
+                     "وحزمها المحفوظة.", MAIN_KB)
+            else:
+                send(chat_id,
+                     f"❌ «{arg}» ليست من "
+                     "مراقباتك.", MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "techwatchremove_await_name"}
+            send(chat_id, TECHWATCHREMOVE_PROMPT)
+        return
+    if text.startswith("/techwatch"):
+        arg = text[len("/techwatch"):].strip()
+        if arg:
+            send(chat_id, "🔭 جارٍ تسجيل المراقبة "
+                          "وأخذ بصمات الأساس "
+                          "لأصولها…")
+            try:
+                card = techwatch_register_card(
+                    user.get("id"), arg)
+            except Exception as exc:
+                card = f"❌ تعذّر إكمال التسجيل: {exc}"
+            send_long(chat_id, card, MAIN_KB)
+        else:
+            STATE[chat_id] = {
+                "step": "techwatch_await_registration"}
+            send(chat_id, TECHWATCH_PROMPT)
         return
     if text.startswith("/tech"):
         STATE[chat_id] = {"step": "tech_await_target"}
@@ -29727,6 +30690,48 @@ def handle_message(msg):
             user.get("id"), text), MAIN_KB)
         return
     if state and state["step"] == \
+            "techwatch_await_registration":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔭 جارٍ تسجيل المراقبة "
+                      "وأخذ بصمات الأساس لأصولها…")
+        try:
+            card = techwatch_register_card(
+                user.get("id"), text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال التسجيل: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "techwatchcheck_await_name":
+        STATE.pop(chat_id, None)
+        send(chat_id, "🔭 جارٍ إعادة بصمة أصول "
+                      "المراقبة ومقارنتها بخطوط "
+                      "أساسها…")
+        try:
+            card = techwatch_check_card(
+                user.get("id"), text)
+        except Exception as exc:
+            card = f"❌ تعذّر إكمال الفحص: {exc}"
+        send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == \
+            "techwatchremove_await_name":
+        STATE.pop(chat_id, None)
+        watch = techwatch_get_watch(
+            user.get("id"), text)
+        if watch and techwatch_remove(
+                user.get("id"), watch["name"]):
+            send(chat_id,
+                 f"🔭 أُزيلت مراقبة "
+                 f"«{watch['name']}» من رادار "
+                 "تغيير التكنولوجيا، مع أصولها "
+                 "وحزمها المحفوظة.", MAIN_KB)
+        else:
+            send(chat_id,
+                 f"❌ «{text.strip()}» ليست من "
+                 "مراقباتك.", MAIN_KB)
+        return
+    if state and state["step"] == \
             "reportqa_await_program":
         prog = text.strip()
         if prog in ("تخطي", "-", "skip"):
@@ -30425,6 +31430,10 @@ def handle_callback(cb):
         STATE[chat_id] = {
             "step": "twin_await_name"}
         send(chat_id, TWIN_PROMPT)
+    elif data == "techwatch_card":
+        STATE[chat_id] = {
+            "step": "techwatch_await_registration"}
+        send(chat_id, TECHWATCH_PROMPT)
     elif data == "reportqa_card":
         STATE[chat_id] = {
             "step": "reportqa_await_program"}
@@ -30940,6 +31949,7 @@ def process_update(update):
     # a background thread, never blocking this update.
     watch_lazy_tick()
     radar_lazy_tick()
+    techwatch_lazy_tick()
     if "message" in update:
         handle_message(update["message"])
     elif "callback_query" in update:
@@ -31023,6 +32033,7 @@ def main():
     storage_init()
     watch_lazy_tick()
     radar_lazy_tick()
+    techwatch_lazy_tick()
     if not TOKEN and not HELPER:
         raise SystemExit("Set TELEGRAM_BOT_TOKEN or TELEGRAM_API_HELPER (see .env.example)")
     if not ADMIN_ID:
