@@ -598,7 +598,7 @@ class TestVersionCatalogKeyboard(
 
     def test_version_catalog_keyboard(self):
         self.assertEqual(bot.BOT_VERSION,
-                         "v12.102")
+                         "v12.103")
         self.assertIn(
             "(66) حارس البارامترات",
             bot.CATALOG_NOTE)

@@ -743,10 +743,10 @@ class TestSocialV1299Handlers(unittest.TestCase):
         self.assertIn("بصمة الاسم عبر المنصات",
                       bot.CATALOG_NOTE)
         self.assertIn("(100)", bot.CATALOG_NOTE)
-        self.assertNotIn("(104)", bot.CATALOG_NOTE)
+        self.assertNotIn("(105)", bot.CATALOG_NOTE)
 
     def test_version_pin(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.102")
+        self.assertEqual(bot.BOT_VERSION, "v12.103")
 
 
 if __name__ == "__main__":

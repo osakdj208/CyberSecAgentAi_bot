@@ -9,3 +9,4 @@ reportlab>=4.2
 arabic-reshaper>=3.0
 python-bidi>=0.4.2
 pypdf>=4.0
+yt-dlp[default,deno,curl-cffi,pin,pin-curl-cffi,pin-deno]==2026.12.6

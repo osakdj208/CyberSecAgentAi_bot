@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.102"
+BOT_VERSION = "v12.103"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -2357,6 +2357,17 @@ CATALOG_NOTE = (
     "تحقق لأي حساب — أبداً. "
     "(102) الشبح الأحمر (للمالك فقط، ببوابة حساب الأدمن نفسه): طبقة تدقيق عميق لأرشيفات المالك المُصدَّرة من منصاته — محلّل الأرشيف /redarchive (يُحلَّل ولا يُخزَّن، والملف يُحذف فور التحليل، ولا يبقى إلا وقائع بأعداد ومعرّفات مقنّعة في ذاكرة المحادثة)، وجرد النزيف /redbleed، وخريطة الربط وسلسلة السقوط /redlink، ومدقّق إعادة الاستعمال /redreuse (مع فحص تسرّب بريد المالك عبر XposedOrNot بتصريحه الضمني برفع أرشيفه)، وجولة الجلسات /redsessions (سجلّات التصدير + جولة موجَّهة بيد المالك)، وتدقيق الاسترداد /redrecovery، وتقرير PDF الأحمر /redreport. غير المالك يُرفض عند كل مدخل قبل أي معالجة. "
     "(103) الشبح الأسود (للمالك فقط، ببوابة حساب الأدمن نفسه، وهو الطابق الأخير المتفق عليه): يعمل فوق وقائع جلسة الشبح الأحمر المقنّعة — دمج الأرواح /blackmerge (حتى 3 أرشيفات مدمجة في صورة واحدة)، والتدقيق الموجَّه للصندوق الأسود /blackbox (قواعد إعادة توجيه وتفويض بريدك بيدك، بمسارات الإعدادات المنشورة)، ومصائد الهوية /blacktraps و/blacktrapadd و/blacktrapcheck و/blacktrapdel (بريده الفريد لكل منصة ومعرّفات طُعم من اختراعه تُنذر عند أخذها)، وقائمة تطهير المفاتيح والصلاحيات /blackpurge، و«ما لم يمت» /blackundying و/blackundyingadd و/blackundyingcheck و/blackundyingdel (حساباته المحذوفة تُعاد قياسها علناً)، والكتاب الأسود /blackbook (PDF)، وخطة الطوارئ /blackemergency، وإعادة التدقيق الدورية /blackreaudit و/blackreauditbase و/blackreauditset و/blackreauditcheck و/blackreauditoff (خطّ أساس مقنّع وبصمات فقط — لا قيمة خام تُخزَّن أبداً). غير المالك يُرفض عند كل مدخل قبل أي معالجة. "
+    "(104) مصنع الوسائط /download (قسم تنزيل معزول): روابط عامة "
+    "فقط من يوتيوب وتيك توك وإنستغرام وفيسبوك وX بقائمة مضيفين "
+    "صارمة (أي مضيف آخر أو عنوان رقمي يُرفض قبل أي اتصال)، عرض "
+    "الجودات والأحجام الحقيقية من بيانات الرابط قبل التنزيل، أعلى "
+    "جودة بدمج البثين بلا إعادة ضغط، ملف أصلي كمستند، MP3 "
+    "بجودات، صورة الغلاف، قصّ من–إلى، ضغط ذكي لهدف حجم، وذاكرة "
+    "برقية تعيد إرسال الرابط نفسه بالاختيار نفسه فورًا من file_id "
+    "المحفوظ. طابور تنزيل واحد في كل مرة وحدّ إرسال 49MB ومفتاح "
+    "إيقاف DOWNLOAD_ENABLED. لا حسابات خاصة ولا تسجيل دخول ولا "
+    "كوكيز ولا كلمات مرور أبدًا — ما تطلبه المنصة خلف جدار الدخول "
+    "يُعلن بصدق ولا يُجلب. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2582,6 +2593,10 @@ _PG_DDL = (
            url_key TEXT PRIMARY KEY,
            added_ts DOUBLE PRECISION,
            source_report_id TEXT)""",
+    """CREATE TABLE IF NOT EXISTS media_cache(
+           cache_key TEXT PRIMARY KEY, file_id TEXT,
+           kind TEXT, title TEXT,
+           created_ts DOUBLE PRECISION)""",
     """CREATE TABLE IF NOT EXISTS bot_meta(
            key TEXT PRIMARY KEY, value TEXT)""",
     "INSERT INTO bot_meta (key, value) VALUES ('schema_version', '"
@@ -3007,6 +3022,11 @@ def _db_sqlite():
         """CREATE TABLE IF NOT EXISTS shield_entries(
                url_key TEXT PRIMARY KEY,
                added_ts REAL, source_report_id TEXT)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS media_cache(
+               cache_key TEXT PRIMARY KEY, file_id TEXT,
+               kind TEXT, title TEXT, created_ts REAL)"""
     )
     _migrate_training_progress(conn)
     return conn
@@ -4188,6 +4208,7 @@ MAIN_KB = kb([
     [("🍪 مدقق الجلسات والكوكيز", "cookies_card"),
      ("🔐 مقيّم قوة كلمات المرور", "pwcheck_card")],
     [("🔗 فحص حساب تواصل", "social_card")],
+    [("📥 مصنع الوسائط (تنزيل)", "download_card")],
     [("👻 عائلة الظل والشبح", "ghost_family")],
     [("🔴 الشبح الأحمر", "redghost_family")],
     [("🖤 الشبح الأسود", "blackghost_family")],
@@ -4277,6 +4298,315 @@ AUTH_SECRETS = {}
 # keyed by request id: (header_name, header_value). Same memory-only
 # lifecycle as AUTH_SECRETS: never persisted, dropped at use or rejection.
 PASS_SECRETS = {}
+
+
+# ---------------------------------------------------------------- media
+# 📥 مصنع الوسائط (bot v12.103): isolated public-media downloader.
+# All heavy lifting lives in downloader.py; this glue only routes
+# /download + the menu button + dl:* callbacks, owns per-chat
+# sessions, and persists the Telegram file_id cache (ذاكرة برقية).
+# Public links from five allowlisted platforms only; no login, no
+# cookies, no passwords — ever. Jobs run on the downloader's single
+# worker thread so the security tools never wait behind a download.
+# Kill switch: DOWNLOAD_ENABLED=0 disables this section alone.
+try:
+    import downloader as _dl
+except Exception:  # section unavailable, bot unaffected
+    _dl = None
+
+_DL_QUEUE = _dl.DownloadQueue() if _dl else None
+_DL_SESSIONS = {}
+_DL_SESSION_TTL = 1800
+
+DOWNLOAD_PROMPT = (
+    "📥 مصنع الوسائط — أرسل رابطًا عامًا واحدًا من: يوتيوب، "
+    "تيك توك، إنستغرام (ريلز/منشور عام، والستوري العام محاولة "
+    "بصدق)، فيسبوك، X.\n"
+    "سأعرض الجودات والأحجام الحقيقية من الرابط نفسه قبل أي "
+    "تنزيل، وتختار: فيديو بأعلى جودة بلا إعادة ضغط، ملف أصلي، "
+    "MP3، صورة الغلاف، قصّ من–إلى، أو ضغط ذكي لحجم تختاره.\n"
+    "روابط عامة فقط: لا حسابات خاصة، ولا أطلب كلمة مرور أو "
+    "كوكيز أبدًا. حدّ الإرسال 49MB وطابور تنزيل واحد في كل مرة.")
+
+
+def _dl_unavailable_text():
+    if _dl is None:
+        return ("📥 قسم التنزيل غير متاح في هذه النسخة "
+                "(وحدة التنزيل مفقودة) — بقية الأدوات تعمل طبيعيًا.")
+    if not _dl.enabled():
+        return ("📥 قسم التنزيل موقوف حاليًا بمفتاح الإيقاف "
+                "(DOWNLOAD_ENABLED=0) — بقية الأدوات تعمل طبيعيًا.")
+    ok, detail = _dl.engine_available()
+    if not ok:
+        return (f"📥 محرك التنزيل غير جاهز على الخادم ({detail}) — "
+                "بقية الأدوات تعمل طبيعيًا.")
+    return None
+
+
+def media_cache_get(key):
+    try:
+        with db() as conn:
+            row = conn.execute(
+                "SELECT file_id, kind, title FROM media_cache"
+                " WHERE cache_key=?", (key,)).fetchone()
+        return dict(row) if row else None
+    except Exception:
+        return None
+
+
+def media_cache_put(key, file_id, kind, title):
+    if not file_id:
+        return
+    try:
+        with db() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO media_cache"
+                " (cache_key, file_id, kind, title, created_ts)"
+                " VALUES (?,?,?,?,?)",
+                (key, file_id, kind, (title or "")[:200], time.time()))
+            conn.execute(
+                "UPDATE media_cache SET file_id=?, kind=?, title=?"
+                " WHERE cache_key=?",
+                (file_id, kind, (title or "")[:200], key))
+    except Exception as exc:
+        print("media cache put error:", type(exc).__name__)
+
+
+def media_cache_drop(key):
+    try:
+        with db() as conn:
+            conn.execute("DELETE FROM media_cache WHERE cache_key=?",
+                         (key,))
+    except Exception:
+        pass
+
+
+def download_home(chat_id):
+    unavailable = _dl_unavailable_text()
+    if unavailable:
+        send(chat_id, unavailable, MAIN_KB)
+        return
+    STATE[chat_id] = {"step": "dl_await_url"}
+    send(chat_id, DOWNLOAD_PROMPT,
+         kb([[("🏠 القائمة الرئيسية", "main_menu")]]))
+
+
+def download_start(chat_id, user_id, raw):
+    unavailable = _dl_unavailable_text()
+    if unavailable:
+        send(chat_id, unavailable, MAIN_KB)
+        return
+    try:
+        link = _dl.validate_url(raw)
+    except _dl.LinkRefused as exc:
+        STATE[chat_id] = {"step": "dl_await_url"}
+        send(chat_id, f"❌ {exc}")
+        return
+    STATE.pop(chat_id, None)
+
+    def job():
+        _dl_probe_job(chat_id, user_id, link)
+
+    position = _DL_QUEUE.enqueue(user_id, job)
+    if position is None:
+        send(chat_id, "⏳ عندك طلب تنزيل قيد التنفيذ أو الانتظار "
+                      "أصلًا، أو الطابور ممتلئ — انتظر اكتماله ثم "
+                      "أعد المحاولة.", MAIN_KB)
+        return
+    if position > 1:
+        send(chat_id, f"⏳ طلبك في طابور التنزيل، دورك رقم "
+                      f"{position} (تنزيل واحد في كل مرة حتى لا "
+                      "يختنق الخادم). سأفحص الرابط عند وصول دورك.")
+    else:
+        send(chat_id, f"🔎 جارٍ فحص رابط {link['platform_ar']} "
+                      "وجلب الجودات والأحجام الحقيقية…")
+
+
+def _dl_probe_job(chat_id, user_id, link):
+    try:
+        info = _dl.probe(link["url"], link["platform"])
+    except _dl.LinkRefused as exc:
+        send(chat_id, str(exc), MAIN_KB)
+        return
+    except Exception as exc:
+        print("media probe error:", type(exc).__name__, exc)
+        send(chat_id, _dl.friendly_error(exc, link["platform_ar"]),
+             MAIN_KB)
+        return
+    sid = uuid.uuid4().hex[:8]
+    # Prune stale sessions so memory stays bounded.
+    cutoff = time.time() - _DL_SESSION_TTL
+    for old in [k for k, v in _DL_SESSIONS.items()
+                if v["created"] < cutoff]:
+        _DL_SESSIONS.pop(old, None)
+    session = {
+        "chat_id": chat_id, "user_id": user_id, "link": link,
+        "info": info, "options": _dl.quality_options(info),
+        "clip": None, "created": time.time(),
+    }
+    _DL_SESSIONS[sid] = session
+    text, markup = _dl_options_card(sid, session)
+    send(chat_id, text, markup)
+
+
+def _dl_options_card(sid, session):
+    info, link = session["info"], session["link"]
+    lines = [f"📥 {link['platform_ar']} — {info['title'][:120]}"]
+    meta = []
+    if info.get("uploader"):
+        meta.append(f"👤 {info['uploader'][:60]}")
+    if info.get("duration"):
+        meta.append(f"⏱️ {_dl.fmt_duration(info['duration'])}")
+    if meta:
+        lines.append(" · ".join(meta))
+    if info.get("entry_count", 1) > 1:
+        lines.append(f"ℹ️ الرابط يحمل {info['entry_count']} عناصر "
+                     "(ألبوم/قائمة) — هذه المرحلة تتعامل مع "
+                     "العنصر الأول فقط.")
+    if session.get("clip"):
+        start, end = session["clip"]
+        lines.append(f"✂️ القصّ مفعّل: {_dl.fmt_duration(start)}–"
+                     f"{_dl.fmt_duration(end)} — يُطبَّق على اختيارك "
+                     "التالي (فيديو/MP3/ضغط).")
+    rows = []
+    if session["options"]:
+        lines.append("اختر الجودة (أحجام تقريبية من بيانات الرابط "
+                     "نفسه، والدمج بلا إعادة ضغط):")
+        for i, opt in enumerate(session["options"]):
+            rows.append([(opt["label"], f"dl:{sid}:q{i}")])
+        rows.append([("📁 ملف أصلي (أعلى جودة كمستند)",
+                      f"dl:{sid}:file")])
+    else:
+        lines.append("لا توجد بثوث فيديو معلنة لهذا الرابط — "
+                     "جرّب صورة الغلاف أو الصوت إن توفرا:")
+    rows.append([("🎵 MP3 ‏192k", f"dl:{sid}:mp3_192"),
+                 ("🎵 MP3 ‏320k", f"dl:{sid}:mp3_320")])
+    rows.append([("🖼️ صورة الغلاف", f"dl:{sid}:thumb"),
+                 ("✂️ قصّ من–إلى", f"dl:{sid}:clip")])
+    rows.append([("🗜️ ضغط لأقل من 25MB", f"dl:{sid}:comp25"),
+                 ("🗜️ ضغط لأقل من 49MB", f"dl:{sid}:comp49")])
+    rows.append([("🔗 رابط آخر", "download_card"),
+                 ("🏠 القائمة", "main_menu")])
+    return "\n".join(lines), kb(rows)
+
+
+def _dl_resend_cached(chat_id, cached, caption):
+    """Instant resend from the file_id cache (ذاكرة برقية)."""
+    method = {"video": ("sendVideo", "video"),
+              "file": ("sendDocument", "document"),
+              "mp3": ("sendAudio", "audio"),
+              "thumb": ("sendPhoto", "photo")}.get(
+                  cached["kind"], ("sendDocument", "document"))
+    params = {"chat_id": chat_id, method[1]: cached["file_id"]}
+    if caption:
+        params["caption"] = caption[:1024]
+    tg(method[0], **params)
+
+
+def download_callback(chat_id, user_id, data):
+    """dl:<sid>:<action> — returns True when handled."""
+    parts = data.split(":")
+    if len(parts) != 3 or parts[0] != "dl":
+        return False
+    sid, action = parts[1], parts[2]
+    session = _DL_SESSIONS.get(sid)
+    if not session or session["chat_id"] != chat_id:
+        send(chat_id, "⌛ انتهت صلاحية بطاقة التنزيل هذه — أرسل "
+                      "الرابط من جديد عبر /download.", MAIN_KB)
+        return True
+    if action == "clip":
+        STATE[chat_id] = {"step": "dl_await_clip", "sid": sid}
+        send(chat_id, "✂️ أرسل مدى القصّ بصيغة بداية-نهاية، "
+                      "مثال: 2:10-2:40\nثم اختر الجودة أو MP3 أو "
+                      "الضغط من البطاقة التالية.")
+        return True
+    option = None
+    if action.startswith("q") and action[1:].isdigit():
+        idx = int(action[1:])
+        if idx < len(session["options"]):
+            option = {"kind": "video",
+                      "height": session["options"][idx]["height"]}
+    elif action == "file":
+        best = session["options"][0] if session["options"] else {}
+        option = {"kind": "file", "height": best.get("height")}
+    elif action in ("mp3_128", "mp3_192", "mp3_320"):
+        option = {"kind": "mp3", "bitrate": int(action[4:])}
+    elif action == "thumb":
+        option = {"kind": "thumb"}
+    elif action in ("comp25", "comp49"):
+        option = {"kind": "compress",
+                  "target_mb": 25 if action == "comp25" else 49,
+                  "height": 1080}
+    if option is None:
+        send(chat_id, "❌ اختيار غير معروف — أعد إرسال الرابط عبر "
+                      "/download.", MAIN_KB)
+        return True
+    if session.get("clip") and option["kind"] != "thumb":
+        option["clip"] = session["clip"]
+    option["duration"] = session["info"].get("duration")
+    link = session["link"]
+    key = _dl.cache_key(link["url"], _dl.option_signature(option))
+    cached = media_cache_get(key)
+    if cached:
+        try:
+            _dl_resend_cached(
+                chat_id, cached,
+                f"⚡ من الذاكرة البرقية — {session['info']['title'][:100]}")
+            send(chat_id, "✅ أُرسل فورًا من ذاكرة تيليجرام دون "
+                          "إعادة تنزيل.",
+                 kb([[("🔗 تنزيل آخر", "download_card"),
+                      ("🏠 القائمة", "main_menu")]]))
+            return True
+        except Exception:
+            media_cache_drop(key)  # stale file_id: fall through
+
+    def job():
+        _dl_download_job(chat_id, session, option, key)
+
+    position = _DL_QUEUE.enqueue(user_id, job)
+    if position is None:
+        send(chat_id, "⏳ عندك طلب قيد التنفيذ أو الانتظار أصلًا، "
+                      "أو الطابور ممتلئ — انتظر اكتماله.")
+    elif position > 1:
+        send(chat_id, f"⏳ دورك رقم {position} في طابور التنزيل…")
+    else:
+        send(chat_id, "⬇️ جارٍ التنزيل بأعلى جودة متاحة… قد يستغرق "
+                      "دقائق حسب الحجم، وبقية أدوات البوت تعمل "
+                      "طبيعيًا أثناء ذلك.")
+    return True
+
+
+def _dl_download_job(chat_id, session, option, key):
+    link, info = session["link"], session["info"]
+    workdir = _dl.make_workdir()
+    try:
+        path, meta = _dl.download_media(
+            link["url"], link["platform"], option, workdir)
+        caption = (f"📥 {meta['title'][:100]}\n"
+                   f"{link['platform_ar']} · "
+                   f"{_dl.fmt_size(meta['size'])}")
+        if option.get("clip"):
+            caption += (f" · قصّ {_dl.fmt_duration(option['clip'][0])}"
+                        f"–{_dl.fmt_duration(option['clip'][1])}")
+        result = _dl.send_file(
+            TOKEN, chat_id, path, option["kind"], caption=caption,
+            title=meta["title"], duration=meta.get("duration"))
+        media_cache_put(key, _dl.extract_file_id(result,
+                                                option["kind"]),
+                        option["kind"], meta["title"])
+        send(chat_id, "✅ تم. الرابط نفسه بالاختيار نفسه سيصلك "
+                      "فورًا من الذاكرة البرقية في المرة القادمة.",
+             kb([[("🔗 تنزيل آخر", "download_card"),
+                  ("🏠 القائمة", "main_menu")]]))
+    except _dl.LinkRefused as exc:
+        send(chat_id, str(exc), MAIN_KB)
+    except Exception as exc:
+        print("media download error:", type(exc).__name__, exc)
+        send(chat_id, "❌ تعذّر إتمام التنزيل أو الإرسال الآن — "
+                      "جرّب جودة أقل أو أعد المحاولة بعد قليل.",
+             MAIN_KB)
+    finally:
+        _dl.cleanup_workdir(workdir)
 
 
 # ---------------------------------------------------------------- training
@@ -62833,6 +63163,13 @@ def handle_message(msg):
     if text.startswith("/catalog"):
         send(chat_id, "🧰 " + CATALOG_NOTE, MAIN_KB)
         return
+    if text.startswith("/download"):
+        arg = text[len("/download"):].strip()
+        if arg:
+            download_start(chat_id, user.get("id"), arg)
+        else:
+            download_home(chat_id)
+        return
     if text.startswith("/training"):
         send(chat_id, training_home_text(user.get("id")), training_kb())
         return
@@ -65068,6 +65405,33 @@ def handle_message(msg):
         except Exception as exc:
             card = f"❌ تعذّر إكمال التدقيق: {exc}"
         send_long(chat_id, card, MAIN_KB)
+        return
+    if state and state["step"] == "dl_await_url":
+        download_start(chat_id, user.get("id"), text)
+        return
+    if state and state["step"] == "dl_await_clip":
+        sid = state.get("sid")
+        STATE.pop(chat_id, None)
+        session = _DL_SESSIONS.get(sid) if _dl else None
+        if not session or session["chat_id"] != chat_id:
+            send(chat_id, "⌛ انتهت صلاحية بطاقة التنزيل — أرسل "
+                          "الرابط من جديد عبر /download.", MAIN_KB)
+            return
+        try:
+            clip = _dl.parse_clip(text)
+        except _dl.LinkRefused as exc:
+            STATE[chat_id] = {"step": "dl_await_clip", "sid": sid}
+            send(chat_id, f"❌ {exc}")
+            return
+        duration = session["info"].get("duration")
+        if duration and clip[0] >= duration:
+            STATE[chat_id] = {"step": "dl_await_clip", "sid": sid}
+            send(chat_id, f"❌ بداية القصّ بعد نهاية المقطع "
+                          f"({_dl.fmt_duration(duration)}).")
+            return
+        session["clip"] = clip
+        card_text, card_kb = _dl_options_card(sid, session)
+        send(chat_id, card_text, card_kb)
         return
     if state and state["step"] == "tls_await_host":
         STATE.pop(chat_id, None)
@@ -67626,6 +67990,10 @@ def handle_callback(cb):
         show_health(chat_id)
     elif data == "my_requests":
         show_my_requests(chat_id, user.get("id"))
+    elif data == "download_card":
+        download_home(chat_id)
+    elif data.startswith("dl:"):
+        download_callback(chat_id, user.get("id"), data)
     elif data == "catalog":
         send(chat_id, "🧰 " + CATALOG_NOTE, MAIN_KB)
     elif data == "main_menu":

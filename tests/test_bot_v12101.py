@@ -531,7 +531,7 @@ class TestOwnerFlow(HandlerBase):
 class TestWiring(unittest.TestCase):
     def test_version(self):
         self.assertEqual(bot.BOT_VERSION,
-                         "v12.102")
+                         "v12.103")
 
     def test_catalog_item(self):
         self.assertIn("(102)", bot.CATALOG_NOTE)
