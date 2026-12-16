@@ -396,7 +396,7 @@ class Castle2Glue(unittest.TestCase):
 
     # ── pins ────────────────────────────────────────────────────
     def test_version_catalog_menu_docker(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.106")
+        self.assertEqual(bot.BOT_VERSION, "v12.107")
         self.assertIn("(106)", bot.CATALOG_NOTE)
         self.assertIn("قلعة حماية البيانات", bot.CATALOG_NOTE)
         buttons = self._buttons(bot.MAIN_KB)
@@ -502,13 +502,15 @@ class Castle2Glue(unittest.TestCase):
                                     "self_declared_link")
         self.sent.clear()
         self._click_tool(no)
-        self._answer_questions()
+        # v12.107: no mandatory questions — instant result,
+        # unanswered checklist items declared unknown.
         self.assertTrue(self._last_text().strip())
-        answers = self._castle2_rows("castle2_answers")
-        self.assertTrue(answers, "no answer row saved")
-        blob = json.dumps(answers, ensure_ascii=False, default=str)
-        first_key = castle2.QUESTIONS[no][0][0]
-        self.assertIn(first_key, blob)
+        for _cid, _text, kb in self.sent:
+            for row in (kb or {}).get("inline_keyboard", []) \
+                    if isinstance(kb, dict) else []:
+                for b in row:
+                    self.assertNotIn(
+                        ":ans:", b.get("callback_data", ""))
 
     def test_no_raw_data_stored_in_castle2_tables(self):
         bot.castle_register_account(USER, "instagram",
@@ -548,7 +550,8 @@ class Castle2Glue(unittest.TestCase):
         bot.castle_register_account(
             USER, "instagram", "haris.test", "self_declared_link")
         bot.castle2_run_tool(CHAT, USER, 36)
-        self.assertNotIn("بايو", self.sent[-1][1])
+        self.assertNotIn("رمز مؤقت", self.sent[-1][1])
+        self.assertNotIn("ضع الرمز", self.sent[-1][1])
         self.assertNotEqual(
             (bot.STATE.get(CHAT) or {}).get("step"),
             "castle2_await_archive")

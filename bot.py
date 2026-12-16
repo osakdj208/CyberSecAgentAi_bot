@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.106"
+BOT_VERSION = "v12.107"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -2390,6 +2390,21 @@ CATALOG_NOTE = (
     "(يُحلَّل ويُحذف الخام ويُحفظ ملخص مقنّع فقط) لا شرط — "
     "لا لقطات ولا ملفات متفرقة ولا كلمة "
     "مرور/كوكيز/كود تحقق أبدًا. مفتاح إيقاف CASTLE2_ENABLED. "
+    "وفي كل قلعة زر «⚔️ الفحص الشامل — الخمسون كلها»: "
+    "رابط واحد يشغّل الخمسين متتابعة بلا أسئلة، والرابط "
+    "أو الملف في أي حالة يُقبل ولا يُرفض أبدًا. "
+    "(107) محقق المخالفات /investigate (10 أدوات بالرابط "
+    "فقط لفحص حساب إنستغرام/فيسبوك مخالف): كاشف انتحال "
+    "عميق بمقارنة حساب الطالب، كاشف احتيال بروابط البايو "
+    "وسمعة نطاقاتها بفحص الروابط، كاشف سبام/وهمي، كاشف "
+    "محتوى مسروق، كاشف تحرش/تهديد، درجة خطورة /100 "
+    "بجدول معلن وتصنيف بلغة سياسات ميتا، ملف أدلة PDF "
+    "ببصمة SHA256، نص إبلاغ عربي/إنجليزي جاهز، روابط "
+    "إبلاغ رسمية وخطواتها، ومتابع قضايا بحالات وتذكير "
+    "واعتراض جاهز. البوت لا يبلّغ آليًا ولا يغلق حسابات؛ "
+    "الطالب يرسل البلاغ الرسمي بنفسه، ولا نص بلاغ عند "
+    "غياب إشارات مقاسة. مفتاح إيقاف "
+    "INVESTIGATOR_ENABLED. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2646,6 +2661,13 @@ _PG_DDL = (
     """CREATE TABLE IF NOT EXISTS castle2_answers(
            user_id BIGINT PRIMARY KEY, answers TEXT,
            ts DOUBLE PRECISION)""",
+    """CREATE TABLE IF NOT EXISTS inv_cases(
+           id TEXT PRIMARY KEY, user_id BIGINT,
+           platform TEXT, target_username TEXT,
+           target_url TEXT, category TEXT,
+           score INTEGER, status TEXT,
+           created_ts DOUBLE PRECISION,
+           updated_ts DOUBLE PRECISION)""",
     """CREATE TABLE IF NOT EXISTS bot_meta(
            key TEXT PRIMARY KEY, value TEXT)""",
     "INSERT INTO bot_meta (key, value) VALUES ('schema_version', '"
@@ -3115,6 +3137,14 @@ def _db_sqlite():
         """CREATE TABLE IF NOT EXISTS castle2_answers(
                user_id INTEGER PRIMARY KEY, answers TEXT,
                ts REAL)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS inv_cases(
+               id TEXT PRIMARY KEY, user_id INTEGER,
+               platform TEXT, target_username TEXT,
+               target_url TEXT, category TEXT,
+               score INTEGER, status TEXT,
+               created_ts REAL, updated_ts REAL)"""
     )
     _migrate_training_progress(conn)
     return conn
@@ -4299,6 +4329,7 @@ MAIN_KB = kb([
     [("📥 مصنع الوسائط (تنزيل)", "download_card")],
     [("🏰 قلعة هاريس الرقمية", "castle_card")],
     [("🏰 قلعة حماية البيانات", "castle2_card")],
+    [("🕵️ محقق المخالفات", "investigator_card")],
     [("👻 عائلة الظل والشبح", "ghost_family")],
     [("🔴 الشبح الأحمر", "redghost_family")],
     [("🖤 الشبح الأسود", "blackghost_family")],
@@ -4903,7 +4934,8 @@ def castle_home(chat_id, user_id):
             "واضغط «✅ هذا حسابي» فتعمل الخمسون كلها فورًا — "
             "الأرشيف تعميق اختياري فقط، ليس شرطًا.")
     lines.append("اختر مجموعة، أو سجّل حسابك بالرابط:")
-    rows = [[("🔐 تسجيل حسابي بالرابط", "castle:register")],
+    rows = [[("⚔️ الفحص الشامل — الخمسون كلها", "castle:full")],
+            [("🔐 تسجيل حسابي بالرابط", "castle:register")],
             [("🗂️ تعميق النتيجة بأرشيفي (اختياري)",
               "castle:archive")]]
     for i, name in enumerate(_CASTLE_GROUPS):
@@ -5148,25 +5180,10 @@ def castle_tool_start(chat_id, user_id, tool_no):
     sess = _castle_facts(user_id)
     if sess and tool[2] in ("archive", "archive_query",
                             "archive_or_text"):
-        if tool[2] == "archive_query":
-            STATE[chat_id] = {"step": "castle_await_text",
-                              "tool": tool_no}
-            send(chat_id, _CASTLE_PROMPTS[tool_no],
-                 _castle_kb([]))
-            return
         castle_run_tool(chat_id, user_id, tool_no)
         return
-    answers = _castle_link_answers(user_id)
-    for i, q in enumerate(_CASTLE_LINK_Q.get(tool_no) or ()):
-        key = f"c1_{tool_no}_{'ab'[i]}"
-        if key not in answers:
-            rows = [[(label,
-                      f"castle:ans:{tool_no}:{key}:{value}")]
-                    for label, value in _CASTLE_YN]
-            send(chat_id,
-                 f"🏰 أداة {tool_no}: {tool[1]}\n{q}",
-                 _castle_kb(rows))
-            return
+    # v12.107 (Mohammed): no mandatory button questions ever —
+    # instant result, unanswered items declared «غير معروف».
     castle_run_tool(chat_id, user_id, tool_no)
 
 def castle_register_start(chat_id, user_id):
@@ -5220,8 +5237,14 @@ def _castle_bio_verify(chat_id, user_id, platform, username, code):
 def castle_archive_intake(chat_id, user_id, msg, state):
     doc = msg.get("document")
     if not doc:
-        send(chat_id, "❌ أرسل ملف الأرشيف كمستند (ZIP أو JSON)، "
-                      "أو /castle للإلغاء.", _castle_kb([]))
+        # v12.107: a link here is accepted, never ZIP-rejected
+        if _full_scan_register(chat_id, user_id,
+                               msg.get("text") or "", 1):
+            return
+        send(chat_id, "🗂️ الأرشيف اختياري: أرسله كمستند "
+                      "(ZIP أو JSON) للتعميق، أو أرسل رابط "
+                      "حسابك فقط فيعمل الفحص الشامل، أو "
+                      "/castle للإلغاء.", _castle_kb([]))
         return
     if (doc.get("file_size") or 0) > 20 * 1024 * 1024:
         send(chat_id,
@@ -5949,6 +5972,12 @@ def _castle_video_tool(chat_id, user_id, tool_no, file_bytes,
 
 def castle_message_step(msg, chat_id, user_id, state, text):
     step = state.get("step")
+    if step == "castle_full_await_link":
+        if _full_scan_register(chat_id, user_id, text, 1):
+            return
+        send(chat_id, "❌ أرسل رابط حسابك أو @name فقط "
+                      "للفحص الشامل.", _castle_kb([]))
+        return
     if step == "castle_await_archive":
         castle_archive_intake(chat_id, user_id, msg, state)
         return
@@ -6085,6 +6114,8 @@ def castle_callback(chat_id, user_id, data):
         except Exception:
             pass
         castle_tool_start(chat_id, user_id, tool_no)
+    elif action == "full":
+        castle_full_scan(chat_id, user_id)
     elif action == "register":
         castle_register_start(chat_id, user_id)
     elif action == "reg" and len(parts) > 2:
@@ -6389,7 +6420,8 @@ def castle2_home(chat_id, user_id):
     else:
         lines.append("🗂️ الأرشيف اختياري للتعميق فقط — "
                      "الخمسون تعمل بالرابط بدونه.")
-    rows = [[("🔐 تسجيل حسابي بالرابط", "castle2:register")],
+    rows = [[("⚔️ الفحص الشامل — الخمسون كلها", "castle2:full")],
+            [("🔐 تسجيل حسابي بالرابط", "castle2:register")],
             [("🗂️ تعميق النتيجة بأرشيفي (اختياري)",
               "castle2:archive")],
             [("⚪ الشبح الأبيض (1–25)", "castle2:wing:white")],
@@ -6457,15 +6489,8 @@ def castle2_run_tool(chat_id, user_id, tool_no):
     prev = summaries[1]["summary_obj"] if len(summaries) > 1 \
         else None
     answers = _castle2_answers(user_id)
-    questions = _c2.QUESTIONS.get(tool_no) or []
-    for key, question, options in questions:
-        if key not in answers:
-            rows = [[(label, f"castle2:ans:{tool_no}:{key}:{value}")]
-                    for label, value in options]
-            send(chat_id,
-                 f"🏰 أداة {tool_no}: {tool['name']}\n{question}",
-                 _castle2_kb(rows))
-            return
+    # v12.107: no mandatory questions — instant full result,
+    # unanswered checklist items count as «غير معروف» declared.
     public = _castle2_public(account)
     ctx = {"account": account or {}, "summary": summary,
            "prev": prev, "answers": answers, "public": public,
@@ -6505,9 +6530,15 @@ def castle2_register_start(chat_id, user_id):
 def castle2_archive_intake(chat_id, user_id, msg, state):
     doc = msg.get("document")
     if not doc:
+        # v12.107: a link here is accepted, never ZIP-rejected
+        if _full_scan_register(chat_id, user_id,
+                               msg.get("text") or "", 2):
+            return
         send(chat_id,
-             "❌ أرسل ملف الأرشيف كمستند ZIP، أو /castle2 "
-             "للإلغاء.", _castle2_kb([]))
+             "🗂️ الأرشيف اختياري: أرسله كمستند ZIP "
+             "للتعميق، أو أرسل رابط حسابك فقط فيعمل "
+             "الفحص الشامل، أو /castle2 للإلغاء.",
+             _castle2_kb([]))
         return
     if (doc.get("file_size") or 0) > 20 * 1024 * 1024:
         send(chat_id,
@@ -6596,6 +6627,12 @@ def castle2_archive_intake(chat_id, user_id, msg, state):
 
 def castle2_message_step(msg, chat_id, user_id, state, text):
     step = state.get("step")
+    if step == "castle2_full_await_link":
+        if _full_scan_register(chat_id, user_id, text, 2):
+            return
+        send(chat_id, "❌ أرسل رابط حسابك أو @name فقط "
+                      "للفحص الشامل.", _castle2_kb([]))
+        return
     if step == "castle2_await_archive":
         castle2_archive_intake(chat_id, user_id, msg, state)
         return
@@ -6688,6 +6725,8 @@ def castle2_callback(chat_id, user_id, data):
         _castle2_save_answer(user_id, parts[3],
                              ":".join(parts[4:]))
         castle2_run_tool(chat_id, user_id, tool_no)
+    elif action == "full":
+        castle2_full_scan(chat_id, user_id)
     elif action == "register":
         castle2_register_start(chat_id, user_id)
     elif action == "reg" and len(parts) > 2:
@@ -6828,6 +6867,536 @@ def castle2_callback(chat_id, user_id, data):
                 pass
     else:
         castle2_home(chat_id, user_id)
+    return True
+
+
+# ---------------------------------------------------------------- full scan
+# v12.107 urgent fix (Mohammed, from students' live screenshots):
+# ONE main button per castle «⚔️ الفحص الشامل — الخمسون كلها» —
+# the student sends a link/@name ONCE and all fifty tools run with
+# complete sequential results, no button questions, no archive, no
+# code. A link/@name arriving in ANY castle state cancels that
+# state and is accepted as registration/full scan — never a ZIP
+# rejection for a link text. Files (archive ZIP/JSON, image,
+# document) are always accepted as optional enrichment in any
+# state, never required and never refused. What cannot be
+# measured from a link is declared «لا يظهر من رابط» in its own
+# result and never stops the rest. No invented names/sessions/
+# devices/scores: every result is public measurement, a file the
+# student sent, or declared-rule local computation.
+
+
+def _parse_any_account_link(text):
+    """IG/FB profile link or bare @name -> target dict or None."""
+    if _inv is not None:
+        target = _inv.parse_target(text)
+        if target:
+            return target
+    raw = (text or "").strip()
+    if raw.startswith("@") and " " not in raw:
+        cand = raw[1:].strip("/").lower()
+        if re.fullmatch(r"[a-z0-9._-]{1,64}", cand):
+            return {"platform": None, "username": cand,
+                    "url": ""}
+    return None
+
+
+def _full_scan_register(chat_id, user_id, text, castle_no):
+    """Accept a link/@name, register it, run that castle's fifty."""
+    target = _parse_any_account_link(text)
+    if not target:
+        return False
+    accounts = castle_accounts(user_id)
+    platform = target.get("platform") or (
+        accounts[0]["platform"] if accounts else "instagram")
+    castle_register_account(user_id, platform,
+                            target["username"],
+                            "self_declared_link")
+    STATE.pop(chat_id, None)
+    send(chat_id,
+         f"✅ قُبل رابطك وسُجّل حسابك @{target['username']} "
+         f"({_castle_platform_ar(platform)}) — "
+         "⚔️ الفحص الشامل يبدأ الآن بالرابط فقط، بلا أسئلة "
+         "وبلا أرشيف.")
+    if castle_no == 2:
+        castle2_full_scan(chat_id, user_id)
+    else:
+        castle_full_scan(chat_id, user_id)
+    return True
+
+
+def castle_full_scan(chat_id, user_id):
+    unavailable = _castle_unavailable()
+    if unavailable:
+        send(chat_id, unavailable, MAIN_KB)
+        return
+    if not castle_accounts(user_id):
+        STATE[chat_id] = {"step": "castle_full_await_link"}
+        send(chat_id,
+             "⚔️ الفحص الشامل — الخمسون كلها بالرابط فقط.\n"
+             "أرسل رابط حسابك أو @name مرة واحدة فقط، "
+             "فتظهر نتائج الخمسين كاملة متتابعة بلا أي "
+             "سؤال وبلا أرشيف وبلا رمز.",
+             _castle_kb([]))
+        return
+    STATE.pop(chat_id, None)
+    account = castle_accounts(user_id)[0]
+    send(chat_id,
+         f"⚔️ الفحص الشامل لقلعة هاريس الرقمية — "
+         f"@{account['username']} "
+         f"({_castle_platform_ar(account['platform'])})\n"
+         "الخمسون أداة كلها الآن متتابعة 1–50 بالرابط فقط، "
+         "بلا أسئلة. ما لا يظهر من رابط يُعلن في نتيجته "
+         "بصدق ولا يوقف البقية.")
+    done = 0
+    for tool_no in range(1, 51):
+        try:
+            castle_tool_start(chat_id, user_id, tool_no)
+            done += 1
+        except Exception as exc:
+            print("castle full scan error:", tool_no,
+                  type(exc).__name__, exc)
+            send(chat_id,
+                 f"🏰 {tool_no}. تعذّر إتمام هذه الأداة الآن "
+                 f"({type(exc).__name__}) — أكمل البقية.",
+                 _castle_kb([]))
+    send(chat_id,
+         f"✅ اكتمل الفحص الشامل: {done}/50 نتيجة بالرابط "
+         "فقط. ملف PDF الشامل في نتيجة الأداة 48 إن تولّد. "
+         "الأرشيف يبقى تعميقًا اختياريًا لمن أراد أرقامًا "
+         "عميقة — ليس شرطًا أبدًا.",
+         _castle_kb([[("🏰 القلعة", "castle:home")]]))
+
+
+def castle2_full_scan(chat_id, user_id):
+    unavailable = _castle2_unavailable()
+    if unavailable:
+        send(chat_id, unavailable, MAIN_KB)
+        return
+    if not castle_accounts(user_id):
+        STATE[chat_id] = {"step": "castle2_full_await_link"}
+        send(chat_id,
+             "⚔️ الفحص الشامل — الخمسون كلها بالرابط فقط "
+             "(⚪ أبيض + 🔴 أحمر).\n"
+             "أرسل رابط حسابك أو @name مرة واحدة فقط، "
+             "فتظهر نتائج الخمسين كاملة متتابعة بلا أي "
+             "سؤال وبلا أرشيف وبلا رمز.",
+             _castle2_kb([]))
+        return
+    STATE.pop(chat_id, None)
+    account = castle_accounts(user_id)[0]
+    send(chat_id,
+         f"⚔️ الفحص الشامل لقلعة حماية البيانات — "
+         f"@{account['username']} "
+         f"({_castle_platform_ar(account['platform'])})\n"
+         "الخمسون كلها الآن متتابعة 1–50 (أبيض ثم أحمر) "
+         "بالرابط فقط، بلا أسئلة. ما لا يظهر من رابط "
+         "يُعلن في نتيجته بصدق ولا يوقف البقية.")
+    done = 0
+    for tool_no in range(1, 51):
+        try:
+            castle2_run_tool(chat_id, user_id, tool_no)
+            done += 1
+        except Exception as exc:
+            print("castle2 full scan error:", tool_no,
+                  type(exc).__name__, exc)
+            send(chat_id,
+                 f"🏰 {tool_no}. تعذّر إتمام هذه الأداة الآن "
+                 f"({type(exc).__name__}) — أكمل البقية.",
+                 _castle2_kb([]))
+    send(chat_id,
+         f"✅ اكتمل الفحص الشامل: {done}/50 نتيجة بالرابط "
+         "فقط (أبيض+أحمر). بطاقة الخصوصية PDF في نتيجة "
+         "الأداة 25 إن تولّدت. الأرشيف تعميق اختياري فقط.",
+         _castle2_kb([[("🏰 قلعة حماية البيانات",
+                        "castle2:home")]]))
+
+
+def _castle_file_accept(chat_id, user_id, msg, castle_no):
+    """A file in ANY castle state is accepted as enrichment:
+    archive ZIP/JSON -> archive analysis; image -> EXIF tool;
+    other document -> archive intake attempt with honest reply.
+    Never refused, never required."""
+    doc = msg.get("document")
+    photo = msg.get("photo")
+    filename = (doc or {}).get("file_name") or ""
+    mime = (doc or {}).get("mime_type") or ""
+    is_image = bool(photo) or mime.startswith("image/") or \
+        filename.lower().endswith(
+            (".jpg", ".jpeg", ".png", ".webp"))
+    STATE.pop(chat_id, None)
+    if is_image:
+        file_id = (photo[-1]["file_id"] if photo
+                   else doc["file_id"])
+        try:
+            data = download_app_bytes(file_id)
+        except Exception as exc:
+            send(chat_id, f"❌ تعذّر تنزيل الصورة: {exc}",
+                 MAIN_KB)
+            return True
+        send(chat_id, "📸 قُبلت صورتك كإثراء اختياري — "
+                      "أفحص بياناتها الوصفية الآن:")
+        if castle_accounts(user_id):
+            castle_run_tool(chat_id, user_id, 12,
+                            file_bytes=data,
+                            filename=filename or "photo.jpg")
+        elif _cm is not None:
+            try:
+                rep = _cm.exif_report(data)
+                send_long(chat_id, rep["card"], MAIN_KB)
+                clean = _cm.strip_exif(data)
+                send_document(chat_id, "castle-clean.jpg",
+                              clean,
+                              caption="🧼 نسخة منزوعة بيانات "
+                                      "EXIF")
+            except Exception as exc:
+                send(chat_id,
+                     f"❌ تعذّر فحص الصورة ({type(exc).__name__})",
+                     MAIN_KB)
+        return True
+    # archive / document enrichment
+    state = {"step": "castle_await_archive", "tool": 0}
+    if castle_no == 2:
+        castle2_archive_intake(chat_id, user_id, msg, state)
+    else:
+        castle_archive_intake(chat_id, user_id, msg, state)
+    return True
+
+
+# ---------------------------------------------------------------- investigator
+# 🕵️ محقق المخالفات (bot v12.107): ten link-only tools examining a
+# PUBLIC Instagram/Facebook account the student believes violates
+# Meta policy. Heavy lifting in investigator.py; this glue routes
+# menus/states/callbacks, injects the public measurement
+# (social_identity) + /link analysis of bio links, and persists
+# cases (masked username, public URL, category, score, status).
+# Fixed honesty: the bot never reports automatically and never
+# closes accounts; the student submits the official report himself.
+# No password/cookie/code ever. Kill switch: INVESTIGATOR_ENABLED=0.
+try:
+    import investigator as _inv
+except Exception:  # section unavailable, bot unaffected
+    _inv = None
+
+_INV_SESSIONS = {}          # user_id -> {target, findings, reference, ts}
+
+
+def _inv_enabled():
+    return os.environ.get("INVESTIGATOR_ENABLED", "1").strip() != "0"
+
+
+def _inv_unavailable():
+    if _inv is None:
+        return ("🕵️ قسم محقق المخالفات غير متاح في هذه النسخة "
+                "(وحدة مفقودة) — بقية الأدوات تعمل طبيعيًا.")
+    if not _inv_enabled():
+        return ("🕵️ قسم محقق المخالفات موقوف حاليًا بمفتاح "
+                "الإيقاف (INVESTIGATOR_ENABLED=0) — بقية "
+                "الأدوات تعمل طبيعيًا.")
+    return None
+
+
+def _inv_kb(rows):
+    rows = list(rows) + [[("🕵️ المحقق", "inv:home"),
+                          ("🏠 القائمة", "main_menu")]]
+    return kb(rows)
+
+
+def investigator_home(chat_id, user_id):
+    unavailable = _inv_unavailable()
+    if unavailable:
+        send(chat_id, unavailable, MAIN_KB)
+        return
+    STATE.pop(chat_id, None)
+    sess = _INV_SESSIONS.get(user_id) or {}
+    target = sess.get("target") or {}
+    lines = ["🕵️ محقق المخالفات — عشر أدوات بالرابط فقط لفحص "
+             "حساب إنستغرام/فيسبوك تظنه مخالفًا: انتحال، "
+             "احتيال، سبام، محتوى مسروق، تحرش، درجة خطورة "
+             "وتصنيف بسياسات ميتا، ملف أدلة PDF، نص إبلاغ "
+             "جاهز، روابط رسمية، ومتابع قضايا.",
+             "حدّ صادق: البوت لا يبلّغ آليًا ولا يغلق حسابات "
+             "ولا يطلب كلمة مرور/كوكيز/كود أبدًا — أنت ترسل "
+             "البلاغ الرسمي بنفسك من حسابك مرة واحدة وبأدلة "
+             "حقيقية. لا إبلاغ جماعي ولا بلاغات كاذبة."]
+    if target:
+        lines.append(f"الحساب قيد التحقيق: "
+                     f"@{target.get('username')} "
+                     f"({_castle_platform_ar(target.get('platform'))})")
+    rows = [[("🔎 افحص حسابًا مخالفًا بالرابط", "inv:check")],
+            [("📁 قضاياي", "inv:tool:10")]]
+    tools = _inv.TOOLS
+    for i in range(0, len(tools), 2):
+        rows.append([(f"{t['no']}. {t['name']}",
+                      f"inv:tool:{t['no']}")
+                     for t in tools[i:i + 2]])
+    send(chat_id, "\n".join(lines), _inv_kb(rows))
+
+
+def _inv_public(platform, username):
+    parsed = social_parse(
+        f"https://www.{platform}.com/{username}")
+    if not parsed:
+        return {"state": "unknown", "name": "", "bio": "",
+                "texts": [], "captions": []}
+    try:
+        identity = social_identity(parsed)
+    except Exception:
+        return {"state": "unknown", "name": "", "bio": "",
+                "texts": [], "captions": []}
+    profile = identity.get("profile") or {}
+    return {"state": identity.get("state"),
+            "name": identity.get("name") or "",
+            "bio": profile.get("bio") or "",
+            "texts": identity.get("texts") or [],
+            "captions": profile.get("captions") or []}
+
+
+def _inv_analyze(user_id, target):
+    public = _inv_public(target["platform"], target["username"])
+    accounts = castle_accounts(user_id)
+    reference = None
+    for acc in accounts:
+        if acc["platform"] == target["platform"]:
+            reference = acc
+            break
+    if reference is None and accounts:
+        reference = accounts[0]
+    reference_public = None
+    if reference:
+        reference_public = _inv_public(reference["platform"],
+                                       reference["username"])
+    link_results = []
+    texts = [public.get("bio") or ""] + \
+        list(public.get("texts") or [])
+    for link in _inv.extract_links(texts)[:3]:
+        try:
+            res = link_collect(link)
+        except Exception:
+            continue
+        if res.get("ok"):
+            link_results.append({
+                "url": link, "verdict": res.get("verdict"),
+                "flags": res.get("flags") or [],
+                "final_host": res.get("final_host") or ""})
+    findings = _inv.analyze(
+        target, public=public, reference=reference,
+        reference_public=reference_public,
+        link_results=link_results)
+    _INV_SESSIONS[user_id] = {
+        "target": target, "findings": findings,
+        "reference": reference, "ts": time.time()}
+    return findings
+
+
+def _inv_cases(user_id, limit=10):
+    try:
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT * FROM inv_cases WHERE user_id=?"
+                " ORDER BY created_ts DESC LIMIT ?",
+                (user_id, limit)).fetchall()
+        return [dict(r) for r in rows]
+    except Exception:
+        return []
+
+
+def investigator_run_tool(chat_id, user_id, tool_no):
+    unavailable = _inv_unavailable()
+    if unavailable:
+        send(chat_id, unavailable, MAIN_KB)
+        return
+    sess = _INV_SESSIONS.get(user_id) or {}
+    if tool_no != 10 and not sess.get("findings"):
+        send(chat_id,
+             "🕵️ أدوات المحقق تعمل بالرابط فقط: أرسل رابط "
+             "الحساب المخالف أو @name أولًا، فتعمل العشر "
+             "كلها — بلا أرشيف ولا رمز ولا ملف.",
+             _inv_kb([[("🔎 افحص حسابًا مخالفًا بالرابط",
+                        "inv:check")]]))
+        return
+    ctx = {"findings": sess.get("findings") or {},
+           "reference": sess.get("reference"),
+           "cases": _inv_cases(user_id),
+           "when": time.strftime("%Y-%m-%d %H:%M UTC",
+                                 time.gmtime())}
+    try:
+        result = _inv.tool_card(tool_no, ctx)
+    except Exception as exc:
+        print("investigator tool error:", tool_no,
+              type(exc).__name__, exc)
+        send(chat_id,
+             f"❌ تعذّر إتمام أداة {tool_no} الآن "
+             f"({type(exc).__name__}) — بقية البوت يعمل. "
+             "أعد المحاولة.", _inv_kb([]))
+        return
+    document = result.get("document")
+    if document:
+        filename, data, caption = document
+        try:
+            send_document(chat_id, filename, data,
+                          caption=caption)
+        except Exception as exc:
+            send(chat_id,
+                 f"❌ تعذّر إرسال الملف ({type(exc).__name__}).",
+                 _inv_kb([]))
+    rows = []
+    if sess.get("findings") and tool_no != 10:
+        rows.append([("📁 سجّل قضية لهذا الحساب", "inv:case_new")])
+    if tool_no == 10:
+        for case in ctx["cases"][:5]:
+            rows.append([(
+                f"قضية {case['id'][:8]} — تحديث الحالة",
+                f"inv:case:{case['id']}")])
+    send_long(chat_id, result.get("card") or "🕵️ تم.",
+              _inv_kb(rows))
+
+
+def investigator_message_step(msg, chat_id, user_id, state, text):
+    step = state.get("step")
+    if step == "inv_await_target":
+        target = _inv.parse_target(
+            text, platform_hint=state.get("platform"))
+        if not target:
+            if (text or "").strip().lstrip("@").replace(
+                    ".", "").replace("_", "").isalnum() and \
+                    "/" not in (text or ""):
+                STATE[chat_id] = {"step": "inv_await_platform",
+                                  "username": (text or "").strip()
+                                  .lstrip("@").lower()}
+                send(chat_id,
+                     "🕵️ على أي منصة هذا الحساب؟",
+                     _inv_kb([[("📸 إنستغرام",
+                                "inv:plat:instagram"),
+                               ("👥 فيسبوك",
+                                "inv:plat:facebook")]]))
+                return
+            send(chat_id,
+                 "❌ لم أفهم الرابط — أرسل رابط حساب "
+                 "إنستغرام/فيسبوك العام أو @name وحده، أو "
+                 "/investigate للإلغاء.", _inv_kb([]))
+            return
+        STATE.pop(chat_id, None)
+        send(chat_id, "🕵️ جارٍ قياس الحساب العام وفحص "
+                      "المخالفات…")
+        findings = _inv_analyze(user_id, target)
+        sev = findings["severity"]
+        send(chat_id,
+             f"🕵️ اكتمل فحص @{target['username']} "
+             f"({_castle_platform_ar(target['platform'])}): "
+             f"درجة خطورة المخالفة {sev['score']}/100 — "
+             f"{sev['grade']}\n"
+             "⚔️ النتائج الكاملة للعشر أدوات متتابعة الآن، "
+             "بلا أي سؤال:")
+        # v12.107: one link -> all ten results sequentially
+        for tool_no in range(1, 11):
+            investigator_run_tool(chat_id, user_id, tool_no)
+        return
+    STATE.pop(chat_id, None)
+    investigator_home(chat_id, user_id)
+
+
+def investigator_callback(chat_id, user_id, data):
+    """inv:* callbacks — returns True when handled."""
+    if not data.startswith("inv:"):
+        return False
+    unavailable = _inv_unavailable()
+    if unavailable:
+        send(chat_id, unavailable, MAIN_KB)
+        return True
+    parts = data.split(":")
+    action = parts[1] if len(parts) > 1 else "home"
+    if action == "home":
+        investigator_home(chat_id, user_id)
+    elif action == "check":
+        STATE[chat_id] = {"step": "inv_await_target"}
+        send(chat_id,
+             "🕵️ أرسل رابط الحساب المخالف أو @name "
+             "(إنستغرام/فيسبوك) — بالرابط فقط، بلا كلمة "
+             "مرور ولا كوكيز ولا كود أبدًا.\n"
+             "إن سجّلت حسابك في القلعة قارنتُ الانتحال "
+             "والمحتوى المسروق به تلقائيًا.",
+             _inv_kb([]))
+    elif action == "plat" and len(parts) > 2:
+        state = STATE.get(chat_id) or {}
+        username = state.get("username")
+        if not username:
+            investigator_home(chat_id, user_id)
+            return True
+        STATE[chat_id] = {"step": "inv_await_target",
+                          "platform": parts[2]}
+        investigator_message_step(
+            {}, chat_id, user_id, STATE[chat_id],
+            "@" + username)
+    elif action == "tool" and len(parts) > 2:
+        investigator_run_tool(chat_id, user_id, int(parts[2]))
+    elif action == "case_new":
+        sess = _INV_SESSIONS.get(user_id) or {}
+        findings = sess.get("findings") or {}
+        target = sess.get("target") or {}
+        if not target:
+            send(chat_id, "🕵️ افحص حسابًا أولًا ثم سجّل "
+                          "قضيته.", _inv_kb(
+                              [[("🔎 افحص حسابًا", "inv:check")]]))
+            return True
+        sev = findings.get("severity") or {}
+        case_id = uuid.uuid4().hex[:16]
+        now = time.time()
+        try:
+            with db() as conn:
+                conn.execute(
+                    "INSERT INTO inv_cases"
+                    " (id, user_id, platform, target_username,"
+                    "  target_url, category, score, status,"
+                    "  created_ts, updated_ts)"
+                    " VALUES (?,?,?,?,?,?,?,'prepared',?,?)",
+                    (case_id, user_id, target["platform"],
+                     _inv.mask_username(target["username"]),
+                     target["url"],
+                     sev.get("category") or "none",
+                     int(sev.get("score") or 0), now, now))
+        except Exception as exc:
+            send(chat_id, f"❌ تعذّر تسجيل القضية: {exc}",
+                 _inv_kb([]))
+            return True
+        send(chat_id,
+             f"📁 سُجّلت قضية {case_id[:8]} عن "
+             f"{_inv.mask_username(target['username'])} "
+             f"بدرجة {sev.get('score', 0)}/100 وحالة "
+             "«مُجهَّزة». أرسل البلاغ الرسمي بنفسك من "
+             "التطبيق (الأداة 9)، ثم حدّث الحالة هنا.",
+             _inv_kb([[("9. روابط الإبلاغ", "inv:tool:9"),
+                       ("📁 قضاياي", "inv:tool:10")]]))
+    elif action == "case" and len(parts) > 2:
+        case_id = parts[2]
+        case = next((c for c in _inv_cases(user_id, 50)
+                     if c["id"] == case_id), None)
+        if not case:
+            send(chat_id, "⌛ القضية غير موجودة.",
+                 _inv_kb([[("📁 قضاياي", "inv:tool:10")]]))
+            return True
+        rows = [[(label, f"inv:status:{case_id}:{status}")]
+                for status, label in _inv.CASE_STATUSES]
+        send(chat_id,
+             f"📁 قضية {case_id[:8]} — "
+             f"{case['target_username']} — اختر حالتها "
+             "الجديدة:", _inv_kb(rows))
+    elif action == "status" and len(parts) > 3:
+        case_id, status = parts[2], parts[3]
+        if status not in dict(_inv.CASE_STATUSES):
+            investigator_home(chat_id, user_id)
+            return True
+        try:
+            with db() as conn:
+                conn.execute(
+                    "UPDATE inv_cases SET status=?,"
+                    " updated_ts=? WHERE id=? AND user_id=?",
+                    (status, time.time(), case_id, user_id))
+        except Exception:
+            pass
+        investigator_run_tool(chat_id, user_id, 10)
+    else:
+        investigator_home(chat_id, user_id)
     return True
 
 
@@ -65392,6 +65961,16 @@ def handle_message(msg):
         else:
             download_home(chat_id)
         return
+    if text.startswith("/investigate"):
+        arg = text[len("/investigate"):].strip()
+        if arg:
+            STATE[chat_id] = {"step": "inv_await_target"}
+            investigator_message_step(
+                msg, chat_id, user.get("id"),
+                STATE[chat_id], arg)
+        else:
+            investigator_home(chat_id, user.get("id"))
+        return
     if text.startswith("/castle2"):
         castle2_home(chat_id, user.get("id"))
         return
@@ -67633,6 +68212,26 @@ def handle_message(msg):
         except Exception as exc:
             card = f"❌ تعذّر إكمال التدقيق: {exc}"
         send_long(chat_id, card, MAIN_KB)
+        return
+    if state and str(state.get("step", "")).startswith(
+            ("castle_", "castle2_")):
+        _step = str(state.get("step", ""))
+        _castle_no = 2 if _step.startswith("castle2_") else 1
+        if msg.get("document") or msg.get("photo"):
+            _castle_file_accept(chat_id, user.get("id"),
+                                msg, _castle_no)
+            return
+        if text and _parse_any_account_link(text) and \
+                _step not in ("castle_full_await_link",
+                              "castle2_full_await_link"):
+            # v12.107: a link in ANY castle state cancels it
+            # and is accepted — never a ZIP rejection.
+            _full_scan_register(chat_id, user.get("id"), text,
+                                _castle_no)
+            return
+    if state and str(state.get("step", "")).startswith("inv_"):
+        investigator_message_step(msg, chat_id, user.get("id"),
+                                  state, text)
         return
     if state and str(state.get("step", "")).startswith("castle2_"):
         castle2_message_step(msg, chat_id, user.get("id"),
@@ -70232,6 +70831,10 @@ def handle_callback(cb):
         castle_home(chat_id, user.get("id"))
     elif data.startswith("castle:"):
         castle_callback(chat_id, user.get("id"), data)
+    elif data == "investigator_card":
+        investigator_home(chat_id, user.get("id"))
+    elif data.startswith("inv:"):
+        investigator_callback(chat_id, user.get("id"), data)
     elif data == "castle2_card":
         castle2_home(chat_id, user.get("id"))
     elif data.startswith("castle2:"):

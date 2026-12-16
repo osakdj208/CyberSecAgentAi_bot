@@ -106,7 +106,7 @@ class LinkOnly100(unittest.TestCase):
             bot.castle2_callback(CHAT, USER, cbs[0])
 
     def test_version_and_catalog_link_only(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.106")
+        self.assertEqual(bot.BOT_VERSION, "v12.107")
         self.assertIn("بالرابط فقط", bot.CATALOG_NOTE)
         self.assertIn("تعميق اختياري", bot.CATALOG_NOTE)
 
