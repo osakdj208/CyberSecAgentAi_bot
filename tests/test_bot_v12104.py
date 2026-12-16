@@ -92,7 +92,7 @@ class CastleGlue(unittest.TestCase):
                 for b in row]
 
     def test_version_catalog_menu(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.105")
+        self.assertEqual(bot.BOT_VERSION, "v12.106")
         self.assertIn("(105) قلعة هاريس الرقمية", bot.CATALOG_NOTE)
         self.assertIn("castle_card", self._flat(bot.MAIN_KB))
         self.assertEqual(len(bot._CASTLE_TOOLS), 50)
@@ -122,8 +122,9 @@ class CastleGlue(unittest.TestCase):
         self.assertIn("موقوف", self.sent[-1][1])
 
     def test_sensitive_tool_gated_without_registration(self):
+        # v12.106 link-only: prompt is the link, never an archive gate
         bot.castle_tool_start(CHAT, USER, 2)
-        self.assertIn("أداة حساسة", self.sent[-1][1])
+        self.assertIn("بالرابط فقط", self.sent[-1][1])
         self.assertNotIn(CHAT, bot.STATE)
 
     def test_mine_button_registration_no_bio_code(self):

@@ -396,7 +396,7 @@ class Castle2Glue(unittest.TestCase):
 
     # ── pins ────────────────────────────────────────────────────
     def test_version_catalog_menu_docker(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.105")
+        self.assertEqual(bot.BOT_VERSION, "v12.106")
         self.assertIn("(106)", bot.CATALOG_NOTE)
         self.assertIn("قلعة حماية البيانات", bot.CATALOG_NOTE)
         buttons = self._buttons(bot.MAIN_KB)
@@ -451,10 +451,16 @@ class Castle2Glue(unittest.TestCase):
         self.assertEqual(self._castle2_rows("castle2_answers"), [])
 
     def test_white_public_tool_works_without_account(self):
+        # v12.106: link registration is the sole mandatory input
+        self._click_tool(1)
+        self.assertIn("بالرابط فقط", self._all_text())
+        bot.castle_register_account(USER, "instagram",
+                                    "haris.test",
+                                    "self_declared_link")
+        self.sent.clear()
         self._click_tool(1)
         self._answer_questions()
         self.assertTrue(self._last_text().strip())
-        self.assertNotIn("أداة حساسة", self._last_text())
 
     # ── archive once, then buttons only ─────────────────────────
     def test_archive_once_then_red_tool_without_reupload(self):
@@ -490,10 +496,10 @@ class Castle2Glue(unittest.TestCase):
                           if qs]
         self.assertTrue(question_tools)
         no = min(question_tools)
-        if no > 25:  # red: needs registered account + archive
-            bot.castle_register_account(USER, "instagram",
-                                        "haris.test", "bio_code")
-            self._upload_archive()
+        # v12.106 link-only: registration by link is the sole input
+        bot.castle_register_account(USER, "instagram",
+                                    "haris.test",
+                                    "self_declared_link")
         self.sent.clear()
         self._click_tool(no)
         self._answer_questions()
@@ -538,13 +544,14 @@ class Castle2Glue(unittest.TestCase):
         self.assertTrue(self.sent[-1][1].strip())
 
     def test_red_before_archive_asks_archive_not_bio(self):
+        # v12.106: red works link-only, no archive state is entered
         bot.castle_register_account(
             USER, "instagram", "haris.test", "self_declared_link")
         bot.castle2_run_tool(CHAT, USER, 36)
-        self.assertIn("أرشيف", self.sent[-1][1])
         self.assertNotIn("بايو", self.sent[-1][1])
-        self.assertEqual(bot.STATE[CHAT]["step"],
-                         "castle2_await_archive")
+        self.assertNotEqual(
+            (bot.STATE.get(CHAT) or {}).get("step"),
+            "castle2_await_archive")
 
     def test_no_bio_code_required_anywhere_main_path(self):
         bot.castle2_home(CHAT, USER)
