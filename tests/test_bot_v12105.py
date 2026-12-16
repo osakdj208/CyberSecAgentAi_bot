@@ -388,7 +388,7 @@ class Castle2Glue(unittest.TestCase):
 
     # ── pins ────────────────────────────────────────────────────
     def test_version_catalog_menu_docker(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.108")
+        self.assertEqual(bot.BOT_VERSION, "v12.109")
         self.assertIn("(106)", bot.CATALOG_NOTE)
         self.assertIn("حماية البيانات", bot.CATALOG_NOTE)
         buttons = self._buttons(bot.MAIN_KB)

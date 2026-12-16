@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.108"
+BOT_VERSION = "v12.109"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -2405,6 +2405,20 @@ CATALOG_NOTE = (
     "الطالب يرسل البلاغ الرسمي بنفسه، ولا نص بلاغ عند "
     "غياب إشارات مقاسة. مفتاح إيقاف "
     "INVESTIGATOR_ENABLED. "
+    "(108) مرصد الحساب العام /observatory — 60 من 60 (قسم جديد "
+    "مستقل بجانب القلعتين 50+50 ومحقق المخالفات 10): رابط صفحة "
+    "أو @name مرة واحدة لأي منصة يعرفها محرك /social، ملخص "
+    "تنفيذي أولًا ثم الستون كاملة متتابعة مرقمة بست مجموعات "
+    "(هوية الصفحة، روابطها ونطاقها RDAP/DNS/TLS/Wayback، حضور "
+    "الاسم في 10 منصات إضافية مقاسة حيًّا وتطابق اسم/بايو/رابط/"
+    "صورة، إيقاع نشر عينة عامة، محتوى كابشناتها، درجات معلنة "
+    "القاعدة وملفات PDF/CSV مولدة ومقارنة بفحص سابق). قياس غني "
+    "واحد لكل حساب بأرجل متوازية وكاش 15 دقيقة يعيد استخدام "
+    "محركي /social و/link وoEmbed، وكل بطاقة قيمة مقاسة بسطر "
+    "«📏 مقاس» ومصدرها أو حجب موثق بحالته. رابط يُقبل في أي "
+    "حالة ويلغي أي انتظار، وملف إثراء اختياري يُقبل دائمًا "
+    "ويُدمج ولا يُرفض. لا أسئلة ولا كلمة مرور/كوكيز/كود أبدًا. "
+    "مفتاح إيقاف OBSERVATORY_ENABLED. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2668,6 +2682,11 @@ _PG_DDL = (
            score INTEGER, status TEXT,
            created_ts DOUBLE PRECISION,
            updated_ts DOUBLE PRECISION)""",
+    """CREATE TABLE IF NOT EXISTS observatory_summaries(
+           id TEXT PRIMARY KEY, user_id BIGINT,
+           account_key TEXT, platform TEXT,
+           username_masked TEXT, metrics TEXT,
+           ts DOUBLE PRECISION)""",
     """CREATE TABLE IF NOT EXISTS bot_meta(
            key TEXT PRIMARY KEY, value TEXT)""",
     "INSERT INTO bot_meta (key, value) VALUES ('schema_version', '"
@@ -3145,6 +3164,13 @@ def _db_sqlite():
                target_url TEXT, category TEXT,
                score INTEGER, status TEXT,
                created_ts REAL, updated_ts REAL)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS observatory_summaries(
+               id TEXT PRIMARY KEY, user_id INTEGER,
+               account_key TEXT, platform TEXT,
+               username_masked TEXT, metrics TEXT,
+               ts REAL)"""
     )
     _migrate_training_progress(conn)
     return conn
@@ -4330,6 +4356,7 @@ MAIN_KB = kb([
     [("🏰 قلعة هاريس الرقمية", "castle_card")],
     [("🏰 قلعة حماية البيانات", "castle2_card")],
     [("🕵️ محقق المخالفات", "investigator_card")],
+    [("🌐 مرصد الحساب العام", "observatory_card")],
     [("👻 عائلة الظل والشبح", "ghost_family")],
     [("🔴 الشبح الأحمر", "redghost_family")],
     [("🖤 الشبح الأسود", "blackghost_family")],
@@ -5206,6 +5233,16 @@ def _measured_public(platform, username):
             profile = identity.get("profile") or {}
             contacts = d.get("contacts") or {}
             typed, plain = _social_leak_counts(d.get("leaks"))
+            _leaks_raw = d.get("leaks") or {}
+            def _leak_split(key):
+                part = _leaks_raw.get(key)
+                if not part:
+                    return 0, 0
+                findings = part[0]
+                return (sum(1 for f in findings if f["type"]),
+                        sum(1 for f in findings if not f["type"]))
+            _pt, _pp = _leak_split("pastes")
+            _gt, _gp = _leak_split("gh")
             base.update({
                 "state": identity.get("state") or "unknown",
                 "name": identity.get("name") or "",
@@ -5221,6 +5258,10 @@ def _measured_public(platform, username):
                                  [""])[0],
                 "xon": d.get("xon"),
                 "leaks": {"typed": typed, "plain": plain},
+                "leaks_detail": {"pastes_typed": _pt,
+                                 "pastes_plain": _pp,
+                                 "gh_typed": _gt,
+                                 "gh_plain": _gp},
                 "bio_links": d.get("bio_links") or [],
                 "fingerprint": d.get("fingerprint") or {},
                 "similar": d.get("similar") or [],
@@ -7763,6 +7804,505 @@ def investigator_callback(chat_id, user_id, data):
         investigator_run_tool(chat_id, user_id, 10)
     else:
         investigator_home(chat_id, user_id)
+    return True
+
+
+# ---------------------------------------------------------------- observatory
+# 🌐 مرصد الحساب العام (bot v12.109): sixty link-only tools over
+# ONE public account on any platform the /social engine knows, a
+# separate section beside the two castles (50+50) and the
+# investigator (10), announcing «60 من 60» in its own home. Heavy
+# lifting in observatory.py; this glue routes menus/states/
+# callbacks and injects the existing engines: the rich measured
+# snapshot (_measured_public, 15-min cache), social_identity,
+# /link flags, DoH DNS, RDAP, crt.sh and a TLS handshake. One
+# link/@name -> executive summary, then all sixty sequentially
+# with generated PDF/CSV files. A link in ANY observatory state
+# cancels it and is accepted; an enrichment file is always
+# accepted and merged, never refused. No questions, and no
+# password/cookie/code ever. Kill switch: OBSERVATORY_ENABLED=0.
+try:
+    import observatory as _obs
+except Exception:  # section unavailable, bot unaffected
+    _obs = None
+
+_OBS_SESSIONS = {}          # user_id -> {target, snapshot, ts}
+_OBS_CACHE = {}             # (platform, username) -> (ts, snapshot)
+_OBS_CACHE_TTL = 900        # 15 minutes, same as measured public
+_OBS_PENDING_FILE = {}      # user_id -> parsed enrichment
+
+
+def _obs_enabled():
+    return os.environ.get("OBSERVATORY_ENABLED", "1").strip() != "0"
+
+
+def _obs_unavailable():
+    if _obs is None:
+        return ("🌐 قسم مرصد الحساب العام غير متاح في هذه النسخة "
+                "(وحدة مفقودة) — بقية الأدوات تعمل طبيعيًا.")
+    if not _obs_enabled():
+        return ("🌐 قسم مرصد الحساب العام موقوف حاليًا بمفتاح "
+                "الإيقاف (OBSERVATORY_ENABLED=0) — بقية "
+                "الأدوات تعمل طبيعيًا.")
+    return None
+
+
+def _obs_kb(rows):
+    rows = list(rows) + [[("🌐 المرصد", "obs:home"),
+                          ("🏠 القائمة", "main_menu")]]
+    return kb(rows)
+
+
+def observatory_home(chat_id, user_id):
+    unavailable = _obs_unavailable()
+    if unavailable:
+        send(chat_id, unavailable, MAIN_KB)
+        return
+    STATE.pop(chat_id, None)
+    sess = _OBS_SESSIONS.get(user_id) or {}
+    target = sess.get("target") or {}
+    lines = ["🌐 مرصد الحساب العام — 60 من 60، قسم جديد مستقل "
+             "بجانب القلعتين (50+50) ومحقق المخالفات (10).",
+             "رابط صفحة أو @name مرة واحدة (إنستغرام/فيسبوك/أي "
+             "منصة يعرفها محرك فحص الحساب) — ملخص تنفيذي ثم "
+             "الستون كاملة متتابعة مع ملفات PDF/CSV، بلا أسئلة "
+             "وبلا كلمة مرور/كوكيز/كود أبدًا."]
+    rows = [[("🌐 افحص حسابًا", "obs:check")]]
+    if target:
+        lines.append(
+            f"الحساب المحفوظ: @{target.get('username')} "
+            f"({_obs.PLATFORM_AR.get(target.get('platform'), '')})")
+        rows.append([("⚔️ الستون كاملة", "obs:full"),
+                     ("تغيير الحساب", "obs:check")])
+    for idx, (letter, title, lo, hi) in enumerate(_obs.GROUPS):
+        rows.append([(f"{letter}) {title} ({lo}–{hi})",
+                      f"obs:group:{idx}")])
+    send(chat_id, "\n".join(lines), _obs_kb(rows))
+
+
+def _obs_group_card(chat_id, user_id, idx):
+    if idx < 0 or idx >= len(_obs.GROUPS):
+        observatory_home(chat_id, user_id)
+        return
+    _letter, title, lo, hi = _obs.GROUPS[idx]
+    rows = []
+    tools = [t for t in _obs.TOOLS if lo <= t["no"] <= hi]
+    for i in range(0, len(tools), 2):
+        rows.append([(f"{t['no']}. {t['name']}",
+                      f"obs:tool:{t['no']}")
+                     for t in tools[i:i + 2]])
+    send(chat_id, f"🌐 {title} — 60 من 60\nاختر أداة:",
+         _obs_kb(rows))
+
+
+def _obs_tls(host):
+    """Direct TLS handshake -> certificate expiry/issuer/status."""
+    try:
+        result = _tls_handshake(host, 443, verify=True)
+    except ssl.SSLCertVerificationError:
+        try:
+            result = _tls_handshake(host, 443)
+            result["verify"] = False
+        except Exception:
+            return {"status": "failed"}
+    except Exception:
+        return {"status": "failed"}
+    out = {"status": "ok", "version": result.get("version"),
+           "source": "مصافحة TLS مباشرة"}
+    der = result.get("der")
+    if der:
+        try:
+            from cryptography import x509
+            cert = x509.load_der_x509_certificate(der)
+            out["not_after"] = cert.not_valid_after_utc.strftime(
+                "%Y-%m-%d")
+            out["issuer"] = cert.issuer.rfc4514_string()[:100]
+        except Exception:
+            pass
+    if not out.get("not_after"):
+        # stdlib fallback: verified handshake exposes the cert dict
+        try:
+            ctx = ssl.create_default_context()
+            with socket.create_connection((host, 443),
+                                          timeout=8) as raw:
+                with ctx.wrap_socket(raw,
+                                     server_hostname=host) as ssock:
+                    cert = ssock.getpeercert()
+            not_after = cert.get("notAfter") or ""
+            parsed = datetime.datetime.strptime(
+                not_after, "%b %d %H:%M:%S %Y %Z")
+            out["not_after"] = parsed.strftime("%Y-%m-%d")
+            issuer = dict(x[0] for x in cert.get("issuer", []))
+            out["issuer"] = (issuer.get("organizationName")
+                             or issuer.get("commonName") or "")
+        except Exception:
+            pass
+    return out
+
+
+def _obs_deps():
+    def identity(platform, handle):
+        parsed = _social_sub_parsed(platform, handle)
+        return social_identity(parsed)
+
+    def fetch_bytes(url):
+        req = urllib.request.Request(
+            url, headers={"User-Agent": _BROWSER_UA})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            return resp.read(2 * 1024 * 1024)
+
+    return {
+        "measured_public": _measured_public,
+        "identity": identity,
+        "fetch": _social_fetch,
+        "fetch_bytes": fetch_bytes,
+        "doh": _doh_query,
+        "rdap": _domain_rdap,
+        "cert": _domain_cert,
+        "tls": _obs_tls,
+        "link_flags": link_url_flags,
+        "oembed": _oembed_probe,
+        "profile_url": social_profile_url,
+        "fingerprint_platforms": _SOCIAL_FP_PLATFORMS,
+        "closed_reasons": _SOCIAL_CLOSED_REASONS,
+    }
+
+
+def _obs_resolve_bare(username):
+    """Bare @name resolved by measured probes (never a question):
+    parallel identity checks, first found platform wins, and the
+    resolution is declared on the summary."""
+    from concurrent.futures import ThreadPoolExecutor
+    platforms = ("instagram", "facebook", "tiktok", "x",
+                 "github", "telegram")
+
+    def probe(platform):
+        try:
+            ident = social_identity(
+                _social_sub_parsed(platform, username))
+            return platform, ident.get("state") or "unknown"
+        except Exception:
+            return platform, "unknown"
+
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        results = dict(ex.map(probe, platforms))
+    found = [p for p in platforms if results.get(p) == "found"]
+    chosen = found[0] if found else "instagram"
+    labels = _obs.PLATFORM_AR
+    detail = "، ".join(
+        f"{labels.get(p, p)}: "
+        f"{'حاضر' if results.get(p) == 'found' else 'غائب' if results.get(p) == 'not_found' else 'محجوب'}"
+        for p in platforms)
+    resolution = (f"الاسم المجرد قيس على 6 منصات ({detail}) "
+                  f"فاختيرت {labels.get(chosen, chosen)}؛ "
+                  "رابط كامل يحدد منصة أخرى فورًا")
+    return {"platform": chosen, "username": username,
+            "url": social_profile_url(chosen, username),
+            "instance": None, "bare": True,
+            "resolution": resolution}
+
+
+def _obs_account_key(platform, username):
+    return hashlib.sha256(
+        f"{platform}:{username.lower()}".encode()).hexdigest()
+
+
+def _obs_previous(user_id, platform, username):
+    try:
+        with db() as conn:
+            row = conn.execute(
+                "SELECT metrics FROM observatory_summaries"
+                " WHERE user_id=? AND account_key=?"
+                " ORDER BY ts DESC LIMIT 1",
+                (user_id,
+                 _obs_account_key(platform, username))).fetchone()
+        if row:
+            return json.loads(row["metrics"])
+    except Exception:
+        pass
+    return None
+
+
+def _obs_store(user_id, snapshot):
+    target = snapshot["target"]
+    try:
+        with db() as conn:
+            conn.execute(
+                "INSERT INTO observatory_summaries"
+                " (id, user_id, account_key, platform,"
+                "  username_masked, metrics, ts)"
+                " VALUES (?,?,?,?,?,?,?)",
+                (uuid.uuid4().hex[:16], user_id,
+                 _obs_account_key(target["platform"],
+                                  target["username"]),
+                 target["platform"],
+                 _obs.mask_username(target["username"]),
+                 json.dumps(_obs.metrics(snapshot),
+                            ensure_ascii=False),
+                 time.time()))
+            rows = conn.execute(
+                "SELECT id FROM observatory_summaries"
+                " WHERE user_id=? AND account_key=?"
+                " ORDER BY ts DESC",
+                (user_id,
+                 _obs_account_key(target["platform"],
+                                  target["username"]))).fetchall()
+            for row in rows[5:]:
+                conn.execute(
+                    "DELETE FROM observatory_summaries WHERE id=?",
+                    (row["id"],))
+    except Exception as exc:
+        print("observatory store error:", type(exc).__name__)
+
+
+def _obs_collect(user_id, target):
+    """Cached rich snapshot (15 min) + previous + enrichment."""
+    import copy
+    key = (target["platform"], target["username"].lower())
+    hit = _OBS_CACHE.get(key)
+    if hit and time.time() - hit[0] < _OBS_CACHE_TTL:
+        snapshot = copy.deepcopy(hit[1])
+    else:
+        snapshot = _obs.collect(target, _obs_deps())
+        _OBS_CACHE[key] = (time.time(), copy.deepcopy(snapshot))
+    snapshot["target"]["bare"] = bool(target.get("bare"))
+    snapshot["target"]["resolution"] = target.get("resolution") or ""
+    snapshot["previous"] = _obs_previous(
+        user_id, target["platform"], target["username"])
+    enrichment = _OBS_PENDING_FILE.pop(user_id, None)
+    if enrichment:
+        snapshot = _obs.apply_enrichment(snapshot, enrichment)
+    _OBS_SESSIONS[user_id] = {"target": target,
+                              "snapshot": snapshot,
+                              "ts": time.time()}
+    return snapshot
+
+
+def _obs_send_result(chat_id, result, kb_rows=None):
+    document = result.get("document")
+    if document:
+        filename, data, caption = document
+        try:
+            send_document(chat_id, filename, data, caption=caption)
+        except Exception as exc:
+            send(chat_id,
+                 f"❌ تعذّر إرسال الملف ({type(exc).__name__}).",
+                 _obs_kb([]))
+    send_long(chat_id, result.get("card") or "🌐 تم.",
+              _obs_kb(kb_rows or []))
+
+
+def observatory_run(chat_id, user_id, text, only_tool=None):
+    """One link/@name -> summary + all sixty (or one tool)."""
+    unavailable = _obs_unavailable()
+    if unavailable:
+        send(chat_id, unavailable, MAIN_KB)
+        return False
+    target = _obs.parse_target(text, social_parse=social_parse)
+    if not target:
+        send(chat_id,
+             "❌ لم أفهم المدخل — أرسل رابط صفحة عامة أو @name "
+             "مرة واحدة، أو /observatory للإلغاء.",
+             _obs_kb([]))
+        return False
+    STATE.pop(chat_id, None)
+    if target["platform"] is None:
+        send(chat_id, "🌐 جارٍ قياس الاسم على المنصات وتحديد "
+                      "منصته بالقياس…")
+        target = _obs_resolve_bare(target["username"])
+    send(chat_id,
+         f"🌐 جارٍ قياس @{target['username']} "
+         f"({_obs.PLATFORM_AR.get(target['platform'], '')}) "
+         "قياسًا غنيًا واحدًا بأرجل متوازية…")
+    try:
+        snapshot = _obs_collect(user_id, target)
+    except Exception as exc:
+        print("observatory collect error:", type(exc).__name__, exc)
+        send(chat_id,
+             f"❌ تعذّر إتمام القياس الآن ({type(exc).__name__}) — "
+             "بقية البوت يعمل. أعد إرسال الرابط.",
+             _obs_kb([]))
+        return False
+    send_long(chat_id, _obs.summary_card(snapshot), _obs_kb([]))
+    if only_tool:
+        try:
+            _obs_send_result(chat_id,
+                             _obs.tool_card(only_tool, snapshot),
+                             [[("⚔️ الستون كاملة", "obs:full")]])
+        except Exception as exc:
+            print("observatory tool error:", only_tool,
+                  type(exc).__name__, exc)
+            send(chat_id,
+                 f"❌ تعذّر إتمام أداة {only_tool} الآن "
+                 f"({type(exc).__name__}).", _obs_kb([]))
+        _obs_store(user_id, snapshot)
+        return True
+    done = 0
+    for tool_no in range(1, 61):
+        try:
+            _obs_send_result(chat_id,
+                             _obs.tool_card(tool_no, snapshot))
+            done += 1
+        except Exception as exc:
+            print("observatory card error:", tool_no,
+                  type(exc).__name__, exc)
+            send(chat_id,
+                 f"❌ تعذّر إتمام بطاقة {tool_no} "
+                 f"({type(exc).__name__}) — أكمل البقية.",
+                 _obs_kb([]))
+    _obs_store(user_id, snapshot)
+    send(chat_id,
+         f"🌐 اكتمل مرصد @{target['username']}: {done} من 60 "
+         "بطاقة مقاسة مع ملفات PDF/CSV أعلاه. رابط جديد في أي "
+         "وقت يبدأ فحصًا جديدًا، وملف إثراء يُقبل دائمًا ويُدمج.",
+         _obs_kb([[("🌐 افحص حسابًا آخر", "obs:check")]]))
+    return True
+
+
+def observatory_run_tool(chat_id, user_id, tool_no):
+    unavailable = _obs_unavailable()
+    if unavailable:
+        send(chat_id, unavailable, MAIN_KB)
+        return
+    sess = _OBS_SESSIONS.get(user_id) or {}
+    snapshot = sess.get("snapshot")
+    if not snapshot:
+        STATE[chat_id] = {"step": "obs_await_link",
+                          "tool": tool_no}
+        send(chat_id,
+             "🌐 أدوات المرصد تعمل بالرابط فقط: أرسل رابط الصفحة "
+             "العامة أو @name مرة واحدة، فتعمل الأداة والستون "
+             "كلها — بلا ملف ولا رمز.",
+             _obs_kb([]))
+        return
+    try:
+        _obs_send_result(chat_id, _obs.tool_card(tool_no, snapshot),
+                         [[("⚔️ الستون كاملة", "obs:full")]])
+    except Exception as exc:
+        print("observatory tool error:", tool_no,
+              type(exc).__name__, exc)
+        send(chat_id,
+             f"❌ تعذّر إتمام أداة {tool_no} الآن "
+             f"({type(exc).__name__}) — بقية البوت يعمل.",
+             _obs_kb([]))
+
+
+def _obs_file_accept(chat_id, user_id, msg):
+    """Enrichment file in ANY observatory state: always accepted,
+    parsed in memory, merged — never refused, never required."""
+    doc = msg.get("document")
+    photo = msg.get("photo")
+    if photo and not doc:
+        send(chat_id,
+             "📸 قُبلت صورتك كإثراء — المرصد يقيس الحساب العام "
+             "بالرابط، والصورة لا تغيّر قياسه. أرسل رابط الصفحة "
+             "أو @name لتشغيل الستين.",
+             _obs_kb([[("🌐 افحص حسابًا", "obs:check")]]))
+        return True
+    if not doc:
+        return False
+    if (doc.get("file_size") or 0) > 20 * 1024 * 1024:
+        send(chat_id,
+             "❌ الملف أكبر من 20MB (حدّ تيليجرام لتنزيل ملفات "
+             "البوتات) — أرسل نسخة أصغر أو رابط الحساب فقط "
+             "فيعمل المرصد كاملًا بلا ملف.",
+             _obs_kb([]))
+        return True
+    try:
+        data = download_app_bytes(doc["file_id"])
+    except Exception as exc:
+        send(chat_id,
+             f"❌ تعذّر تنزيل الملف: {exc} — رابط الحساب وحده "
+             "يشغّل الستين كاملة.",
+             _obs_kb([]))
+        return True
+    enrichment = _obs.parse_enrichment(
+        doc.get("file_name") or "", data)
+    data = None
+    STATE.pop(chat_id, None)
+    sess = _OBS_SESSIONS.get(user_id) or {}
+    target = sess.get("target")
+    _OBS_PENDING_FILE[user_id] = enrichment
+    send(chat_id,
+         f"📎 قُبل ملف الإثراء ({enrichment['kind']}): "
+         f"{len(enrichment['captions'])} كابشنًا · "
+         f"{len(enrichment['links'])} رابطًا · "
+         f"{enrichment['members']} عضوًا — يُدمج في القياس "
+         "ولا يُخزَّن خامًا.")
+    if target:
+        observatory_run(
+            chat_id, user_id,
+            target.get("url") or "@" + target["username"])
+    else:
+        STATE[chat_id] = {"step": "obs_await_link"}
+        send(chat_id,
+             "🌐 أرسل رابط الصفحة العامة أو @name مرة واحدة "
+             "فيعمل المرصد مدمجًا بملفك.",
+             _obs_kb([]))
+    return True
+
+
+def observatory_message_step(msg, chat_id, user_id, state, text):
+    step = state.get("step")
+    if msg.get("document") or msg.get("photo"):
+        _obs_file_accept(chat_id, user_id, msg)
+        return
+    if step == "obs_await_link":
+        target = _obs.parse_target(text, social_parse=social_parse)
+        if target:
+            observatory_run(chat_id, user_id, text,
+                            only_tool=state.get("tool"))
+            return
+        send(chat_id,
+             "❌ لم أفهم المدخل — أرسل رابط صفحة عامة أو @name "
+             "مرة واحدة، أو ملف إثراء اختياري، أو "
+             "/observatory للإلغاء.",
+             _obs_kb([]))
+        return
+    STATE.pop(chat_id, None)
+    observatory_home(chat_id, user_id)
+
+
+def observatory_callback(chat_id, user_id, data):
+    """obs:* callbacks — returns True when handled."""
+    if not data.startswith("obs:"):
+        return False
+    unavailable = _obs_unavailable()
+    if unavailable:
+        send(chat_id, unavailable, MAIN_KB)
+        return True
+    parts = data.split(":")
+    action = parts[1] if len(parts) > 1 else "home"
+    if action == "home":
+        observatory_home(chat_id, user_id)
+    elif action == "check":
+        STATE[chat_id] = {"step": "obs_await_link"}
+        send(chat_id,
+             "🌐 أرسل رابط الصفحة العامة أو @name مرة واحدة "
+             "(إنستغرام/فيسبوك/أي منصة يعرفها محرك فحص "
+             "الحساب) — ملخص تنفيذي ثم الستون كاملة، بلا "
+             "أسئلة وبلا كلمة مرور/كوكيز/كود أبدًا.\n"
+             "ملف إثراء اختياري يُقبل في أي وقت ويُدمج.",
+             _obs_kb([]))
+    elif action == "full":
+        sess = _OBS_SESSIONS.get(user_id) or {}
+        target = sess.get("target")
+        if target:
+            observatory_run(
+                chat_id, user_id,
+                target.get("url") or "@" + target["username"])
+        else:
+            STATE[chat_id] = {"step": "obs_await_link"}
+            send(chat_id,
+                 "🌐 أرسل رابط الصفحة العامة أو @name مرة واحدة "
+                 "فتعمل الستون كاملة متتابعة.",
+                 _obs_kb([]))
+    elif action == "group" and len(parts) > 2:
+        _obs_group_card(chat_id, user_id, int(parts[2]))
+    elif action == "tool" and len(parts) > 2:
+        observatory_run_tool(chat_id, user_id, int(parts[2]))
+    else:
+        observatory_home(chat_id, user_id)
     return True
 
 
@@ -30647,6 +31187,8 @@ def social_profile_url(platform, handle):
     if platform == "reddit":
         return ("https://www.reddit.com/user/"
                 f"{handle}")
+    if platform == "mastodon":
+        return f"https://mastodon.social/@{handle}"
     return handle
 
 
@@ -66327,6 +66869,13 @@ def handle_message(msg):
         else:
             download_home(chat_id)
         return
+    if text.startswith("/observatory"):
+        arg = text[len("/observatory"):].strip()
+        if arg:
+            observatory_run(chat_id, user.get("id"), arg)
+        else:
+            observatory_home(chat_id, user.get("id"))
+        return
     if text.startswith("/investigate"):
         arg = text[len("/investigate"):].strip()
         if arg:
@@ -68595,6 +69144,10 @@ def handle_message(msg):
             _full_scan_register(chat_id, user.get("id"), text,
                                 _castle_no)
             return
+    if state and str(state.get("step", "")).startswith("obs_"):
+        observatory_message_step(msg, chat_id, user.get("id"),
+                                 state, text)
+        return
     if state and str(state.get("step", "")).startswith("inv_"):
         investigator_message_step(msg, chat_id, user.get("id"),
                                   state, text)
@@ -71197,6 +71750,10 @@ def handle_callback(cb):
         castle_home(chat_id, user.get("id"))
     elif data.startswith("castle:"):
         castle_callback(chat_id, user.get("id"), data)
+    elif data == "observatory_card":
+        observatory_home(chat_id, user.get("id"))
+    elif data.startswith("obs:"):
+        observatory_callback(chat_id, user.get("id"), data)
     elif data == "investigator_card":
         investigator_home(chat_id, user.get("id"))
     elif data.startswith("inv:"):

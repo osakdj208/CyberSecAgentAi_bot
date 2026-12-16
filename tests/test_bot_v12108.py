@@ -60,7 +60,7 @@ def _ctx(public=BLOCKED_PUBLIC):
 
 class MeasuredCards(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.108")
+        self.assertEqual(bot.BOT_VERSION, "v12.109")
 
     def test_white_and_red_each_measured_no_filler(self):
         for wing, lo, hi in (("white", 1, 25), ("red", 26, 50)):
