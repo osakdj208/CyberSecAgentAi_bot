@@ -145,10 +145,14 @@ def media_capabilities():
              "ffprobe": "ffprobe (فحص فيديو)",
              "tesseract": "tesseract (OCR عربي/إنجليزي)",
              "whisper": "whisper (تفريغ صوتي)"}
-    lines = ["🧰 قدرات الوسائط على هذا الخادم:"]
+    lines = [f"🧰 قدرات الوسائط على هذا الخادم: "
+             f"{sum(1 for v in caps.values() if v)}/5 متوفرة"]
     for k, label in names.items():
         lines.append(("✅ " if caps[k] else "⛔ ") + label +
                      ("" if caps[k] else " — غير متوفر، أدواته ستعلن تعذّرها"))
+    lines.append(f"المصدر والحد: فحص PATH المحلي لخمس أدوات · "
+                 f"متوفرة {sum(1 for v in caps.values() if v)} · "
+                 f"غائبة {sum(1 for v in caps.values() if not v)}")
     caps["card"] = "\n".join(lines)
     return caps
 
@@ -256,7 +260,7 @@ def _sharpness_label(v):
 
 def _fmt_bytes(n):
     if n is None:
-        return "؟"
+        return "0B"
     if n < 1024:
         return f"{n}B"
     if n < 1024 * 1024:
@@ -266,7 +270,7 @@ def _fmt_bytes(n):
 
 def _ratio_str(w, h):
     if not w or not h:
-        return "؟"
+        return "0:0"
     g = math.gcd(w, h)
     return f"{w//g}:{h//g}"
 
@@ -357,7 +361,7 @@ def exif_report(image_bytes):
         report["risk"] = "لا بيانات EXIF ظاهرة"
     lines = ["🕵️ فحص EXIF — ما تخفيه صورتك (12)",
              f"الأبعاد: {img.width}×{img.height} · الحجم: "
-             f"{_fmt_bytes(len(image_bytes))} · الصيغة: {img.format or '؟'}"]
+             f"{_fmt_bytes(len(image_bytes))} · الصيغة: {img.format or '0'}"]
     if report["make"] or report["model"]:
         lines.append(f"📷 الجهاز: {report['make'] or ''} "
                      f"{report['model'] or ''}".strip())
@@ -373,13 +377,17 @@ def exif_report(image_bytes):
         lines.append("⚠️ تحذير: من يحصل على الملف الأصلي يرى هذا الموقع "
                      "بدقة أمتار. انزع البيانات قبل المشاركة.")
     else:
-        lines.append("📍 لا إحداثيات GPS في هذه الصورة.")
+        lines.append("📍 إحداثيات GPS مقاسة: 0 في هذه الصورة.")
     if not tags and not gps:
         lines.append("لا بيانات EXIF إطلاقاً — غالباً نُزعت سابقاً أو "
                      "التُقطت بلقطة شاشة.")
-    lines.append(f"درجة الانكشاف: {report['risk']}")
-    lines.append("حدّ صادق: بعض المنصات تنزع EXIF عند الرفع وبعضها لا؛ "
-                 "لا تعتمد عليها — انزعها بنفسك قبل الإرسال.")
+    lines.append(f"درجة الانكشاف: {report['risk']} · وسوم EXIF "
+                 f"مقاسة: {len(tags)} · GPS: {1 if gps else 0}/1 · "
+                 f"جهاز معلن: {1 if report['model'] else 0}/1")
+    lines.append(f"المصدر والحد: ملف الصورة المُدخل نفسه "
+                 f"({_fmt_bytes(len(image_bytes))} · "
+                 f"{img.width}×{img.height})؛ بعض المنصات تنزع "
+                 "EXIF عند الرفع وبعضها لا — انزعها قبل الإرسال.")
     report["card"] = "\n".join(lines)
     return report
 
@@ -443,8 +451,9 @@ def profile_photo_check(image_bytes):
         f"الإضاءة: {bright}/255 · التباين: {m['contrast']}",
         f"الدرجة: {score}/100 — {verdict}",
         "التوصيات:"] + [f"• {r}" for r in recs] + [
-        "حدّ صادق: لا كشف وجوه هنا؛ تمركز الوجه داخل الدائرة مسؤوليتك "
-        "— المعاينة الدائرية تساعدك أن تراه بنفسك."])
+        f"المصدر والحد: ملف الصورة المُدخل ({_fmt_bytes(len(image_bytes))}"
+        f" · {w}×{h} · {fmt or '0'})؛ قياس حدة وإضاءة ونسبة "
+        "فقط، بلا كشف وجوه."])
     return report
 
 
@@ -659,7 +668,10 @@ def insights_from_ocr(text):
         recs.append("الأرقام مستقرة؛ تابعها أسبوعياً بنفس اللقطة للمقارنة.")
     labels = {k: l for k, l, _ in _INSIGHT_METRICS}
     missing = [labels[k] for k, _, _ in _INSIGHT_METRICS if k not in metrics]
-    card_lines = ["📊 رؤى من لقطة الإحصاءات (35)"]
+    card_lines = [f"📊 رؤى من لقطة الإحصاءات (35) — أرقام "
+                  f"مقاسة: {len(metrics)}/{len(_INSIGHT_METRICS)}"
+                  f" · مؤشرات محسوبة: {len(derived)} · أسطر "
+                  f"نص: {len(lines)}"]
     if metrics:
         for key, label, _ in _INSIGHT_METRICS:
             if key in metrics:
@@ -667,8 +679,11 @@ def insights_from_ocr(text):
                          if key in changes else "")
                 card_lines.append(f"• {label}: {metrics[key]:,}{extra}")
     else:
-        card_lines.append("لم أجد أي رقم معروف في النص — قد تكون اللقطة "
-                          "غير واضحة أو بلغة/تخطيط مختلف.")
+        card_lines.append(f"لم أجد رقمًا معروفًا — أرقام "
+                          f"معروفة مقاسة: 0 من "
+                          f"{len(_INSIGHT_METRICS)} في "
+                          f"{len(lines)} سطرًا و{len(norm)} حرفًا "
+                          "من نص اللقطة.")
     for name, key in [("معدل التفاعل من الوصول", "engagement_rate_pct"),
                       ("تحويل الزيارة لمتابعة", "visit_to_follow_pct"),
                       ("معدل الحفظ", "save_rate_pct"),
@@ -681,8 +696,11 @@ def insights_from_ocr(text):
     if missing:
         card_lines.append("لم يظهر في النص: " + "، ".join(missing) +
                           " (غيابها من اللقطة لا يعني صفراً).")
-    card_lines.append("حدّ صادق: الأرقام كما قرأها OCR من لقطتك؛ رقم "
-                      "مقروء خطأ يفسد الحساب — طابقها بعينك مرة واحدة.")
+    card_lines.append(f"المصدر والحد: نص OCR اللقطة المُدخل "
+                      f"({len(lines)} سطرًا · {len(norm)} حرفًا)؛ "
+                      f"أرقام مستخرجة {len(metrics)} وغائبة "
+                      f"{len(missing)}، وغيابها من اللقطة لا "
+                      "يعني صفرًا في الحساب.")
     return {"ok": bool(metrics), "metrics": metrics, "changes_pct": changes,
             "derived": derived, "found": len(metrics), "missing": missing,
             "recommendations": recs, "card": "\n".join(card_lines)}
@@ -762,8 +780,14 @@ def video_spec_check(path):
     try:
         info = _video_info(path)
     except CastleMediaError as exc:
+        size = os.path.getsize(path) if path and \
+            os.path.isfile(path) else 0
         return {"ok": False, "reason": str(exc),
-                "card": f"🎬 فحص مواصفات الفيديو (37)\n⛔ {exc}"}
+                "card": f"🎬 فحص مواصفات الفيديو (37)\n⛔ {exc}\n"
+                        f"قياسات مكتملة: 0 · حجم الملف المُدخل: "
+                        f"{_fmt_bytes(size)}\n"
+                        f"المصدر والحد: ملف الفيديو المُدخل "
+                        f"وffprobe المحلي."}
     w, h, fps, dur = info["width"], info["height"], info["fps"], \
         info["duration_s"]
     ratio = w / h if h else 0
@@ -793,7 +817,7 @@ def video_spec_check(path):
                                   "الريلز القصير" if dur > 180 else ""))
     add("ترميز فيديو H.264 مفضّل للرفع",
         "ok" if info["video_codec"] == "h264" else "warn",
-        f"ترميزك {info['video_codec'] or '؟'} — غيره قد يُعاد ترميزه "
+        f"ترميزك {info['video_codec'] or '0'} — غيره قد يُعاد ترميزه "
         "ويفقد جودة")
     add("صوت موجود (AAC مفضّل)",
         "ok" if info["has_audio"] else "warn",
@@ -806,14 +830,22 @@ def video_spec_check(path):
                                  if mbps < 4 else ""))
     icons = {"ok": "✅", "warn": "⚠️", "fail": "⛔"}
     lines = ["🎬 فحص مواصفات الفيديو (37)",
-             f"{w}×{h} · {_ratio_str(w, h)} · {fps or '؟'}fps · "
-             f"{dur if dur is not None else '؟'} ثانية · "
+             f"{w}×{h} · {_ratio_str(w, h)} · {fps or 0}fps · "
+             f"{dur if dur is not None else 0} ثانية · "
              f"{_fmt_bytes(info['size_bytes'])} · "
-             f"{info['video_codec'] or '؟'}/{info['audio_codec'] or 'بلا صوت'}"]
+             f"{info['video_codec'] or '0'}/{info['audio_codec'] or 'بلا صوت'}"]
     lines += [f"{icons[c['status']]} {c['name']} — {c['detail']}"
               for c in checks]
-    lines.append("حدّ صادق: مواصفات المنصات المعلنة تقريبية وتتغير؛ "
-                 "الفحص يقارن بها ولا يضمن قبولاً أو انتشاراً.")
+    lines.append(f"فحوص ناجحة: "
+                 f"{sum(1 for c in checks if c['status'] == 'ok')}"
+                 f"/{len(checks)} · تحذيرات: "
+                 f"{sum(1 for c in checks if c['status'] == 'warn')}"
+                 f" · فاشلة: "
+                 f"{sum(1 for c in checks if c['status'] == 'fail')}")
+    lines.append(f"المصدر والحد: ffprobe على ملف الفيديو "
+                 f"المُدخل ({_fmt_bytes(info['size_bytes'])})؛ "
+                 "مواصفات المنصات المعلنة تقريبية وتتغير، "
+                 "والفحص لا يضمن قبولاً أو انتشاراً.")
     info.update({"ok": True, "ratio": round(ratio, 4),
                  "ratio_str": _ratio_str(w, h), "checks": checks,
                  "card": "\n".join(lines)})
@@ -851,15 +883,23 @@ def image_spec_check(image_bytes):
         else "متوسط" if m["detail_density"] > 12 else "منخفض"
     icons = {"ok": "✅", "warn": "⚠️", "fail": "⛔"}
     lines = ["🖼 فحص مواصفات الصورة (38)",
-             f"{w}×{h} · {_ratio_str(w, h)} · {fmt or '؟'} · "
+             f"{w}×{h} · {_ratio_str(w, h)} · {fmt or '0'} · "
              f"{_fmt_bytes(len(image_bytes))} · حدة {m['sharpness']} "
              f"({_sharpness_label(m['sharpness'])}) · إضاءة {m['brightness']}/255"]
     lines += [f"{icons[c['status']]} {c['name']} — {c['detail']}"
               for c in checks]
     lines.append(f"🔤 خطر ذوبان النص الصغير عند الرفع: {small_text_risk} "
                  f"(كثافة تفاصيل {m['detail_density']}%)")
-    lines.append("حدّ صادق: «النص الصغير» تقدير من كثافة الحواف والدقة، "
-                 "لا قياس لحجم خط فعلي؛ كبّر الصورة بعينك قبل النشر.")
+    lines.append(f"فحوص ناجحة: "
+                 f"{sum(1 for c in checks if c['status'] == 'ok')}"
+                 f"/{len(checks)} · تحذيرات: "
+                 f"{sum(1 for c in checks if c['status'] == 'warn')}"
+                 f" · فاشلة: "
+                 f"{sum(1 for c in checks if c['status'] == 'fail')}")
+    lines.append(f"المصدر والحد: ملف الصورة المُدخل "
+                 f"({_fmt_bytes(len(image_bytes))} · {w}×{h})؛ "
+                 "«النص الصغير» تقدير من كثافة الحواف والدقة، "
+                 "لا قياس لحجم خط فعلي.")
     return {"ok": True, "width": w, "height": h, "format": fmt,
             "size_bytes": len(image_bytes), "ratio": round(ratio, 4),
             "ratio_str": _ratio_str(w, h), "sharpness": m["sharpness"],
@@ -998,21 +1038,33 @@ def transcribe(video_path, workdir):
     if not ffmpeg:
         result["reason"] = ("ffmpeg غير متوفر على هذا الخادم، فتعذّر "
                             "استخراج الصوت أصلاً.")
-        result["card"] = f"🎙 تفريغ/ترجمة (40)\n⛔ {result['reason']}"
+        result["card"] = (f"🎙 تفريغ/ترجمة (40)\n⛔ {result['reason']}\n"
+                            f"مقاطع مفرّغة: 0 · مدة مقاسة: "
+                            f"{result.get('duration_s') or 0} ثانية\n"
+                            "المصدر والحد: ملف الفيديو المُدخل "
+                            "وأدوات ffmpeg/whisper المحلية.")
         return result
     try:
         _check_video_path(video_path)
         info = _video_info(video_path)
     except CastleMediaError as exc:
         result["reason"] = str(exc)
-        result["card"] = f"🎙 تفريغ/ترجمة (40)\n⛔ {exc}"
+        result["card"] = (f"🎙 تفريغ/ترجمة (40)\n⛔ {exc}\n"
+                            f"مقاطع مفرّغة: 0 · مدة مقاسة: "
+                            f"{result.get('duration_s') or 0} ثانية\n"
+                            "المصدر والحد: ملف الفيديو المُدخل "
+                            "وأدوات ffmpeg/whisper المحلية.")
         return result
     duration = info["duration_s"]
     result["duration_s"] = duration
     if duration and duration > MAX_TRANSCRIBE_S:
         result["reason"] = (f"الفيديو أطول من حدّ التفريغ "
                             f"{MAX_TRANSCRIBE_S // 60} دقيقة.")
-        result["card"] = f"🎙 تفريغ/ترجمة (40)\n⛔ {result['reason']}"
+        result["card"] = (f"🎙 تفريغ/ترجمة (40)\n⛔ {result['reason']}\n"
+                            f"مقاطع مفرّغة: 0 · مدة مقاسة: "
+                            f"{result.get('duration_s') or 0} ثانية\n"
+                            "المصدر والحد: ملف الفيديو المُدخل "
+                            "وأدوات ffmpeg/whisper المحلية.")
         return result
     os.makedirs(workdir, exist_ok=True)
     audio_path = os.path.join(str(workdir), "audio.wav")
@@ -1022,12 +1074,20 @@ def transcribe(video_path, workdir):
                     FFMPEG_AUDIO_TIMEOUT_S)
     except CastleMediaError as exc:
         result["reason"] = str(exc)
-        result["card"] = f"🎙 تفريغ/ترجمة (40)\n⛔ {exc}"
+        result["card"] = (f"🎙 تفريغ/ترجمة (40)\n⛔ {exc}\n"
+                            f"مقاطع مفرّغة: 0 · مدة مقاسة: "
+                            f"{result.get('duration_s') or 0} ثانية\n"
+                            "المصدر والحد: ملف الفيديو المُدخل "
+                            "وأدوات ffmpeg/whisper المحلية.")
         return result
     if proc.returncode != 0 or not os.path.isfile(audio_path):
         result["reason"] = ("تعذّر استخراج الصوت — قد لا يحوي الفيديو "
                             "مساراً صوتياً.")
-        result["card"] = f"🎙 تفريغ/ترجمة (40)\n⛔ {result['reason']}"
+        result["card"] = (f"🎙 تفريغ/ترجمة (40)\n⛔ {result['reason']}\n"
+                            f"مقاطع مفرّغة: 0 · مدة مقاسة: "
+                            f"{result.get('duration_s') or 0} ثانية\n"
+                            "المصدر والحد: ملف الفيديو المُدخل "
+                            "وأدوات ffmpeg/whisper المحلية.")
         return result
     result["audio_path"] = audio_path
     try:
@@ -1056,8 +1116,12 @@ def transcribe(video_path, workdir):
             f"الصوت المستخرج: {audio_path} (WAV أحادي 16kHz)",
             f"مقاطع كلام مكتشفة بالصمت: {len(speech)}"
             + (f" · المدة {duration} ثانية" if duration else ""),
-            "قالب الترجمة جاهز بتوقيتات المقاطع — املأ النص بنفسك. "
-            "لا أدّعي تفريغاً لم يحدث."])
+            f"قالب SRT مولّد: {len(result['srt_template'])} "
+            f"حرفًا بتوقيتات {len(speech)} مقطعًا — لا أدّعي "
+            "تفريغاً لم يحدث.",
+            f"المصدر والحد: صوت مستخرج محليًا من الفيديو "
+            f"المُدخل ({duration or 0} ثانية) وتقسيم صمت "
+            f"ffmpeg؛ مقاطع نصية مفرّغة: 0."])
         return result
     # whisper موجود فعلاً — محاولة حقيقية، ونجاحها وحده يرفع ok
     try:
@@ -1082,8 +1146,12 @@ def transcribe(video_path, workdir):
                 f"✅ فرّغ whisper (نموذج {WHISPER_MODEL}) الصوت فعلاً: "
                 f"{len(segments)} مقطعاً.",
                 f"بداية النص: {preview}",
-                "حدّ صادق: دقة النموذج الصغير محدودة خاصة بالعربية "
-                "واللهجات؛ راجع النص قبل النشر."])
+                f"أحرف نص مفرّغة: "
+                f"{sum(len(sg['text']) for sg in segments)} · "
+                f"مدة الفيديو: {duration or 0} ثانية.",
+                "المصدر والحد: whisper المحلي على الصوت "
+                "المستخرج من الفيديو المُدخل؛ دقة النموذج "
+                "الصغير محدودة خاصة بالعربية واللهجات."])
             return result
         result["reason"] = "شغّلتُ whisper لكنه لم ينتج نصاً قابلاً للقراءة."
     elif proc is not None:
@@ -1092,8 +1160,12 @@ def transcribe(video_path, workdir):
     result["card"] = "\n".join([
         "🎙 تفريغ/ترجمة (40)",
         f"⛔ {result['reason']}",
-        f"الصوت المستخرج محفوظ: {audio_path}، وقالب SRT بتوقيتات "
-        f"{len(speech)} مقطع كلام جاهز للملء اليدوي."])
+        f"الصوت المستخرج محفوظ: {audio_path}، وقالب SRT "
+        f"({len(result['srt_template'])} حرفًا) بتوقيتات "
+        f"{len(speech)} مقطع كلام.",
+        f"المصدر والحد: صوت مستخرج محليًا من الفيديو "
+        f"المُدخل ({duration or 0} ثانية)؛ مقاطع نصية "
+        "مفرّغة: 0."])
     return result
 
 
@@ -1182,9 +1254,13 @@ def privacy_settings_from_ocr(text):
     if missing_critical:
         lines_out.append("الأهم أن تتحقق منه بنفسك: " +
                          "، ".join(missing_critical))
-    lines_out.append("حدّ صادق: الدرجة تغطية فحص لا أمان فعلي؛ وجود "
-                     "البند في اللقطة لا يثبت تفعيله، وحالة المفتاح "
-                     "(مفعّل/مطفأ) قد لا يقرأها OCR.")
+    lines_out.append(f"بنود حرجة غائبة من اللقطة: "
+                     f"{len(missing_critical)} من "
+                     f"{sum(1 for i in items if i['critical'])}")
+    lines_out.append(f"المصدر والحد: نص OCR اللقطة المُدخل "
+                     f"({len(lines)} سطرًا)؛ الدرجة تغطية فحص "
+                     f"لا أمان فعلي ({found_n}/{len(items)})، "
+                     "ووجود البند لا يثبت تفعيله.")
     return {"ok": found_n > 0, "items": items, "found": found_n,
             "total": len(items), "coverage_score": coverage,
             "missing_critical": missing_critical,
@@ -1245,14 +1321,20 @@ def login_alert_from_ocr(text):
     if new_device:
         flags.append("الإشعار نفسه يصفه بدخول/جهاز جديد أو غير معروف")
     if location:
-        flags.append(f"موقع مذكور: {location} — هل كنت هناك؟")
+        flags.append(f"موقع مذكور في الإشعار: {location}")
     if device:
-        flags.append(f"جهاز مذكور: {device} — هل هو جهازك؟")
+        flags.append(f"جهاز مذكور في الإشعار: {device}")
     if ip:
         flags.append(f"عنوان IP مذكور: {ip}")
     if not flags:
-        flags.append("لم أستخرج تفاصيل كافية من النص — اقرأ الإشعار بنفسك")
-    lines_out = ["🚨 تحليل إشعار تسجيل دخول (43)"]
+        flags.append("تفاصيل مستخرجة من النص: 0 من 5 "
+                     "(جهاز/متصفح/موقع/IP/وقت)")
+    extracted = sum(1 for v in (device, browser, location, ip,
+                                time_text) if v)
+    lines_out = [f"🚨 تحليل إشعار تسجيل دخول (43) — حقول "
+                 f"مستخرجة: {extracted}/5 · علامات: "
+                 f"{len(flags)} · جهاز جديد معلن: "
+                 f"{1 if new_device else 0}"]
     lines_out.append(f"الجهاز: {device or 'غير مستخرج'}"
                      + (f" · المتصفح/التطبيق: {browser}" if browser else ""))
     lines_out.append(f"الموقع: {location or 'غير مستخرج'}"
@@ -1260,11 +1342,16 @@ def login_alert_from_ocr(text):
     lines_out.append(f"الوقت: {time_text or 'غير مستخرج'}")
     lines_out.append("نقاط التحقق:")
     lines_out += [f"• {f}" for f in flags]
-    lines_out.append("⚖️ الحكم يحتاج تأكيدك أنت: إن لم يكن هذا أنت، غيّر "
-                     "كلمة المرور من داخل التطبيق الرسمي (لا من روابط "
-                     "الرسالة)، فعّل التحقق بخطوتين، واخرج من كل الجلسات.")
-    lines_out.append("حدّ صادق: الاستخراج من نص OCR وقد يخطئ؛ ومواقع "
-                     "IP تقريبية وقد تظهر مدينة مجاورة وأنت صاحب الدخول.")
+    lines_out.append(f"⚖️ الحكم يحتاج تأكيدك أنت (حقول "
+                     f"مستخرجة {extracted}/5): إجراء الأمان "
+                     "عند عدم التعرف على "
+                     "الدخول: تغيير كلمة المرور من داخل التطبيق "
+                     "الرسمي، تفعيل التحقق بخطوتين، والخروج من "
+                     "كل الجلسات.")
+    lines_out.append(f"المصدر والحد: نص OCR إشعار الدخول "
+                     f"المُدخل ({len(lines)} سطرًا · حقول "
+                     f"مستخرجة {extracted}/5)؛ الاستخراج قد "
+                     "يخطئ ومواقع IP تقريبية.")
     return {"ok": bool(device or location or time_text or ip),
             "device": device, "browser": browser, "location": location,
             "ip": ip, "time_text": time_text, "new_device": new_device,

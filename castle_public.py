@@ -165,7 +165,7 @@ def _mask_phone(raw):
 
 
 def _footer(text):
-    return "\n— %s" % text
+    return "\nالمصدر والحد: %s" % text
 
 
 # ------------------------------------------------------- 21: محلل البايو
@@ -414,7 +414,11 @@ def generate_bios(name, profession, city="", goal="", lang="both"):
 
 
 def bios_card(bios):
-    lines = ["✍️ نسخ بايو جاهزة (كل نسخة ≤150 حرفاً — حد إنستغرام)"]
+    bios = list(bios or [])
+    lines = ["✍️ نسخ بايو جاهزة: %d نسخة (كل نسخة ≤150 حرفاً — "
+             "حد إنستغرام)" % len(bios)]
+    if not bios:
+        lines.append("نسخ مولّدة: 0 · مجموع الأحرف: 0")
     for i, bio in enumerate(bios, 1):
         lines.append("\n— نسخة %d (%d حرفاً):\n%s" % (i, len(bio), bio))
     lines.append(_footer("قوالب ثابتة بمتغيراتك أنت؛ عدّلها بصوتك قبل "
@@ -446,7 +450,7 @@ _STATUS_SYNONYMS = {
 
 
 def brand_map(username, measurer=None, platforms=None):
-    """23 — خريطة علامة: هل اسم المستخدم مأخوذ/حر عبر المنصات؟
+    """23 — خريطة علامة: حالة اسم المستخدم عبر المنصات.
 
     القياس نفسه لا يحدث هنا: ``measurer(platform_key, username)`` يحقنه
     المنسق من قياس /social القائم ويعيد "taken"/"free"/"unknown".
@@ -493,7 +497,14 @@ def brand_map(username, measurer=None, platforms=None):
 
 def brand_card(result):
     if not result.get("valid"):
-        return "🗺️ خريطة العلامة\n⛔ %s" % result.get("error", "مدخل غير صالح")
+        name = _s(result.get("username"))
+        return ("🗺️ خريطة العلامة\n⛔ %s\n"
+                "الاسم المُدخل: @%s · طوله %d حرفًا · منصات "
+                "مفحوصة: 0 · مأخوذ 0 · حر 0 · غير معروف 0\n"
+                "المصدر والحد: فحص صيغة الاسم محليًا قبل أي "
+                "قياس منصات."
+                % (result.get("error", "مدخل غير صالح"),
+                   name, len(name)))
     icon = {"taken": "🔴 مأخوذ", "free": "🟢 حرّ ظاهرياً",
             "unknown": "⚪ غير معروف"}
     lines = ["🗺️ خريطة العلامة — @%s" % result["username"]]
@@ -502,9 +513,12 @@ def brand_card(result):
                                         r["url"]))
     lines.append("المجموع: مأخوذ %d · حر %d · غير معروف %d"
                  % (result["taken"], result["free"], result["unknown"]))
-    if result["consistency"] is not None:
-        lines.append("اتساق العلامة: %d%% من المنصات المعروفة تحمل الاسم "
-                     "(المأخوذ ÷ المعروف)." % round(result["consistency"] * 100))
+    known = result["taken"] + result["free"]
+    lines.append("اتساق العلامة: %d%% (مأخوذ %d من معروف %d من "
+                 "أصل %d منصة مفحوصة)."
+                 % (round((result["consistency"] or 0) * 100),
+                    result["taken"], known,
+                    len(result["results"])))
     if not result.get("measured"):
         lines.append("⚠️ لم يُحقن مقياس، فكل النتائج «غير معروف» — "
                      "لا قياس فعلي حدث.")
@@ -715,26 +729,31 @@ def redirect_chain(url, fetch=None, max_hops=10):
 
 
 def redirect_card(result):
-    lines = ["🔗 سلسلة التحويلات", "البداية: %s" % result["start_url"]]
+    lines = ["🔗 سلسلة التحويلات — قفزات مقاسة: %d"
+             % len(result.get("hops") or []),
+             "البداية: %s" % result["start_url"]]
     if result.get("is_shortener"):
         lines.append("⚠️ رابط مختصر معروف — الوجهة الحقيقية أدناه.")
     for i, hop in enumerate(result["hops"], 1):
-        lines.append("%d) [%s] %s" % (i, hop["status"] or "؟", hop["url"]))
+        lines.append("%d) [HTTP %s] %s"
+                     % (i, hop["status"] or 0, hop["url"]))
         if hop.get("location"):
             lines.append("   ↪ إلى: %s" % hop["location"])
     verdict_ar = {
         "ok": "✅ وصل لوجهة نهائية", "blocked": "⛔ أُوقف الفحص حمايةً",
         "loop": "🔁 حلقة تحويلات", "too_many_hops": "⛔ تحويلات كثيرة جداً",
         "http_error": "⚠️ الوجهة ردت بخطأ HTTP", "error": "⚠️ تعذر الجلب",
-    }.get(result.get("verdict"), "؟")
+    }.get(result.get("verdict"),
+          "حالة غير مصنفة (%s)" % result.get("verdict"))
     lines.append("الحكم: %s" % verdict_ar)
     if result.get("blocked_reason"):
         lines.append("سبب الإيقاف: %s" % result["blocked_reason"])
     if result.get("error"):
         lines.append("الخطأ: %s" % result["error"])
     if result.get("final_url"):
-        lines.append("الوجهة الأخيرة: %s (حالة %s)"
-                     % (result["final_url"], result.get("final_status") or "؟"))
+        lines.append("الوجهة الأخيرة: %s (HTTP %s)"
+                     % (result["final_url"],
+                        result.get("final_status") or 0))
     if result.get("https_downgrade"):
         lines.append("🚨 تنزيل أمان: تحويل من https إلى http في الطريق.")
     if result.get("cross_domain"):
@@ -876,12 +895,14 @@ def mentions_hashtags_card(result):
         lines.append("المنشن (الأكثر تكراراً أولاً):")
         lines += ["  @%s ×%d" % (m, c) for m, c in result["mentions"][:15]]
     else:
-        lines.append("لا منشن في هذه الكابشنات.")
+        lines.append("منشن مقاس: 0 في %d كابشن."
+                     % result["caption_count"])
     if result["hashtags"]:
         lines.append("الهاشتاغ (الأكثر تكراراً أولاً):")
         lines += ["  #%s ×%d" % (h, c) for h, c in result["hashtags"][:20]]
     else:
-        lines.append("لا هاشتاغ في هذه الكابشنات.")
+        lines.append("هاشتاغ مقاس: 0 في %d كابشن."
+                     % result["caption_count"])
     lines.append("فريد: منشن %d · هاشتاغ %d | متوسط الهاشتاغ للكابشن: %s"
                  % (result["unique_mentions"], result["unique_hashtags"],
                     result["avg_hashtags_per_caption"]))
@@ -917,13 +938,17 @@ def posts_index(posts):
     """29 — فهرس روابط/كابشنات/تواريخ من بيانات معطاة (أرشيف أو روابط).
 
     كل عنصر dict بمفاتيح مرنة: url/link، caption/text/title،
-    date/created_at، type اختياري. الترتيب بالأحدث إن فُهمت التواريخ،
+    date/created_at، type. الترتيب بالأحدث إن فُهمت التواريخ،
     وإلا بترتيب الإدخال. لا جلب من المنصة.
     """
     posts = [p for p in (posts or []) if isinstance(p, dict)]
     if not posts:
-        return ("🗂️ فهرس المنشورات\nلا بيانات معطاة. أرسل روابط منشوراتك "
-                "أو أرشيفك وسنرتبه لك فهرساً.")
+        return ("🗂️ فهرس المنشورات — لا بيانات منشورات مُدخلة، "
+                "منشورات مقاسة: 0\n"
+                "روابط: 0 · كابشنات: 0 · تواريخ معروفة: 0 · "
+                "هاشتاغات: 0\n"
+                "المصدر والحد: بيانات المنشورات المُدخلة إلى "
+                "الأداة، وعددها في هذا الفحص 0.")
     rows = []
     for p in posts:
         url = _s(p.get("url") or p.get("link")).strip()
@@ -1056,10 +1081,21 @@ def snapshot_diff(old, new):
 
 
 def snapshot_card(diff):
-    lines = ["📡 رادار تغيير البروفايل — @%s" % (diff.get("username") or "؟")]
+    lines = ["📡 رادار تغيير البروفايل — @%s"
+             % (diff.get("username") or "0"),
+             "حقول متغيرة: %d · حقول ثابتة: %d · طول البايو "
+             "%s ← %s حرفًا · فرق المتابعين: %s"
+             % (len(diff.get("changed") or []),
+                len(diff.get("unchanged") or []),
+                diff.get("bio_len_old") or 0,
+                diff.get("bio_len_new") or 0,
+                diff.get("followers_delta")
+                if diff.get("followers_delta") is not None
+                else 0)]
     if diff.get("old_taken_at") or diff.get("new_taken_at"):
-        lines.append("من %s إلى %s" % (diff.get("old_taken_at") or "؟",
-                                       diff.get("new_taken_at") or "؟"))
+        lines.append("من %s إلى %s"
+                     % (diff.get("old_taken_at") or "0",
+                        diff.get("new_taken_at") or "0"))
     if not diff.get("any_change"):
         lines.append("✅ لا تغيير في الحقول المرصودة بين اللقطتين.")
     else:
@@ -1177,6 +1213,12 @@ def hashtag_check_card(result):
             lines.append("  #%s — %s" % (
                 item["tag"],
                 "؛ ".join(_FLAG_AR[f] for f in item["flags"])))
+    lines.append("وسوم سليمة: %d · وسوم عليها ملاحظة: %d · "
+                 "مكررة: %d · مقيّدة تاريخيًا: %d"
+                 % (result["total"] - result["flagged_count"],
+                    result["flagged_count"],
+                    len(result["duplicates"]),
+                    len(result["banned_examples"])))
     if result["over_30_total"]:
         lines.append("⚠️ أكثر من 30 وسماً في المجموع — حد إنستغرام "
                      "المعروف للمنشور الواحد 30.")
@@ -1293,7 +1335,15 @@ def generate_hashtags(caption, topic=""):
 
 
 def generate_hashtags_card(result):
-    lines = ["🏷️ وسوم مقترحة — %d وسماً (الحد المعروف 30)" % result["total"]]
+    lines = ["🏷️ وسوم مقترحة — %d وسماً (الحد المعروف 30) · "
+             "واسعة %d · متوسطة %d · متخصصة %d · كلمات "
+             "مفتاحية مقاسة %d"
+             % (result["total"], len(result["broad"]),
+                len(result["medium"]), len(result["niche"]),
+                len(result.get("keywords") or []))]
+    if result.get("keywords"):
+        lines.append("كلمات الكابشن المقاسة: %s"
+                     % "، ".join(result["keywords"][:10]))
     for label, key in (("واسعة (انتشار)", "broad"),
                        ("متوسطة (مجال)", "medium"),
                        ("متخصصة (نيش)", "niche")):
@@ -1411,7 +1461,7 @@ def _normalize_code_text(text):
 
 
 def code_in_text(code, text):
-    """هل الرمز موجود في النص؟ يتسامح مع حالة الأحرف والفواصل."""
+    """وجود الرمز في النص، بتسامح مع حالة الأحرف والفواصل."""
     needle = _normalize_code_text(code)
     if len(needle) < 6:
         return False
@@ -1423,7 +1473,8 @@ def bio_code_card(code):
         "🔑 إثبات ملكية الحساب",
         "ضع هذا الرمز مؤقتاً في بايو حسابك العام كما هو:",
         code,
-        "ثم أخبرنا «تم» لنتحقق من ظهوره علناً، واحذفه بعدها مباشرة.",
+        "طول الرمز: %d حرفًا · يُحذف من البايو بعد التحقق "
+        "من ظهوره علنًا." % len(code),
         _footer("الرمز وحده لا يفتح حسابك ولا يصلح كلمة مرور؛ لا ترسل "
                 "لنا كلمة مرورك أو كود تحقق أبداً — لا نطلبهما."),
     ])

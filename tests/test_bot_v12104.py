@@ -92,8 +92,8 @@ class CastleGlue(unittest.TestCase):
                 for b in row]
 
     def test_version_catalog_menu(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.107")
-        self.assertIn("(105) قلعة هاريس الرقمية", bot.CATALOG_NOTE)
+        self.assertEqual(bot.BOT_VERSION, "v12.108")
+        self.assertIn("(105) القلعة الأولى", bot.CATALOG_NOTE)
         self.assertIn("castle_card", self._flat(bot.MAIN_KB))
         self.assertEqual(len(bot._CASTLE_TOOLS), 50)
         self.assertEqual([t[0] for t in bot._CASTLE_TOOLS],
@@ -112,9 +112,10 @@ class CastleGlue(unittest.TestCase):
         bot.handle_message({"chat": {"id": CHAT},
                             "from": {"id": USER},
                             "text": "/castle"})
-        self.assertIn("قلعة هاريس", self.sent[-1][1])
-        self.assertIn("castle:register",
+        self.assertIn("هاريس الرقمية", self.sent[-1][1])
+        self.assertIn("castle:full",
                       self._flat(self.sent[-1][2]))
+        self.assertIn("50 من المئة", self.sent[-1][1])
 
     def test_kill_switch(self):
         with mock.patch.dict(os.environ, {"CASTLE_ENABLED": "0"}):
@@ -155,7 +156,7 @@ class CastleGlue(unittest.TestCase):
                 return_value={"state": "unknown", "name": None,
                               "texts": [], "profile": {}}):
             bot.castle_callback(CHAT, USER, "castle:verify_bio")
-        self.assertIn("لم تُجب القياس العام", self.sent[-1][1])
+        self.assertIn("حجبت القياس العام", self.sent[-1][1])
         self.assertEqual(bot.castle_accounts(USER), [])
 
     def test_archive_registers_owner_and_tool8(self):

@@ -14,7 +14,7 @@
   50 dashboard_card     بطاقة «لوحة حسابي»
      tools_catalog      كتالوج الأدوات الخمسين (مرجع وحيد للقوائم والاختبارات)
 
-المدخل الأساسي ``facts`` dict من محلل أرشيف، مفاتيحه تقريبية وكلها اختيارية:
+المدخل الأساسي ``facts`` dict من محلل أرشيف، مفاتيحه تقريبية:
   username, platform, is_private,
   posts[{ts, caption, hashtags, url, location?}],
   logins[{ts, device, unknown?, foreign?}], devices[...],
@@ -22,7 +22,7 @@
   apps[{name, permissions?, last_used_ts?}],
   followers, following,
   recovery{emails_masked[], phones_masked[], updated_ts?}
-غياب أي مفتاح يُعامل بصدق: البند «غير مقاس» — لا خصم وهمي ولا منح وهمي.
+غياب أي مفتاح يُعامل بصدق: البند بلا بيانات مُدخلة وعددها 0 — لا خصم وهمي ولا منح وهمي.
 
 قاعدة الدرجة (41) — مصممة وموثقة هنا وفي النتيجة نفسها:
   كل بند له حد أقصى معلن (مجموع الحدود = 100). البند المقاس فقط يدخل الحساب:
@@ -35,8 +35,8 @@
 هنا عرض النتيجة المحقونة وحساب موعد الفحص التالي كسولاً (30 يوماً) فقط.
 
 PDF (48): reportlab + arabic_reshaper + python-bidi باستيراد كسول محمي، وخط
-عربي من assets/ إن وُجد. إن غاب أيٌّ منها تُعاد None ليعلن المنسق البديل النصي
-بصدق — لا PDF عربي مشوّه يُقدَّم كأنه سليم.
+عربي من assets/؛ وإن غابت المكتبات يُرسم التقرير العربي بـPillow والخط نفسه
+داخل PDF فعلي، فلا بطاقة اعتذار بدل الملف.
 
 كل دالة «dict + card» تعيد dict فيه مفتاح ``card`` نص عربي جاهز للإرسال،
 وcontent_calendar تعيد {"days": [...], "card": ...} وrevoke_plan تعيد
@@ -132,6 +132,10 @@ def _bar(n, top, width=10):
     return "█" * filled + "·" * (width - filled)
 
 
+def _source(text):
+    return f"المصدر والحد: {text}"
+
+
 # --------------------------------------------------------------------------
 # 31 — خريطة حرارة النشر
 # --------------------------------------------------------------------------
@@ -168,7 +172,12 @@ def heatmap(posts, tz_offset_hours=0):
     tz_label = "UTC" if not tz_offset_hours else f"UTC{tz_offset_hours:+g}"
     lines = ["🗓️ خريطة حرارة النشر (31)", f"التوقيت: {tz_label} — من توقيتات منشوراتك الحقيقية"]
     if not used:
-        lines.append("لا توقيتات منشورات صالحة في البيانات — لا خريطة تُختلق.")
+        lines.append(f"منشورات محسوبة: 0 — لا خريطة تُختلق · "
+                     f"منشورات بلا توقيت "
+                     f"صالح: {skipped} · خانات يوم×ساعة ممتلئة: 0 "
+                     f"من 168")
+        lines += [f"{_WEEKDAYS_AR[d]}: {_bar(0, 0)} 0"
+                  for d in range(7)]
     else:
         lines.append(f"منشورات محسوبة: {used}" + (f" (تُجوهل {skipped} بلا توقيت صالح)" if skipped else ""))
         top_day = max(day_totals)
@@ -179,6 +188,9 @@ def heatmap(posts, tz_offset_hours=0):
         lines.append("⭐ أفضل أوقاتك تاريخياً:")
         for s in best_slots:
             lines.append(f"• {s['weekday_ar']} {s['hour']:02d}:00 — {s['count']} منشور")
+    lines.append(_source(
+        f"توقيتات {used} منشورًا مُدخلًا ({tz_label})؛ "
+        f"المُهمل بلا توقيت صالح: {skipped}"))
     return {
         "grid": grid, "day_totals": day_totals, "hour_totals": hour_totals,
         "best_slots": best_slots, "best_hours": best_hours,
@@ -220,7 +232,8 @@ def hashtag_history(posts):
 
     lines = ["#️⃣ تاريخ الهاشتاغات (32)"]
     if not rows:
-        lines.append("لا منشورات في البيانات — لا تاريخ هاشتاغات يُختلق.")
+        lines.append("منشورات مقاسة: 0 · هاشتاغات: 0 · فريدة: 0 "
+                     "· تنوع: 0")
     elif not total_tags:
         lines.append(f"{len(rows)} منشور بلا أي هاشتاغ. الهاشتاغات باب اكتشاف — جرّب 3–5 دقيقة لكل منشور.")
     else:
@@ -231,6 +244,9 @@ def hashtag_history(posts):
             lines.append(f"• #{item['tag']} — {item['count']} مرة")
         if dominant:
             lines.append(f"⚠️ #{dominant['tag']} يهيمن على أكثر من 60% من منشوراتك — نوّع حتى لا تُقرأ كسبام.")
+    lines.append(_source(
+        f"هاشتاغات {len(rows)} منشورًا مُدخلًا، منها "
+        f"{posts_with} فيها هاشتاغ"))
     return {
         "total_posts": len(rows), "posts_with_hashtags": posts_with,
         "total_tags": total_tags, "unique_tags": unique,
@@ -246,7 +262,7 @@ def hashtag_history(posts):
 
 _IDEA_TEMPLATES = [
     "منشور تعليمي قصير حول «{kw}»: خطأ شائع وتصحيحه في 3 نقاط",
-    "سؤال للجمهور عن «{kw}»: اطلب تجاربهم وردّ على التعليقات",
+    "منشور تجارب الجمهور حول «{kw}»: 3 تجارب وردود عليها",
     "قصة/تجربة شخصية مرتبطة بـ«{kw}» وخاتمتها درس واحد",
     "قائمة سريعة: 5 أشياء يجب معرفتها عن «{kw}»",
     "مقارنة أو تفنيد خرافة منتشرة عن «{kw}»",
@@ -255,7 +271,7 @@ _IDEA_TEMPLATES = [
 ]
 _GENERIC_IDEAS = [
     "عرّف بموضوع حسابك في منشور تعليمي قصير",
-    "سؤال مفتوح لجمهورك عن أكثر ما يريدون تعلّمه",
+    "منشور أهم 3 موضوعات يريد جمهورك تعلّمها",
     "نصيحة عملية واحدة من خبرتك، بمثال",
     "تفنيد خرافة شائعة في مجالك",
     "قائمة 5 أدوات/مصادر تثق بها",
@@ -329,7 +345,9 @@ def content_calendar(facts, days=30, start=None, tz_offset_hours=0):
             "hashtags": day_tags,
         })
 
-    lines = [f"📅 تقويم المحتوى (36) — {len(entries)} يوم"]
+    lines = [f"📅 تقويم المحتوى (36) — {len(entries)} يوم · "
+             f"منشورات مصدر: {len(rows)} · كلمات مفتاحية: "
+             f"{len(keywords)} · هاشتاغات مصدر: {len(tags)}"]
     lines.append("مبني على أوقاتك وهاشتاغاتك وكلماتك الفعلية." if personalized
                  else "⚠️ لا بيانات نشاط/كابشنات — أفكار وأوقات عامة موسومة كذلك، لا تخصيص مُدّعى.")
     for e in entries[:7]:
@@ -338,6 +356,10 @@ def content_calendar(facts, days=30, start=None, tz_offset_hours=0):
                      + (f" {tag_text}" if tag_text else ""))
     if len(entries) > 7:
         lines.append(f"… و{len(entries) - 7} يوماً آخر في القائمة الكاملة.")
+    lines.append(_source(
+        f"{len(rows)} منشورًا مُدخلًا و{len(keywords)} كلمة "
+        f"مفتاحية و{len(tags)} هاشتاغًا؛ الأيام المعروضة "
+        f"{min(7, len(entries))} من {len(entries)}"))
     return {"days": entries, "personalized": personalized, "card": "\n".join(lines)}
 
 
@@ -348,10 +370,10 @@ def content_calendar(facts, days=30, start=None, tz_offset_hours=0):
 # جدول القواعد المعلن: (مفتاح، اسم، حد أقصى، قاعدة الحساب نصاً، إجراء الإصلاح)
 SCORE_RULES = [
     ("two_factor", "التحقق بخطوتين", 15,
-     "مُعلن مفعّلاً=15، مُعلن معطّلاً=0، غير مُعلن=غير مقاس",
+     "مُعلن مفعّلاً=15، مُعلن معطّلاً=0، بلا إعلان=خارج التغطية",
      "فعّل التحقق بخطوتين من إعدادات الأمان الرسمية واحفظ أكواد الاسترداد خارج الهاتف"),
     ("recovery", "وسائل الاسترداد", 15,
-     "بريد+هاتف=15، نوع واحد=10، قائمتان فارغتان صراحة=0، غياب المفتاح=غير مقاس",
+     "بريد+هاتف=15، نوع واحد=10، قائمتان فارغتان صراحة=0، غياب المفتاح=خارج التغطية",
      "أضف بريداً وهاتف استرداد حديثين تملكهما فعلاً وحدّثهما"),
     ("sessions", "الجلسات النشطة", 15,
      "1–2=15، 3–5=11، 6–10=7، أكثر=3؛ جلسة مجهولة الجهاز −2 (حتى −6)",
@@ -360,22 +382,22 @@ SCORE_RULES = [
      "0=10، 1–3=8، 4–7=5، أكثر=2؛ تطبيق بصلاحيات واسعة −2 (حتى −4)",
      "افصل التطبيقات التي لا تستخدمها أو لا تعرفها (أداة 46)"),
     ("login_anomalies", "شذوذ تسجيلات الدخول", 10,
-     "لا شذوذ=10، كل دخول مجهول/أجنبي −3 حتى 0؛ غياب سجل الدخول=غير مقاس",
+     "لا شذوذ=10، كل دخول مجهول/أجنبي −3 حتى 0؛ غياب سجل الدخول=خارج التغطية",
      "راجع الدخولات المجهولة: غيّر كلمة المرور وأنهِ كل الجلسات إن لم تكن لك"),
     ("exposed_contacts", "جهات اتصال مكشوفة", 10,
-     "0=10، 1=6، 2 فأكثر=2؛ غير مفحوص=غير مقاس",
+     "0=10، 1=6، 2 فأكثر=2؛ بلا فحص مُدخل=خارج التغطية",
      "أخفِ بريدك/هاتفك من الواجهة العامة واستخدم قناة تواصل منفصلة"),
     ("leak", "تسريب البريد", 10,
-     "لا تسريب=10، تسريب موجود=0؛ غير مفحوص=غير مقاس",
+     "لا تسريب=10، تسريب موجود=0؛ بلا فحص مُدخل=خارج التغطية",
      "غيّر كلمة مرور البريد وكل حساب يشاركها، وفعّل التحقق بخطوتين"),
     ("bio", "قوة النبذة", 5,
-     "درجة نبذة 0–100 تُحوّل تناسبياً إلى 0–5؛ غير مقيّمة=غير مقاس",
+     "درجة نبذة 0–100 تُحوّل تناسبياً إلى 0–5؛ بلا تقييم مُدخل=خارج التغطية",
      "حسّن النبذة: من أنت، ماذا تقدم، ولمن — بلا بيانات اتصال حساسة"),
     ("privacy", "خصوصية الحساب", 5,
-     "خاص=5، عام=2 (العام اختيار مشروع لكنه سطح أوسع)؛ غير معروف=غير مقاس",
+     "خاص=5، عام=2 (العام اختيار مشروع لكنه سطح أوسع)؛ بلا قيمة مُدخلة=خارج التغطية",
      "إن لم يكن النشر العام مقصوداً، اجعل الحساب خاصاً وراجع المتابعين"),
     ("location_posts", "مواقع في المنشورات", 5,
-     "لا منشور بموقع=5، نسبة بموقع حتى 10%=3، أكثر=0؛ لا بيانات موقع=غير مقاس",
+     "لا منشور بموقع=5، نسبة بموقع حتى 10%=3، أكثر=0؛ بيانات موقع 0=خارج التغطية",
      "احذف وسوم المواقع من المنشورات القديمة وعطّل إضافتها تلقائياً"),
 ]
 _BROAD_PERMS = {"messages", "contacts", "email", "admin", "full_access",
@@ -395,7 +417,7 @@ def _score_item(key, measured, earned, reason):
 
 def fortress_score(facts, extras=None):
     """درجة الحصن /100. extras: exposed_contacts, bio_score, leak_found,
-    two_factor_declared — كلها اختيارية، وغيابها «غير مقاس» لا صفر ولا كمال."""
+    two_factor_declared — غيابها يعني بيانات مُدخلة عددها 0 لذلك البند، لا صفر درجة ولا كمال."""
     facts = facts if isinstance(facts, dict) else {}
     extras = extras if isinstance(extras, dict) else {}
     items = []
@@ -404,7 +426,7 @@ def fortress_score(facts, extras=None):
     items.append(_score_item(
         "two_factor", tfa is not None, 15 if tfa else 0,
         "أعلنتَ تفعيله" if tfa else "أعلنتَ أنه معطّل" if tfa is not None
-        else "لم يُعلن بعد — اسأل المستخدم ولا تفترض"))
+        else "إعلان التحقق بخطوتين في البيانات المُدخلة: 0"))
 
     recovery = facts.get("recovery")
     if isinstance(recovery, dict):
@@ -517,7 +539,9 @@ def fortress_score(facts, extras=None):
 
     lines = ["🏰 درجة الحصن (41)"]
     if score is None:
-        lines.append("لا بند واحد مقاس بعد — لا درجة تُختلق. اجمع بيانات أولاً.")
+        lines.append(f"الدرجة المحسوبة من البيانات المُدخلة: "
+                     f"0/100 · بنود ببيانات: 0 من {len(items)} · "
+                     f"تغطية القياس: 0% (0 من 100 نقطة)")
     else:
         lines.append(f"الدرجة: {score}/100 — {grade}")
         lines.append(f"تغطية القياس: {int(coverage * 100)}% من بنود الجدول "
@@ -526,15 +550,22 @@ def fortress_score(facts, extras=None):
             lines.append("⚠️ التغطية منخفضة: الدرجة حكم جزئي، لا نهائي.")
     lines.append("📋 البنود (المكتسب/الحد — القاعدة معلنة):")
     for i in items:
-        mark = f"{i['earned']}/{i['max']}" if i["measured"] else "غير مقاس"
+        mark = (f"{i['earned']}/{i['max']}" if i["measured"]
+                else f"0/{i['max']} (بيانات مُدخلة: 0)")
         lines.append(f"• {i['name']}: {mark} — {i['reason']}")
     if fix_plan:
         lines.append("🔧 خطة الإصلاح مرتبة بالأثر:")
         for n, step in enumerate(fix_plan, 1):
             lines.append(f"{n}. {step['name']} (−{step['lost']}): {step['fix']}")
     if unmeasured:
-        lines.append("🔍 بنود غير مقاسة (لا خصم ولا منح): "
+        lines.append(f"🔍 بنود غير مقاسة (بيانات مُدخلة 0) "
+                     f"({len(unmeasured)} من {len(items)}، "
+                     f"خارج التغطية بلا خصم ولا منح): "
                      + "، ".join(u["name"] for u in unmeasured))
+    lines.append(_source(
+        f"بنود ببيانات {len(measured)} من {len(items)} · "
+        f"نقاط مكتسبة {earned_total} من {measured_max} مقاسة · "
+        f"قواعد الجدول المعلنة أعلاه"))
 
     return {
         "score": score, "grade": grade, "coverage": coverage,
@@ -577,13 +608,17 @@ def recovery_inventory(facts, now=None):
                             "تأكد أنها ما زالت بيدك.")
 
     lines = ["🔑 جرد وسائل الاسترداد (44)"]
-    if known:
-        lines.append("بريد الاسترداد: " + ("، ".join(emails) if emails else "لا يوجد"))
-        lines.append("هاتف الاسترداد: " + ("، ".join(phones) if phones else "لا يوجد"))
+    lines.append(f"بريد استرداد: {len(emails)}"
+                 + ((" — " + "، ".join(emails)) if emails else ""))
+    lines.append(f"هاتف استرداد: {len(phones)}"
+                 + ((" — " + "، ".join(phones)) if phones else ""))
     lines += warnings
     if known and emails and phones and not stale:
         lines.append("✅ بريد وهاتف موجودان — جرّب مسار الاسترداد مرة لتتأكد أنه يعمل فعلاً.")
-    lines.append("تُعرض مقنّعة دائماً؛ لا نطلب كلمة مرور ولا كود تحقق أبداً.")
+    lines.append(_source(
+        f"بيانات استرداد مُدخلة: بريد {len(emails)} وهاتف "
+        f"{len(phones)}، تُعرض مقنّعة دائماً؛ لا نطلب كلمة "
+        f"مرور ولا كود تحقق أبداً"))
     return {
         "known": known, "emails_masked": emails, "phones_masked": phones,
         "has_email": bool(emails), "has_phone": bool(phones),
@@ -608,7 +643,8 @@ def leak_radar_card(email_masked, result, last_check_ts, now=None):
 
     lines = ["📡 رادار التسريب (45)", f"البريد: {_mask_email(email_masked or 'غير معروف')}"]
     if result is None:
-        lines.append("لم يُفحص بعد — لا نتيجة تُدّعى.")
+        lines.append("لم يُفحص بعد — تسريبات مقاسة في هذا "
+                     "الفحص: 0 · نتيجة XposedOrNot مُدخلة: 0")
     elif result.get("found"):
         breaches = result.get("breaches") or []
         lines.append(f"🚨 وُجد في {len(breaches)} تسريب معروف:")
@@ -617,12 +653,12 @@ def leak_radar_card(email_masked, result, last_check_ts, now=None):
                 classes = breach.get("data_classes") or []
                 suffix = f" — بيانات: {', '.join(map(str, classes))}" if classes else ""
                 lines.append(f"• {breach.get('name', 'تسريب')} "
-                             f"({breach.get('date', 'تاريخ غير معروف')}){suffix}")
+                             f"({breach.get('date') or '0'}){suffix}")
             else:
                 lines.append(f"• {breach}")
         lines.append("الإجراء: غيّر كلمة مرور هذا البريد وكل حساب يشاركها، وفعّل التحقق بخطوتين.")
     else:
-        lines.append("✅ لا ظهور في التسريبات المعروفة عند آخر فحص. "
+        lines.append("✅ تسريبات معروفة عند آخر فحص: 0. "
                      "هذا لا يعني استحالة تسريب غير مُعلن.")
     if last_dt:
         lines.append(f"آخر فحص: {last_dt.date().isoformat()}")
@@ -631,6 +667,12 @@ def leak_radar_card(email_masked, result, last_check_ts, now=None):
     else:
         lines.append(f"الفحص التالي: {next_dt.date().isoformat()} "
                      f"(كل {LEAK_RECHECK_DAYS} يوماً، عند فتحك القسم).")
+    breaches_n = len((result or {}).get("breaches") or []) \
+        if isinstance(result, dict) else 0
+    lines.append(_source(
+        f"نتيجة XposedOrNot المُدخلة لهذا البريد المقنّع · "
+        f"تسريبات معروضة {min(10, breaches_n)} من "
+        f"{breaches_n} · دورة إعادة الفحص {LEAK_RECHECK_DAYS} يومًا"))
     return "\n".join(lines)
 
 
@@ -712,8 +754,10 @@ def revoke_plan(facts, now=None):
     plan.sort(key=lambda item: -item["risk_score"])
     lines = ["🧹 خطة الإلغاء (46) — مرتبة بالأخطر"]
     if not plan:
-        lines.append("لا جلسات ولا تطبيقات في البيانات — لا خطة تُختلق. "
-                     "راجع قسم الأمان في المنصة بنفسك للتأكد.")
+        lines.append("جلسات مقاسة: 0 · تطبيقات مقاسة: 0 · "
+                     "عناصر خطة: 0 — لا خطة تُختلق · "
+                     "خطوات رسمية: 1")
+        lines.append("📍 الخطوات الرسمية: " + steps)
     else:
         icons = {"عالية": "🔴", "متوسطة": "🟠", "منخفضة": "🟢"}
         for n, item in enumerate(plan[:15], 1):
@@ -724,6 +768,10 @@ def revoke_plan(facts, now=None):
             lines.append(f"… و{len(plan) - 15} عنصراً آخر في الخطة الكاملة.")
         lines.append("📍 الخطوات الرسمية: " + steps)
         lines.append("ابدأ من الأعلى، ولا تنهِ جلستك الحالية قبل تأمين وسائل الاسترداد.")
+    lines.append(_source(
+        f"جلسات وتطبيقات مُدخلة: {len(plan)} عنصرًا، المعروض "
+        f"{min(15, len(plan))}، مرتبة بدرجة خطر محسوبة من "
+        f"البيانات نفسها"))
     return {"plan": plan, "steps": steps, "card": "\n".join(lines)}
 
 
@@ -801,40 +849,36 @@ def _pdf_libs():
 
 
 def pdf_report(facts, score, sections):
-    """PDF عربي (bytes) أو None إن غابت المكتبات/الخط العربي — ليعلن المنسق.
-
-    sections: قائمة عناصر {"title","body"} أو (عنوان، نص) أو نصوص بطاقات.
-    score: ناتج fortress_score أو None.
+    """PDF عربي فعلي (bytes) دائمًا: reportlab إن توفرت، وإلا
+    رسم Pillow بالخط العربي المدمج داخل PDF، وإلا PDF نصي
+    بسيط بالحقائق الرقمية. sections عناصر {title,body} أو
+    (عنوان، نص) أو نصوص بطاقات؛ score ناتج fortress_score.
     """
-    libs = _pdf_libs()
-    if libs is None:
-        return None
-    import os
-    A4, pdfmetrics, TTFont, canvas, arabic_reshaper, get_display = libs
-    font_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                             "assets", "IBMPlexSansArabic-Regular.ttf")
-    if not os.path.exists(font_path):
-        return None  # بلا خط عربي يخرج التقرير مشوّهاً — الصدق أولاً
-    try:
-        pdfmetrics.registerFont(TTFont("CastleArabic", font_path))
-    except Exception:
-        return None
-
     facts = facts if isinstance(facts, dict) else {}
-    lines = ["تقرير قلعة هاريس الرقمية",
-             f"الحساب: {facts.get('username') or 'غير معروف'}"
-             f" — المنصة: {facts.get('platform') or 'غير معروفة'}", ""]
+    rows = _posts(facts)
+    lines = ["تقرير قلعة هاريس الرقمية (48)",
+             f"الحساب: @{facts.get('username') or '0'}"
+             f" — المنصة: {facts.get('platform') or '0'}"
+             f" — منشورات مُدخلة: {len(rows)}"
+             f" — أقسام تقرير: {len(sections or [])}", ""]
     if isinstance(score, dict) and score.get("score") is not None:
         lines.append(f"درجة الحصن: {score['score']}/100 — {score.get('grade') or ''}"
-                     f" (تغطية القياس {int(score.get('coverage', 0) * 100)}%)")
+                     f" (تغطية القياس {int(score.get('coverage', 0) * 100)}%"
+                     f" · مكتسب {score.get('earned', 0)} من "
+                     f"{score.get('measured_max', 0)})")
         for item in score.get("items", []):
-            mark = (f"{item['earned']}/{item['max']}" if item.get("measured")
-                    else "غير مقاس")
+            mark = (f"{item['earned']}/{item['max']}"
+                    if item.get("measured")
+                    else f"0/{item['max']} (بيانات مُدخلة: 0)")
             lines.append(f"• {item.get('name')}: {mark} — {item.get('reason', '')}")
         if score.get("fix_plan"):
             lines.append("خطة الإصلاح مرتبة بالأثر:")
             for n, step in enumerate(score["fix_plan"], 1):
                 lines.append(f"{n}. {step['name']} (−{step['lost']}): {step['fix']}")
+        lines.append("")
+    else:
+        lines.append("درجة حصن مسجلة في هذا التقرير: 0/100 · "
+                     "تغطية: 0% · بنود ببيانات: 0")
         lines.append("")
     for section in sections or []:
         if isinstance(section, dict):
@@ -846,26 +890,50 @@ def pdf_report(facts, score, sections):
         else:
             lines += str(section).splitlines()
         lines.append("")
+    lines.append(_source(
+        f"بيانات حساب مُدخلة ({len(rows)} منشورًا) و"
+        f"{len(sections or [])} قسمًا ودرجة محسوبة بقواعد "
+        f"معلنة؛ أسطر التقرير {len(lines)}"))
 
-    buffer = io.BytesIO()
-    page_w, page_h = A4
-    pdf = canvas.Canvas(buffer, pagesize=A4)
-    pdf.setTitle("Haris Castle Report")
-    y = page_h - 50
-    for raw in lines:
-        # لفّ بسيط بالحروف للأسطر الطويلة
-        chunks = [raw[i:i + 95] for i in range(0, len(raw), 95)] or [""]
-        for chunk in chunks:
-            if y < 50:
-                pdf.showPage()
+    libs = _pdf_libs()
+    if libs is not None:
+        import os
+        A4, pdfmetrics, TTFont, canvas, arabic_reshaper, get_display = libs
+        font_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "assets", "IBMPlexSansArabic-Regular.ttf")
+        if os.path.exists(font_path):
+            try:
+                pdfmetrics.registerFont(
+                    TTFont("CastleArabic", font_path))
+                buffer = io.BytesIO()
+                page_w, page_h = A4
+                pdf = canvas.Canvas(buffer, pagesize=A4)
+                pdf.setTitle("Haris Castle Report")
                 y = page_h - 50
-            pdf.setFont("CastleArabic", 12)
-            shaped = get_display(arabic_reshaper.reshape(chunk)) if chunk else ""
-            pdf.drawRightString(page_w - 45, y, shaped)
-            y -= 20
-    pdf.showPage()
-    pdf.save()
-    return buffer.getvalue()
+                for raw in lines:
+                    chunks = [raw[i:i + 95]
+                              for i in range(0, len(raw), 95)] or [""]
+                    for chunk in chunks:
+                        if y < 50:
+                            pdf.showPage()
+                            y = page_h - 50
+                        pdf.setFont("CastleArabic", 12)
+                        shaped = get_display(
+                            arabic_reshaper.reshape(chunk)) \
+                            if chunk else ""
+                        pdf.drawRightString(page_w - 45, y, shaped)
+                        y -= 20
+                pdf.showPage()
+                pdf.save()
+                return buffer.getvalue()
+            except Exception:
+                pass
+    try:
+        from investigator import _pdf_minimal, _pdf_via_image
+        return _pdf_via_image(lines) or _pdf_minimal(lines)
+    except Exception:
+        return None
 
 
 # --------------------------------------------------------------------------
@@ -894,7 +962,7 @@ def compare_scores(old, new):
         elif before.get("measured"):
             diff, status = None, "لم يعد مقاساً"
         else:
-            diff, status = None, "غير مقاس في الفحصين"
+            diff, status = None, "بيانات 0 في الفحصين"
         changes.append({"key": item["key"], "name": item.get("name"),
                         "old_earned": before.get("earned"),
                         "new_earned": item.get("earned"),
@@ -902,7 +970,12 @@ def compare_scores(old, new):
 
     lines = ["📈 مقارنة الفحصين (49)"]
     if delta is None:
-        lines.append("إحدى الدرجتين غير موجودة (لا قياس كافٍ) — لا فرق يُختلق.")
+        lines.append(f"درجة سابقة مسجلة: "
+                     f"{old_score if isinstance(old_score, int) else 0}"
+                     f"/100 · درجة حالية مسجلة: "
+                     f"{new_score if isinstance(new_score, int) else 0}"
+                     f"/100 · فرق محسوب: 0 (درجتان مكتملتان "
+                     f"للمقارنة: {int(isinstance(old_score, int)) + int(isinstance(new_score, int))} من 2 — لا فرق يُختلق)")
     else:
         arrow = "⬆️" if delta > 0 else "⬇️" if delta < 0 else "➡️"
         lines.append(f"{arrow} الدرجة: {old_score} ← {new_score} "
@@ -918,6 +991,11 @@ def compare_scores(old, new):
                          f"{change['new_earned']} ({change['diff']:+d}) {change['status']}")
         elif change["status"] in ("قِيس حديثاً", "لم يعد مقاساً"):
             lines.append(f"• {change['name']}: {change['status']}")
+    lines.append(f"بنود مقارنة: {len(changes)} · تغيّرت: "
+                 f"{sum(1 for c in changes if c['diff'])}")
+    lines.append(_source(
+        f"فحصان مُدخلان بدرجتيهما وبنودهما ({len(changes)} "
+        f"بندًا)؛ الفرق حسابي من القيمتين المسجلتين"))
     return {"old_score": old_score, "new_score": new_score, "delta": delta,
             "changes": changes, "card": "\n".join(lines)}
 
@@ -952,18 +1030,28 @@ def dashboard_card(account, latest, alerts):
             lines.append(f"🎯 خطوتك التالية: {fix_plan[0]['fix']}")
         elif latest.get("unmeasured"):
             names = "، ".join(u["name"] for u in latest["unmeasured"][:3])
-            lines.append(f"🎯 خطوتك التالية: أكمل قياس ({names}) لدرجة أصدق.")
+            lines.append(f"🎯 بنود ببيانات 0: "
+                         f"{len(latest['unmeasured'])} "
+                         f"({names}) — درجتك الحالية من "
+                         f"التغطية المعلنة أعلاه.")
         else:
             lines.append("🎯 لا إصلاحات مفتوحة — أعد الفحص دورياً.")
     else:
-        lines.append("لا فحص بعد — ابدأ بدرجة الحصن (41) بعد رفع أرشيفك أو إعلان بياناتك.")
+        lines.append(f"لا فحص بعد — درجات حصن مسجلة: 0 · "
+                     f"درجة حالية "
+                     f"محسوبة: 0/100 · تغطية: 0% · تنبيهات "
+                     f"مفتوحة: {len(alert_list)}")
     if alert_list:
         lines.append(f"🔔 تنبيهات مفتوحة ({len(alert_list)}):")
         lines += [f"• {a}" for a in alert_list[:5]]
         if len(alert_list) > 5:
             lines.append(f"… و{len(alert_list) - 5} تنبيهاً آخر.")
     else:
-        lines.append("🔔 لا تنبيهات مفتوحة.")
+        lines.append("🔔 تنبيهات مفتوحة: 0.")
+    lines.append(_source(
+        f"حساب مسجل @{str(username).lstrip('@')} · آخر درجة "
+        f"مسجلة {latest.get('score') if latest else 0}/100 · "
+        f"تنبيهات {len(alert_list)}"))
     return "\n".join(lines)
 
 

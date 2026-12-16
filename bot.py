@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.107"
+BOT_VERSION = "v12.108"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -2368,10 +2368,10 @@ CATALOG_NOTE = (
     "إيقاف DOWNLOAD_ENABLED. لا حسابات خاصة ولا تسجيل دخول ولا "
     "كوكيز ولا كلمات مرور أبدًا — ما تطلبه المنصة خلف جدار الدخول "
     "يُعلن بصدق ولا يُجلب. "
-    "(105) قلعة هاريس الرقمية /castle (50 أداة إنستغرام/فيسبوك "
-    "للمالك المصرح فقط): بالرابط فقط — رابط الحساب أو @name وزر "
-    "«هذا حسابي» يفتح الخمسين كلها (قياس عام + أسئلة أزرار + "
-    "حساب محلي)، والأرشيف الرسمي تعميق اختياري لا شرط، أرشيف "
+    "(105) القلعة الأولى «هاريس الرقمية» /castle — 50 من المئة "
+    "(إنستغرام/فيسبوك، للمالك المصرح): بالرابط فقط، قياس عام "
+    "غني (بصمة منصات وأسماء مشابهة وتسريب وروابط بايو) في كل "
+    "بطاقة، والملف إثراء اختياري لا شرط، أرشيف "
     "ميتا محلل في الذاكرة ويُحذف فورًا (خط زمني، دخول شاذ، "
     "أجهزة، جلسات، تطبيقات، معلنون، اهتمامات، فروق متابعين)، "
     "خصوصية وموقع (GPS منزوع، تعليقات قديمة، نطاقات مشاركة)، "
@@ -2381,17 +2381,17 @@ CATALOG_NOTE = (
     "PDF، مقارنة، لوحة حسابي). مفتاح إيقاف CASTLE_ENABLED. "
     "لا كلمة مرور ولا كوكيز ولا كود تحقق أبدًا، والأدوات "
     "الأدوات لحساب صاحبها المسجل وحده. "
-    "(106) قلعة حماية البيانات /castle2 (50 أداة حماية بيانات "
-    "فقط، قلعة ثانية منفصلة عن /castle): ⚪ شبح أبيض 25 "
+    "(106) القلعة الثانية «حماية البيانات» /castle2 — 50 من "
+    "المئة (حماية بيانات فقط، منفصلة عن /castle): ⚪ شبح أبيض 25 "
     "وقائي/خصوصية + 🔴 شبح أحمر 25 تدقيق عميق/تهديدات/طوارئ "
     "للمالك فقط، بالرابط فقط: رابط الحساب أو @name وزر «هذا "
-    "حسابي» يفتح الخمسين كلها (أبيض وأحمر) بقياس عام وأسئلة "
-    "أزرار وحساب محلي، وأرشيف ميتا الرسمي تعميق اختياري "
+    "حسابي» يفتح الخمسين كلها، وزرّا جناحين منفصلين أبيض/أحمر "
+    "كلٌّ 25 كاملة بقياس غني وملخص تنفيذي، والملف إثراء اختياري "
     "(يُحلَّل ويُحذف الخام ويُحفظ ملخص مقنّع فقط) لا شرط — "
     "لا لقطات ولا ملفات متفرقة ولا كلمة "
     "مرور/كوكيز/كود تحقق أبدًا. مفتاح إيقاف CASTLE2_ENABLED. "
-    "وفي كل قلعة زر «⚔️ الفحص الشامل — الخمسون كلها»: "
-    "رابط واحد يشغّل الخمسين متتابعة بلا أسئلة، والرابط "
+    "وفي كل قلعة زر «⚔️ الفحص الشامل — الخمسون»: رابط واحد "
+    "يشغّل خمسين تلك القلعة من المئة متتابعة، والرابط "
     "أو الملف في أي حالة يُقبل ولا يُرفض أبدًا. "
     "(107) محقق المخالفات /investigate (10 أدوات بالرابط "
     "فقط لفحص حساب إنستغرام/فيسبوك مخالف): كاشف انتحال "
@@ -4840,7 +4840,7 @@ _CASTLE_PROMPTS = {
         "(XposedOrNot). البريد يُفحص ولا يُخزَّن خامًا أبدًا.",
 }
 _CASTLE_ARCHIVE_GUIDE = (
-    "🗂️ تعميق اختياري — الأدوات تعمل بالرابط بدونه. إن أردت "
+    "🗂️ إثراء اختياري بالملف — الأدوات تعمل بالرابط بدونه. إن أردت "
     "أرقامًا عميقة أرسل ملف أرشيفك الرسمي كمستند: ZIP «تنزيل معلوماتك» من "
     "إنستغرام/فيسبوك، أو ملفات JSON مختارة منه إن كان أكبر من "
     "20MB (حدّ تيليجرام لتنزيل ملفات البوتات).\n"
@@ -4912,6 +4912,7 @@ def _castle_platform_ar(platform):
             "facebook": "فيسبوك"}.get(platform, platform or "ميتا")
 
 
+
 def castle_home(chat_id, user_id):
     unavailable = _castle_unavailable()
     if unavailable:
@@ -4919,30 +4920,29 @@ def castle_home(chat_id, user_id):
         return
     STATE.pop(chat_id, None)
     accounts = castle_accounts(user_id)
-    lines = ["🏰 قلعة هاريس الرقمية — 50 أداة لإنستغرام وفيسبوك، "
-             "لحسابك أنت فقط. بالرابط فقط: رابط حسابك أو @name "
-             "وزر «✅ هذا حسابي» يفتح الخمسين كلها."]
     if accounts:
-        lines.append("حساباتك المسجلة:")
-        for acc in accounts:
-            lines.append(
-                f"• {_castle_platform_ar(acc['platform'])}: "
-                f"@{acc['username']} (إثبات: {acc['proof_method']})")
+        acc = accounts[0]
+        lines = [f"🏰 القلعة الأولى «هاريس الرقمية» — 50 من "
+                 f"المئة · حسابك: @{acc['username']}",
+                 "القلعة الثانية «حماية البيانات» خمسونها الأخرى "
+                 "(أبيض 25 + أحمر 25) — زر الانتقال أسفل."]
+        rows = [[("⚔️ الفحص الشامل — الخمسون", "castle:full")],
+                [("🏰 مجموعات الأدوات", "castle:groups")],
+                [("📊 لوحة حسابي", "castle:tool:50")],
+                [("🏰 القلعة الثانية: حماية البيانات (50)",
+                  "castle2:home")],
+                [("تغيير الحساب", "castle:register")]]
     else:
-        lines.append(
-            "لم تسجّل حسابك بعد. الصق رابط حسابك أو @name "
-            "واضغط «✅ هذا حسابي» فتعمل الخمسون كلها فورًا — "
-            "الأرشيف تعميق اختياري فقط، ليس شرطًا.")
-    lines.append("اختر مجموعة، أو سجّل حسابك بالرابط:")
-    rows = [[("⚔️ الفحص الشامل — الخمسون كلها", "castle:full")],
-            [("🔐 تسجيل حسابي بالرابط", "castle:register")],
-            [("🗂️ تعميق النتيجة بأرشيفي (اختياري)",
-              "castle:archive")]]
-    for i, name in enumerate(_CASTLE_GROUPS):
-        rows.append([(name, f"castle:group:{i}")])
-    rows.append([("📊 لوحة حسابي (50)", "castle:tool:50")])
-    send(chat_id, "\n".join(lines), _castle_kb(rows))
-
+        lines = ["🏰 القلعة الأولى «هاريس الرقمية» — 50 من المئة "
+                 "بالرابط فقط.",
+                 "القلعة الثانية «حماية البيانات» خمسونها الأخرى "
+                 "(أبيض 25 + أحمر 25)."]
+        rows = [[("⚔️ الفحص الشامل — الخمسون", "castle:full")],
+                [("🏰 مجموعات الأدوات", "castle:groups")],
+                [("📊 لوحة حسابي", "castle:tool:50")],
+                [("🏰 القلعة الثانية: حماية البيانات (50)",
+                  "castle2:home")]]
+    send(chat_id, chr(10).join(lines), _castle_kb(rows))
 
 def _castle_group_card(chat_id, user_id, idx):
     if idx < 0 or idx >= len(_CASTLE_GROUPS):
@@ -5069,26 +5069,350 @@ _CASTLE_LINK_PLAN = {
 }
 
 
+# ---------------------------------------------------------------- measured public
+# v12.108: ONE rich measured snapshot per account (cached 15 min),
+# reused by every castle/investigator card: full /social collect
+# (identity, contacts masked, XposedOrNot, handle leaks, bio links
+# graded by /link rules, name fingerprint across platforms, similar
+# names), oEmbed probe with HTTP status as a measured value, avatar
+# bytes measured when the platform publishes a thumbnail, and a
+# numeric username analysis. Every card prints measured values.
+_MEASURED_CACHE = {}
+_MEASURED_TTL = 900
+
+
+def _username_analysis(username):
+    u = (username or "").lower()
+    digits = sum(c.isdigit() for c in u)
+    letters = sum(c.isalpha() for c in u)
+    dots = u.count(".")
+    underscores = u.count("_")
+    runs = [len(r) for r in re.findall(r"(.)\1+", u)]
+    official = [w for w in ("official", "support", "admin",
+                            "verify", "meta", "instagram",
+                            "facebook", "help", "security")
+                if w in u]
+    pool = (26 if letters else 0) + (10 if digits else 0) + \
+        (2 if dots or underscores else 0)
+    import math as _math
+    entropy = round(len(u) * _math.log2(pool), 1) if pool else 0
+    return {"length": len(u), "letters": letters,
+            "digits": digits, "dots": dots,
+            "underscores": underscores,
+            "digit_ratio": round(digits / len(u), 2) if u else 0,
+            "max_repeat": max(runs) if runs else 1,
+            "official_words": official, "entropy_bits": entropy,
+            "starts_digit": bool(u[:1].isdigit()),
+            "ends_digit": bool(u[-1:].isdigit())}
+
+
+def _oembed_probe(platform, url):
+    """(http_status, author, thumbnail_url) — status itself is a
+    measured value printed on cards when the platform blocks."""
+    base = _SOCIAL_OEMBED_URLS.get(platform)
+    if not base:
+        return None, "", ""
+    try:
+        status, body = _social_fetch(
+            base + urllib.parse.quote(url, safe=""))
+    except Exception:
+        return 0, "", ""
+    data = _social_json(body) or {}
+    return status, str(data.get("author_name") or
+                       data.get("title") or ""), \
+        str(data.get("thumbnail_url") or "")
+
+
+def _avatar_measure(thumb_url):
+    if not thumb_url.startswith("http"):
+        return {}
+    try:
+        req = urllib.request.Request(
+            thumb_url, headers={"User-Agent": _BROWSER_UA})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = resp.read(2 * 1024 * 1024)
+    except Exception:
+        return {}
+    if not data:
+        return {}
+    out = {"url": thumb_url, "bytes": len(data),
+           "sha256": hashlib.sha256(data).hexdigest()}
+    if _cm is not None:
+        try:
+            rep = _cm.profile_photo_check(data)
+            out.update({"width": rep.get("width"),
+                        "height": rep.get("height"),
+                        "sharpness": rep.get("sharpness"),
+                        "brightness": rep.get("brightness"),
+                        "score": rep.get("score")})
+        except Exception:
+            pass
+    return out
+
+
+def _measured_public(platform, username):
+    """Rich measured snapshot; never raises, never invents."""
+    username = (username or "").strip().lstrip("@").lower()
+    key = (platform, username)
+    hit = _MEASURED_CACHE.get(key)
+    if hit and time.time() - hit[0] < _MEASURED_TTL:
+        return hit[1]
+    url = social_profile_url(platform, username)
+    base = {"state": "unknown", "name": "", "bio": "",
+            "texts": [], "captions": [], "profile": {},
+            "contacts": {"emails": [], "masked": [],
+                         "phone": False},
+            "email_masked": "", "xon": None,
+            "leaks": {"typed": 0, "plain": 0},
+            "bio_links": [], "fingerprint": {},
+            "similar": [], "http_status": None,
+            "source": "قياس عام مباشر", "avatar": {},
+            "username_analysis": _username_analysis(username),
+            "url": url, "platform": platform,
+            "username": username}
+    parsed = social_parse(url)
+    if parsed:
+        # parallel legs: identity / fingerprint / similar / leaks
+        # run together so one scan is one wait, not four.
+        try:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=4) as ex:
+                f_id = ex.submit(social_identity, parsed)
+                f_fp = ex.submit(social_fingerprint, parsed) \
+                    if len(username) >= 3 and \
+                    not username.isdigit() else None
+                f_sim = ex.submit(social_similar, parsed) \
+                    if len(username) >= 3 else None
+                f_leak = ex.submit(social_leaks, username) \
+                    if parsed.get("searchable") and \
+                    len(username) >= 3 else None
+                identity0 = f_id.result()
+                contacts0 = social_contacts(
+                    identity0.get("texts") or [])
+                email0 = (contacts0["emails"][0]
+                          if contacts0["emails"] else None)
+                d = {"identity": identity0,
+                     "contacts": contacts0,
+                     "xon": social_xon_check(email0)
+                     if email0 else None,
+                     "leaks": f_leak.result() if f_leak else None,
+                     "bio_links": social_bio_links(identity0),
+                     "fingerprint": f_fp.result() if f_fp else {},
+                     "similar": f_sim.result() if f_sim else []}
+        except Exception:
+            d = None
+        if d:
+            identity = d.get("identity") or {}
+            profile = identity.get("profile") or {}
+            contacts = d.get("contacts") or {}
+            typed, plain = _social_leak_counts(d.get("leaks"))
+            base.update({
+                "state": identity.get("state") or "unknown",
+                "name": identity.get("name") or "",
+                "bio": profile.get("bio") or "",
+                "texts": identity.get("texts") or [],
+                "captions": profile.get("captions") or [],
+                "profile": profile,
+                "contacts": {"emails": [],
+                             "masked": contacts.get("masked")
+                             or [],
+                             "phone": bool(contacts.get("phone"))},
+                "email_masked": (contacts.get("masked") or
+                                 [""])[0],
+                "xon": d.get("xon"),
+                "leaks": {"typed": typed, "plain": plain},
+                "bio_links": d.get("bio_links") or [],
+                "fingerprint": d.get("fingerprint") or {},
+                "similar": d.get("similar") or [],
+                "source": "محرك فحص الحساب العام /social"})
+    status, author, thumb = _oembed_probe(platform, url)
+    base["http_status"] = status
+    if author and not base["name"]:
+        base["name"] = author
+    if status == 200 and base["state"] == "unknown":
+        base["state"] = "found"
+    if thumb:
+        base["avatar"] = _avatar_measure(thumb)
+    _MEASURED_CACHE[key] = (time.time(), base)
+    return base
+
+
+def _measured_lines(public):
+    """Compact measured-values panel shared by castle cards."""
+    p = public or {}
+    ua = p.get("username_analysis") or {}
+    fp = p.get("fingerprint") or {}
+    fp_found = sorted(k for k, v in fp.items() if v == "found")
+    fp_absent = sum(1 for v in fp.values() if v == "not_found")
+    fp_unknown = sum(1 for v in fp.values() if v == "unknown")
+    sim = p.get("similar") or []
+    sim_found = [x.get("handle") for x in sim
+                 if x.get("state") == "found"]
+    links = p.get("bio_links") or []
+    risky = [x for x in links
+             if x.get("worst") in ("high", "warn")]
+    contacts = p.get("contacts") or {}
+    xon = p.get("xon") or {}
+    leaks = p.get("leaks") or {}
+    state_ar = {"found": "ظاهر علنًا", "not_found": "غير ظاهر",
+                "unknown": "محجوب القياس"}.get(
+                    p.get("state"), "محجوب القياس")
+    lines = [
+        f"📏 مقاس: حالة الحساب {state_ar}"
+        + (f" (HTTP {p['http_status']})"
+           if p.get("http_status") is not None else "")
+        + f" · مصدر: {p.get('source') or 'قياس عام'}",
+        f"🔤 اسم المستخدم: {ua.get('length', 0)} حرفًا، "
+        f"{ua.get('digits', 0)} أرقام "
+        f"({int((ua.get('digit_ratio') or 0) * 100)}%)، "
+        f"{ua.get('dots', 0)} نقاط، "
+        f"{ua.get('underscores', 0)} شرطات، "
+        f"إنتروبيا {ua.get('entropy_bits', 0)} بت"
+        + (f"، كلمات رسمية: {', '.join(ua['official_words'])}"
+           if ua.get("official_words") else ""),
+        f"🌐 بصمة الاسم: موجود على {len(fp_found)} منصة"
+        + (f" ({', '.join(fp_found[:8])})" if fp_found else "")
+        + f"، غائب {fp_absent}، محجوب {fp_unknown} "
+        f"من أصل {len(fp)} مقاسة",
+        f"👥 أسماء مشابهة موجودة: {len(sim_found)}"
+        + (f" ({', '.join('@' + str(x) for x in sim_found[:6])})"
+           if sim_found else "")
+        + f" من {len(sim)} صيغة مقاسة",
+        f"🔗 روابط بايو مقاسة: {len(links)}، "
+        f"منها خطرة/محذّرة {len(risky)}"
+        + (": " + "، ".join(
+            f"{x.get('url', '')[:60]} [{x.get('worst')}]"
+            for x in risky[:3]) if risky else ""),
+        f"📧 جهات مكشوفة: بريد {len(contacts.get('masked') or [])}"
+        + (f" ({', '.join(contacts['masked'][:2])})"
+           if contacts.get("masked") else "")
+        + f"، هاتف {'مكشوف' if contacts.get('phone') else 'غير مكشوف'}"
+        + (f" · تسريب البريد: {xon.get('state')} "
+           f"({xon.get('count', 0)} اختراقًا)"
+           if xon else " · تسريب البريد: لا بريد عام لفحصه"),
+        f"🕳️ بصمات تسريب الاسم: مصنّفة {leaks.get('typed', 0)}، "
+        f"عامة {leaks.get('plain', 0)}",
+    ]
+    if p.get("name"):
+        lines.append(f"🏷️ الاسم الظاهر المقاس: {p['name']}")
+    if p.get("bio"):
+        lines.append(f"📝 بايو مقاس ({len(p['bio'])} حرفًا): "
+                     f"{p['bio'][:180]}")
+    counts = (p.get("profile") or {}).get("counts") or []
+    if counts:
+        lines.append("🔢 أرقام علنية: " + " · ".join(
+            f"{a}: {b}" for a, b in counts[:6]))
+    created = (p.get("profile") or {}).get("created")
+    if created:
+        lines.append(f"📅 تاريخ إنشاء منشور: {created}")
+    av = p.get("avatar") or {}
+    if av:
+        lines.append(
+            f"🖼️ صورة بروفايل مقاسة: {av.get('width')}×"
+            f"{av.get('height')}، {av.get('bytes')} بايت، "
+            f"حدة {av.get('sharpness')}، درجة {av.get('score')}/100، "
+            f"بصمة {str(av.get('sha256'))[:16]}…")
+    return lines
+
+
+def _measured_score(public):
+    """Exposure-style score from measured signals only -> (score, table)."""
+    p = public or {}
+    ua = p.get("username_analysis") or {}
+    fp = p.get("fingerprint") or {}
+    sim_found = sum(1 for x in p.get("similar") or []
+                    if x.get("state") == "found")
+    links = p.get("bio_links") or []
+    risky = sum(1 for x in links
+                if x.get("worst") in ("high", "warn"))
+    contacts = p.get("contacts") or {}
+    xon = p.get("xon") or {}
+    leaks = p.get("leaks") or {}
+    table = []
+    def add(label, pts, cap):
+        table.append((label, max(0, min(cap, pts)), cap))
+    add("ظهور الحساب علنًا",
+        10 if p.get("state") == "found" else 0, 10)
+    add("حضور الاسم عبر المنصات",
+        sum(1 for v in fp.values() if v == "found") * 2, 20)
+    add("أسماء مشابهة موجودة", sim_found * 4, 16)
+    add("روابط بايو خطرة", risky * 8, 16)
+    add("بريد مكشوف", 10 if contacts.get("masked") else 0, 10)
+    add("هاتف مكشوف", 8 if contacts.get("phone") else 0, 8)
+    add("اختراقات بريد", (xon.get("count") or 0) * 3, 12)
+    add("بصمات تسريب اسم",
+        (leaks.get("typed") or 0) * 4 + (leaks.get("plain") or 0), 8)
+    score = sum(v for _, v, _ in table)
+    return min(100, score), table
+
+
+
+def _measured_summary_card(public, account, label):
+    """Executive summary first: strongest measured findings only."""
+    p = public or {}
+    score, table = _measured_score(p)
+    fp = p.get("fingerprint") or {}
+    present = sorted(k for k, v in fp.items() if v == "found")
+    absent = sorted(k for k, v in fp.items()
+                    if v == "not_found")
+    sim = [x.get("handle") for x in p.get("similar") or []
+           if x.get("state") == "found"]
+    risky = [x for x in p.get("bio_links") or []
+             if x.get("worst") in ("high", "warn")]
+    contacts = p.get("contacts") or {}
+    xon = p.get("xon") or {}
+    leaks = p.get("leaks") or {}
+    lines = [f"🔥 ملخص تنفيذي — {label}",
+             f"👤 @{account['username']} "
+             f"({_castle_platform_ar(account['platform'])}) · "
+             f"درجة إشارات مقاسة {score}/100"]
+    lines += _measured_lines(p)
+    lines.append(
+        "🏆 أقوى الاكتشافات: "
+        + (f"حضور الاسم على {len(present)} منصة "
+           f"({', '.join(present) if present else 'لا شيء'})، "
+           f"غياب {len(absent)}"
+           f" ({', '.join(absent) if absent else 'لا شيء'})"))
+    if sim:
+        lines.append("⚠️ أسماء مشابهة موجودة قد تنتحل: "
+                     + "، ".join("@" + str(x) for x in sim))
+    if risky:
+        lines.append("🚨 روابط بايو خطرة مقاسة: " + "، ".join(
+            f"{x.get('url', '')[:70]} [{x.get('worst')}]"
+            for x in risky))
+    actions = []
+    if contacts.get("masked"):
+        actions.append("انقل البريد المكشوف "
+                       f"({', '.join(contacts['masked'][:2])}) "
+                       "إلى بريد تواصل عام منفصل")
+    if contacts.get("phone"):
+        actions.append("أخفِ رقم الهاتف المكشوف من البايو")
+    if xon.get("state") == "breached":
+        actions.append(f"غيّر كلمة مرور البريد فورًا — "
+                       f"{xon.get('count', 0)} اختراقًا مقاسًا")
+    if sim:
+        actions.append("ثبّت قناتك الرسمية في البايو وراقب "
+                       "الأسماء المشابهة أعلاه")
+    if risky:
+        actions.append("احذف روابط البايو الخطرة أعلاه أو "
+                       "استبدلها بالرسمية")
+    if leaks.get("typed"):
+        actions.append(f"فعّل التحقق بخطوتين — "
+                       f"{leaks['typed']} بصمة تسريب مصنّفة")
+    if not actions:
+        actions.append("فعّل التحقق بخطوتين وكلمة مرور فريدة "
+                       "— لا إشارة خطر مقاسة فوق العتبة")
+    lines.append("🛠️ إصلاح مبني على المقاس:")
+    lines += [f"{i}. {a}" for i, a in enumerate(actions, 1)]
+    return chr(10).join(lines)
+
+
 def _castle_public(account):
     if not account:
         return {"state": "unknown", "name": "", "bio": "",
                 "texts": []}
-    parsed = social_parse(
-        f"https://www.{account['platform']}.com/"
-        f"{account['username']}")
-    if not parsed:
-        return {"state": "unknown", "name": "", "bio": "",
-                "texts": []}
-    try:
-        identity = social_identity(parsed)
-    except Exception:
-        identity = {}
-    profile = identity.get("profile") or {}
-    return {"state": identity.get("state") or "unknown",
-            "name": identity.get("name") or "",
-            "bio": profile.get("bio") or "",
-            "texts": identity.get("texts") or []}
-
+    return _measured_public(account["platform"],
+                            account["username"])
 
 def _castle_link_answers(user_id):
     try:
@@ -5097,70 +5421,36 @@ def _castle_link_answers(user_id):
         return {}
 
 
+
 def _castle_link_score(answers, public):
-    """Declared-rule link score /100 from button answers + public
-    measurement only. Unknown answers earn half, honestly shown."""
-    total = earned = 0
-    yes_good = {"c1_2_b", "c1_41_a", "c1_41_b", "c1_42_b",
-                "c1_43_b", "c1_44_a", "c1_44_b", "c1_20_b"}
-    for key, val in (answers or {}).items():
-        if not key.startswith("c1_"):
-            continue
-        total += 10
-        if val == "unknown":
-            earned += 5
-        elif (val == "yes") == (key in yes_good):
-            earned += 10
-    if public.get("state") == "found":
-        total += 10
-        earned += 10
-    if not total:
-        return 50, "لا إجابات بعد — درجة بداية محايدة معلنة"
-    return round(earned * 100 / total), f"{earned}/{total} نقطة إجابات وقياس"
+    """Measured-signals score; answers no longer used."""
+    score, table = _measured_score(public)
+    basis = " + ".join(f"{label} {v}/{cap}"
+                       for label, v, cap in table if v)
+    return score, basis or "لا إشارات مقاسة موجبة"
 
 
 def _castle_link_card(tool_no, account, answers, public):
     name = next((n for n_, n, _k in _CASTLE_TOOLS
                  if n_ == tool_no), "أداة القلعة")
+    score, table = _measured_score(public)
     lines = [f"🏰 {tool_no}. {name}",
              f"👤 @{account['username']} — "
-             f"{_castle_platform_ar(account['platform'])} "
-             "(بالرابط فقط)"]
-    state = public.get("state")
-    if state == "found":
-        lines.append("🌐 القياس العام: الحساب ظاهر علنًا من رابطه"
-                     + (f" — الاسم الظاهر: {public['name']}"
-                        if public.get("name") else "") + ".")
-        if public.get("bio"):
-            lines.append(f"📝 البايو المقاس: {public['bio'][:200]}")
-    elif state == "not_found":
-        lines.append("🌐 القياس العام: لم يظهر الحساب علنًا بهذا "
-                     "الاسم (خاص أو صيغة مختلفة).")
-    else:
-        lines.append("🌐 القياس العام: المنصة لم تُجب من عنوان "
-                     "الخادم الآن (جدار دخول/حظر) — أكمل من "
-                     "إجاباتك، ولا حكم مختلق.")
-    qs = _CASTLE_LINK_Q.get(tool_no) or ()
-    shown = []
-    for i, q in enumerate(qs):
-        val = answers.get(f"c1_{tool_no}_{'ab'[i]}")
-        if val:
-            shown.append(f"• {q} ← "
-                         + {"yes": "نعم", "no": "لا"}.get(
-                             val, "لا أعرف"))
-    if shown:
-        lines.append("📝 إجاباتك:")
-        lines += shown
-    plan = _CASTLE_LINK_PLAN.get(tool_no)
-    if plan:
-        lines.append(f"🛠️ خطتك: {plan}")
-    lines.append("📋 صدق الرابط: البيانات الخاصة العميقة (جلسات/"
-                 "أجهزة/معلنون/قوائم كاملة) لا تظهر من رابط — "
-                 "لا أختلقها. نتيجتك من القياس العام وإجاباتك.")
-    lines.append("🗂️ تعميق اختياري: زر «تعميق النتيجة بأرشيفي "
-                 "(اختياري)» في القلعة إن أردت أرقامًا عميقة — "
-                 "ليس شرطًا لعمل الأداة.")
-    return "\n".join(lines)
+             f"{_castle_platform_ar(account['platform'])}"]
+    lines += _measured_lines(public)
+    lines.append(
+        f"🎯 درجة إشارات مقاسة: {score}/100 — " +
+        "، ".join(f"{label} {v}/{cap}"
+                  for label, v, cap in table))
+    digest = hashlib.sha256(json.dumps(
+        {k: public.get(k) for k in
+         ("state", "name", "bio", "fingerprint", "similar",
+          "bio_links", "contacts", "xon", "leaks",
+          "username_analysis")},
+        ensure_ascii=False, sort_keys=True,
+        default=str).encode()).hexdigest()
+    lines.append(f"🔐 بصمة بيانات هذا الفحص SHA256: {digest[:32]}…")
+    return chr(10).join(lines)
 
 
 def castle_tool_start(chat_id, user_id, tool_no):
@@ -5227,7 +5517,7 @@ def _castle_bio_verify(chat_id, user_id, platform, username, code):
     if _cp.code_in_text(code, joined):
         return True, ""
     if identity.get("state") == "unknown":
-        return False, ("المنصة لم تُجب القياس العام من عنوان "
+        return False, ("المنصة حجبت القياس العام من عنوان "
                        "الخادم (جدار دخول/حظر) — لم أستطع رؤية "
                        "البايو، وهذا لا يعني أن الرمز غير موجود.")
     return False, ("لم يظهر الرمز في النصوص العامة المقاسة بعد — "
@@ -5242,7 +5532,7 @@ def castle_archive_intake(chat_id, user_id, msg, state):
                                msg.get("text") or "", 1):
             return
         send(chat_id, "🗂️ الأرشيف اختياري: أرسله كمستند "
-                      "(ZIP أو JSON) للتعميق، أو أرسل رابط "
+                      "(ZIP أو JSON) للإثراء، أو أرسل رابط "
                       "حسابك فقط فيعمل الفحص الشامل، أو "
                       "/castle للإلغاء.", _castle_kb([]))
         return
@@ -5628,8 +5918,7 @@ def castle_run_tool(chat_id, user_id, tool_no, text="",
                                  41, account, answers, public)
                              + f"\n🛡️ درجة حصانة بالرابط: "
                                f"{score_val}/100 ({basis}; "
-                               "قاعدة معلنة: إجابات أزرار + قياس "
-                               "عام، والأرشيف تعميق اختياري)."}
+                               "قاعدة معلنة: إشارات مقاسة فقط)."}
                     _castle_store_check(
                         user_id,
                         account["id"] if account else None, score)
@@ -5646,9 +5935,8 @@ def castle_run_tool(chat_id, user_id, tool_no, text="",
                          public.get("state") or "unknown"),
                         ("خطة الإلغاء",
                          _CASTLE_LINK_PLAN.get(46, "")),
-                        ("صدق الرابط",
-                         "البيانات الخاصة العميقة لا تظهر من "
-                         "رابط؛ الأرشيف تعميق اختياري."),
+                        ("القياس الغني",
+                         chr(10).join(_measured_lines(public))),
                     ]
                     score = {"score": score_val, "card": ""}
                     pdf = _cc.pdf_report(
@@ -5755,7 +6043,7 @@ def castle_run_tool(chat_id, user_id, tool_no, text="",
                     45, account, _castle_link_answers(user_id),
                     public) + "\n📧 لم يظهر بريد مكشوف في بايوك "
                     "المقاس علنًا — هذا جيد. رادار التسريب العميق "
-                    "يحتاج بريدًا مكشوفًا أو تعميقًا اختياريًا "
+                    "يحتاج بريدًا مكشوفًا أو إثراءً اختياريًا بالملف "
                     "بالأرشيف، ولا أطلب بريدك كشرط.")
                 return
             result = social_xon_check(email)
@@ -5793,7 +6081,7 @@ def castle_run_tool(chat_id, user_id, tool_no, text="",
                     f"{score_val}/100 ({basis}). عندك "
                     f"{len(checks) + 1} فحص — أصلح ملاحظات أداة "
                     "41 ثم أعد المقارنة بعد أيام لترى الفرق. "
-                    "الأرشيف تعميق اختياري لا شرط.")
+                    "الأرشيف إثراء اختياري بالملف لا شرط.")
                 return
             new, old = checks[0]["detail_obj"], checks[1]["detail_obj"]
             _castle_card(chat_id,
@@ -5864,13 +6152,16 @@ def _castle_radar(chat_id, user_id, account):
         except Exception:
             identity = {}
     if identity.get("state") == "unknown" or not identity:
+        public = _measured_public(account["platform"],
+                                  account["username"])
         _castle_card(
             chat_id,
-            "📡 رادار التغيير: المنصة لم تُجب القياس العام من "
-            "عنوان الخادم الآن (جدار دخول/حظر)، فلا لقطة جديدة "
-            "ولا حكم. الإيقاع المعلن: فحص عند طلبك هذه الأداة، "
-            "وتنبيه عند أي فرق مقاس — لا مراقبة لحظية على "
-            "الخطة المجانية.")
+            "📡 رادار التغيير — لقطة قياس الآن:\n"
+            + chr(10).join(_measured_lines(public))
+            + "\n🔐 بصمة اللقطة SHA256: "
+            + hashlib.sha256(json.dumps(
+                public, ensure_ascii=False, sort_keys=True,
+                default=str).encode()).hexdigest()[:32] + "…")
         return
     profile = identity.get("profile") or {}
     snap = _cp.profile_snapshot(
@@ -5997,7 +6288,7 @@ def castle_message_step(msg, chat_id, user_id, state, text):
              f"🔐 حسابك: {_castle_platform_ar(platform)} "
              f"@{username}" + chr(10) + ""
              "اضغط «✅ هذا حسابي» فتعمل الخمسون أداة كلها "
-             "فورًا بالرابط فقط. الأرشيف تعميق اختياري "
+             "فورًا بالرابط فقط. الأرشيف إثراء اختياري بالملف "
              "لاحقًا، ليس شرطًا. لا كلمة مرور أبدًا.",
              _castle_kb([
                  [("✅ هذا حسابي", "castle:mine")]]))
@@ -6100,6 +6391,12 @@ def castle_callback(chat_id, user_id, data):
         return True
     parts = data.split(":")
     action = parts[1] if len(parts) > 1 else "home"
+    if action == "groups":
+        rows = [[(name, f"castle:group:{i}")]
+                for i, name in enumerate(_CASTLE_GROUPS)]
+        send(chat_id, "🏰 مجموعات الأدوات الخمس:",
+             _castle_kb(rows))
+        return True
     if action == "home":
         castle_home(chat_id, user_id)
     elif action == "group" and len(parts) > 2:
@@ -6138,9 +6435,9 @@ def castle_callback(chat_id, user_id, data):
         send(chat_id,
              f"✅ سُجّل حسابك @{state['username']} — الخمسون "
              "أداة كلها تعمل الآن بالرابط فقط. الأرشيف "
-             "تعميق اختياري إن أردت أرقامًا عميقة.",
+             "إثراء اختياري بالملف إن أردت أرقامًا عميقة.",
              _castle_kb(
-                 [[("🗂️ تعميق النتيجة بأرشيفي (اختياري)",
+                 [[("🗂️ إثراء النتيجة بأرشيفي (اختياري)",
                     "castle:archive")]]))
     elif action == "verify_bio":
         state = STATE.get(chat_id) or {}
@@ -6281,7 +6578,7 @@ except Exception:  # section unavailable, bot unaffected
     _c2 = None
 
 _CASTLE2_ARCHIVE_GUIDE = (
-    "🗂️ تعميق اختياري بأرشيفك الرسمي — الخمسون تعمل بالرابط "
+    "🗂️ إثراء اختياري بالملف بأرشيفك الرسمي — الخمسون تعمل بالرابط "
     "بدونه، وهذا فقط لأرقام أعمق:\n"
     "1️⃣ في إنستغرام/فيسبوك: مركز الحسابات ← معلوماتك وأذوناتك "
     "← تنزيل معلوماتك.\n"
@@ -6393,6 +6690,7 @@ def _castle2_save_answer(user_id, key, value):
     return answers
 
 
+
 def castle2_home(chat_id, user_id):
     unavailable = _castle2_unavailable()
     if unavailable:
@@ -6400,34 +6698,27 @@ def castle2_home(chat_id, user_id):
         return
     STATE.pop(chat_id, None)
     accounts = castle_accounts(user_id)
-    summaries = _castle2_summaries(user_id, 1)
-    lines = ["🏰 قلعة حماية البيانات — 50 أداة حماية لبياناتك "
-             "على إنستغرام وفيسبوك، لحسابك أنت فقط.",
-             "بالرابط فقط: رابط حسابك أو @name وزر «✅ هذا "
-             "حسابي» يفتح الخمسين كلها (أبيض وأحمر). الأرشيف "
-             "تعميق اختياري لا شرط."]
+    rows = [[("⚪ الشبح الأبيض — 25 كاملة",
+              "castle2:wingfull:white")],
+            [("🔴 الشبح الأحمر — 25 كاملة",
+              "castle2:wingfull:red")],
+            [("⚔️ الفحص الشامل — الخمسون", "castle2:full")]]
     if accounts:
-        for acc in accounts:
-            lines.append(
-                f"• {_castle_platform_ar(acc['platform'])}: "
-                f"@{acc['username']} (مسجل ✅)")
+        acc = accounts[0]
+        lines = [f"🏰 القلعة الثانية «حماية البيانات» — 50 من "
+                 f"المئة · حسابك: @{acc['username']}",
+                 "القلعة الأولى «هاريس الرقمية» خمسونها الأخرى — "
+                 "زر الانتقال أسفل."]
+        rows.append([("🏰 القلعة الأولى: هاريس الرقمية (50)",
+                      "castle:home")])
+        rows.append([("تغيير الحساب", "castle2:register")])
     else:
-        lines.append("لم تسجّل حسابك بعد — الصق رابط حسابك "
-                     "أو @name واضغط «✅ هذا حسابي».")
-    if summaries:
-        lines.append("🗂️ ملخص تعميقك الاختياري محفوظ مقنّعًا "
-                     "— النتائج أعمق الآن.")
-    else:
-        lines.append("🗂️ الأرشيف اختياري للتعميق فقط — "
-                     "الخمسون تعمل بالرابط بدونه.")
-    rows = [[("⚔️ الفحص الشامل — الخمسون كلها", "castle2:full")],
-            [("🔐 تسجيل حسابي بالرابط", "castle2:register")],
-            [("🗂️ تعميق النتيجة بأرشيفي (اختياري)",
-              "castle2:archive")],
-            [("⚪ الشبح الأبيض (1–25)", "castle2:wing:white")],
-            [("🔴 الشبح الأحمر (26–50)", "castle2:wing:red")]]
-    send(chat_id, "\n".join(lines), _castle2_kb(rows))
-
+        lines = ["🏰 القلعة الثانية «حماية البيانات» — 50 من "
+                 "المئة بالرابط فقط.",
+                 "القلعة الأولى «هاريس الرقمية» خمسونها الأخرى."]
+        rows.append([("🏰 القلعة الأولى: هاريس الرقمية (50)",
+                      "castle:home")])
+    send(chat_id, chr(10).join(lines), _castle2_kb(rows))
 
 def _castle2_wing_card(chat_id, user_id, wing):
     tools = [t for t in _c2.TOOLS if t["wing"] == wing]
@@ -6440,29 +6731,20 @@ def _castle2_wing_card(chat_id, user_id, wing):
         rows.append([(f"{t['no']}. {t['name']}",
                       f"castle2:tool:{t['no']}")
                      for t in tools[i:i + 2]])
+    rows.insert(0, [(f"⚔️ تشغيل الجناح كاملًا بالرابط",
+                      f"castle2:wingfull:{wing}")])
     send(chat_id, f"🏰 {title}\nاختر أداة:", _castle2_kb(rows))
+
 
 
 def _castle2_public(account):
     if not account:
         return None
-    parsed = social_parse(
-        f"https://www.{account['platform']}.com/"
-        f"{account['username']}")
-    if not parsed:
-        return None
-    try:
-        identity = social_identity(parsed)
-    except Exception:
-        return None
-    profile = identity.get("profile") or {}
-    return {"state": identity.get("state"),
-            "name": identity.get("name") or "",
-            "bio": profile.get("bio") or "",
-            "texts": identity.get("texts") or []}
+    return _measured_public(account["platform"],
+                            account["username"])
 
-
-def castle2_run_tool(chat_id, user_id, tool_no):
+def castle2_run_tool(chat_id, user_id, tool_no,
+                     public=None, summary="unset", prev="unset"):
     unavailable = _castle2_unavailable()
     if unavailable:
         send(chat_id, unavailable, MAIN_KB)
@@ -6484,14 +6766,16 @@ def castle2_run_tool(chat_id, user_id, tool_no):
              _castle2_kb([[("🔐 تسجيل حسابي بالرابط",
                             "castle2:register")]]))
         return
-    summaries = _castle2_summaries(user_id, 2)
-    summary = summaries[0]["summary_obj"] if summaries else None
-    prev = summaries[1]["summary_obj"] if len(summaries) > 1 \
-        else None
-    answers = _castle2_answers(user_id)
+    if summary == "unset" or prev == "unset":
+        summaries = _castle2_summaries(user_id, 2)
+        summary = summaries[0]["summary_obj"] if summaries else None
+        prev = summaries[1]["summary_obj"] \
+            if len(summaries) > 1 else None
+    answers = {}
     # v12.107: no mandatory questions — instant full result,
     # unanswered checklist items count as «غير معروف» declared.
-    public = _castle2_public(account)
+    if public is None:
+        public = _castle2_public(account)
     ctx = {"account": account or {}, "summary": summary,
            "prev": prev, "answers": answers, "public": public,
            "now": time.time()}
@@ -6516,6 +6800,7 @@ def castle2_run_tool(chat_id, user_id, tool_no):
                  _castle2_kb([]))
     send_long(chat_id, result.get("card") or "🏰 تم.",
               _castle2_kb([]))
+    return result.get("card") or ""
 
 
 def castle2_register_start(chat_id, user_id):
@@ -6536,7 +6821,7 @@ def castle2_archive_intake(chat_id, user_id, msg, state):
             return
         send(chat_id,
              "🗂️ الأرشيف اختياري: أرسله كمستند ZIP "
-             "للتعميق، أو أرسل رابط حسابك فقط فيعمل "
+             "للإثراء، أو أرسل رابط حسابك فقط فيعمل "
              "الفحص الشامل، أو /castle2 للإلغاء.",
              _castle2_kb([]))
         return
@@ -6613,7 +6898,7 @@ def castle2_archive_intake(chat_id, user_id, msg, state):
     send_long(chat_id,
               "🏰 حُلّل أرشيفك وحُذف الخام فورًا، وحُفظ ملخص "
               f"مقنّع فقط. ما وُجد: {shown}\n"
-              "تعميقك الاختياري جاهز — النتائج أعمق الآن، "
+              "ملفك المُثرِي جاهز — النتائج أعمق الآن، "
               "والخمسون كانت تعمل بالرابط أصلًا. اختر جناحك:",
               _castle2_kb(
                   [[("⚪ الشبح الأبيض (1–25)",
@@ -6627,6 +6912,13 @@ def castle2_archive_intake(chat_id, user_id, msg, state):
 
 def castle2_message_step(msg, chat_id, user_id, state, text):
     step = state.get("step")
+    if step == "castle2_wing_await_link":
+        if _full_scan_register(chat_id, user_id, text, 2,
+                               wing=state.get("wing")):
+            return
+        send(chat_id, "❌ أرسل رابط حسابك أو @name فقط.",
+             _castle2_kb([]))
+        return
     if step == "castle2_full_await_link":
         if _full_scan_register(chat_id, user_id, text, 2):
             return
@@ -6718,6 +7010,8 @@ def castle2_callback(chat_id, user_id, data):
         castle2_home(chat_id, user_id)
     elif action == "wing" and len(parts) > 2:
         _castle2_wing_card(chat_id, user_id, parts[2])
+    elif action == "wingfull" and len(parts) > 2:
+        castle2_wing_scan(chat_id, user_id, parts[2])
     elif action == "tool" and len(parts) > 2:
         castle2_run_tool(chat_id, user_id, int(parts[2]))
     elif action == "ans" and len(parts) > 4:
@@ -6748,13 +7042,13 @@ def castle2_callback(chat_id, user_id, data):
         send(chat_id,
              f"✅ سُجّل حسابك @{state['username']} — الخمسون "
              "كلها تعمل الآن بالرابط فقط (أبيض وأحمر). "
-             "الأرشيف تعميق اختياري إن أردت أرقامًا عميقة.",
+             "الأرشيف إثراء اختياري بالملف إن أردت أرقامًا عميقة.",
              _castle2_kb(
                  [[("⚪ الشبح الأبيض (1–25)",
                     "castle2:wing:white")],
                   [("🔴 الشبح الأحمر (26–50)",
                     "castle2:wing:red")],
-                  [("🗂️ تعميق النتيجة بأرشيفي (اختياري)",
+                  [("🗂️ إثراء النتيجة بأرشيفي (اختياري)",
                     "castle2:archive")]]))
     elif action == "verify_bio":
         state = STATE.get(chat_id) or {}
@@ -6776,7 +7070,7 @@ def castle2_callback(chat_id, user_id, data):
                  f"✅ ثبتت ملكيتك برمز البايو: "
                  f"@{state['username']} سُجّل. احذف الرمز من "
                  "البايو الآن. الخمسون تعمل بالرابط، والأرشيف "
-                 "تعميق اختياري.",
+                 "إثراء اختياري بالملف.",
                  _castle2_kb(
                      [[("🗂️ رفع أرشيفي مرة واحدة",
                         "castle2:archive")]]))
@@ -6852,7 +7146,7 @@ def castle2_callback(chat_id, user_id, data):
                      "🏰 وافق الأدمن محمد على تسجيل حسابك "
                      f"@{row['username']} في قلعة حماية "
                      "البيانات — الخمسون تعمل بالرابط، والأرشيف "
-                     "تعميق اختياري.", _castle2_kb([]))
+                     "إثراء اختياري بالملف.", _castle2_kb([]))
             except Exception:
                 pass
         else:
@@ -6880,7 +7174,7 @@ def castle2_callback(chat_id, user_id, data):
 # rejection for a link text. Files (archive ZIP/JSON, image,
 # document) are always accepted as optional enrichment in any
 # state, never required and never refused. What cannot be
-# measured from a link is declared «لا يظهر من رابط» in its own
+# measured from a link is declared «غير متاح علنًا» in its own
 # result and never stops the rest. No invented names/sessions/
 # devices/scores: every result is public measurement, a file the
 # student sent, or declared-rule local computation.
@@ -6901,7 +7195,8 @@ def _parse_any_account_link(text):
     return None
 
 
-def _full_scan_register(chat_id, user_id, text, castle_no):
+def _full_scan_register(chat_id, user_id, text, castle_no,
+                        wing=None):
     """Accept a link/@name, register it, run that castle's fifty."""
     target = _parse_any_account_link(text)
     if not target:
@@ -6916,9 +7211,11 @@ def _full_scan_register(chat_id, user_id, text, castle_no):
     send(chat_id,
          f"✅ قُبل رابطك وسُجّل حسابك @{target['username']} "
          f"({_castle_platform_ar(platform)}) — "
-         "⚔️ الفحص الشامل يبدأ الآن بالرابط فقط، بلا أسئلة "
+         "⚔️ الفحص الشامل يبدأ الآن بالرابط فقط، بلا قياسات "
          "وبلا أرشيف.")
-    if castle_no == 2:
+    if castle_no == 2 and wing in ("white", "red"):
+        castle2_wing_scan(chat_id, user_id, wing)
+    elif castle_no == 2:
         castle2_full_scan(chat_id, user_id)
     else:
         castle_full_scan(chat_id, user_id)
@@ -6942,12 +7239,16 @@ def castle_full_scan(chat_id, user_id):
     STATE.pop(chat_id, None)
     account = castle_accounts(user_id)[0]
     send(chat_id,
-         f"⚔️ الفحص الشامل لقلعة هاريس الرقمية — "
+         "⚔️ فحص القلعة الأولى «هاريس الرقمية» — خمسونها من المئة — "
          f"@{account['username']} "
          f"({_castle_platform_ar(account['platform'])})\n"
          "الخمسون أداة كلها الآن متتابعة 1–50 بالرابط فقط، "
-         "بلا أسئلة. ما لا يظهر من رابط يُعلن في نتيجته "
+         "بلا قياسات. ما غير متاح علنًا يُعلن في نتيجته "
          "بصدق ولا يوقف البقية.")
+    send_long(chat_id, _measured_summary_card(
+        _castle_public(account), account,
+        "القلعة الأولى «هاريس الرقمية» — 50 من المئة"),
+        _castle_kb([]))
     done = 0
     for tool_no in range(1, 51):
         try:
@@ -6963,9 +7264,78 @@ def castle_full_scan(chat_id, user_id):
     send(chat_id,
          f"✅ اكتمل الفحص الشامل: {done}/50 نتيجة بالرابط "
          "فقط. ملف PDF الشامل في نتيجة الأداة 48 إن تولّد. "
-         "الأرشيف يبقى تعميقًا اختياريًا لمن أراد أرقامًا "
+         "الأرشيف يبقى إثراءً اختياريًا بالملف لمن أراد أرقامًا "
          "عميقة — ليس شرطًا أبدًا.",
          _castle_kb([[("🏰 القلعة", "castle:home")]]))
+
+
+
+def castle2_wing_scan(chat_id, user_id, wing):
+    """v12.108: one wing alone, complete, link only, measured."""
+    unavailable = _castle2_unavailable()
+    if unavailable:
+        send(chat_id, unavailable, MAIN_KB)
+        return
+    if wing not in ("white", "red"):
+        castle2_home(chat_id, user_id)
+        return
+    label = ("⚪ الشبح الأبيض — 25 كاملة" if wing == "white"
+             else "🔴 الشبح الأحمر — 25 كاملة")
+    if not castle_accounts(user_id):
+        STATE[chat_id] = {"step": "castle2_wing_await_link",
+                          "wing": wing}
+        send(chat_id,
+             f"{label} بالرابط فقط.\nأرسل رابط حسابك أو "
+             "@name مرة واحدة فقط، فتظهر نتائج الجناح "
+             "الخمس والعشرون كاملة متتابعة بقيم مقاسة.",
+             _castle2_kb([]))
+        return
+    STATE.pop(chat_id, None)
+    account = castle_accounts(user_id)[0]
+    send(chat_id,
+         f"{label} — @{account['username']} "
+         f"({_castle_platform_ar(account['platform'])})\n"
+         "جارٍ القياس العام الغني مرة واحدة ثم النتائج "
+         "متتابعة…")
+    public = _castle2_public(account)
+    send_long(chat_id, _measured_summary_card(
+        public, account, label), _castle2_kb([]))
+    summaries = _castle2_summaries(user_id, 2)
+    summary = summaries[0]["summary_obj"] if summaries else None
+    prev = summaries[1]["summary_obj"] if len(summaries) > 1 \
+        else None
+    lo, hi = (1, 25) if wing == "white" else (26, 50)
+    done = 0
+    bundle = []
+    for tool_no in range(lo, hi + 1):
+        try:
+            card = castle2_run_tool(
+                chat_id, user_id, tool_no, public=public,
+                summary=summary, prev=prev)
+            if card:
+                bundle.append(card)
+            done += 1
+        except Exception as exc:
+            print("castle2 wing scan error:", tool_no,
+                  type(exc).__name__, exc)
+            send(chat_id,
+                 f"🏰 {tool_no}. تعذّر إتمام هذه الأداة الآن "
+                 f"({type(exc).__name__}) — أكمل البقية.",
+                 _castle2_kb([]))
+    if bundle:
+        try:
+            send_document(
+                chat_id, f"castle2-{wing}-report.txt",
+                (chr(10) * 2).join(bundle).encode("utf-8"),
+                caption=f"📄 تقرير {label} كاملًا — "
+                        f"{len(bundle)} نتيجة مقاسة")
+        except Exception:
+            pass
+    send(chat_id,
+         f"✅ اكتمل {label}: {done}/25 نتيجة مقاسة بالرابط "
+         "فقط.",
+         _castle2_kb([[("🏰 قلعة حماية البيانات",
+                        "castle2:home")]]))
 
 
 def castle2_full_scan(chat_id, user_id):
@@ -6986,16 +7356,27 @@ def castle2_full_scan(chat_id, user_id):
     STATE.pop(chat_id, None)
     account = castle_accounts(user_id)[0]
     send(chat_id,
-         f"⚔️ الفحص الشامل لقلعة حماية البيانات — "
+         "⚔️ فحص القلعة الثانية «حماية البيانات» — خمسونها من المئة — "
          f"@{account['username']} "
          f"({_castle_platform_ar(account['platform'])})\n"
          "الخمسون كلها الآن متتابعة 1–50 (أبيض ثم أحمر) "
-         "بالرابط فقط، بلا أسئلة. ما لا يظهر من رابط "
+         "بالرابط فقط، بلا قياسات. ما غير متاح علنًا "
          "يُعلن في نتيجته بصدق ولا يوقف البقية.")
+    public = _castle2_public(account)
+    send_long(chat_id, _measured_summary_card(
+        public, account,
+        "القلعة الثانية «حماية البيانات» — 50 من المئة"),
+        _castle2_kb([]))
+    summaries = _castle2_summaries(user_id, 2)
+    summary = summaries[0]["summary_obj"] if summaries else None
+    prev = summaries[1]["summary_obj"] if len(summaries) > 1 \
+        else None
     done = 0
     for tool_no in range(1, 51):
         try:
-            castle2_run_tool(chat_id, user_id, tool_no)
+            castle2_run_tool(chat_id, user_id, tool_no,
+                             public=public, summary=summary,
+                             prev=prev)
             done += 1
         except Exception as exc:
             print("castle2 full scan error:", tool_no,
@@ -7007,7 +7388,7 @@ def castle2_full_scan(chat_id, user_id):
     send(chat_id,
          f"✅ اكتمل الفحص الشامل: {done}/50 نتيجة بالرابط "
          "فقط (أبيض+أحمر). بطاقة الخصوصية PDF في نتيجة "
-         "الأداة 25 إن تولّدت. الأرشيف تعميق اختياري فقط.",
+         "الأداة 25 إن تولّدت. الأرشيف إثراء اختياري بالملف فقط.",
          _castle2_kb([[("🏰 قلعة حماية البيانات",
                         "castle2:home")]]))
 
@@ -7133,24 +7514,9 @@ def investigator_home(chat_id, user_id):
     send(chat_id, "\n".join(lines), _inv_kb(rows))
 
 
-def _inv_public(platform, username):
-    parsed = social_parse(
-        f"https://www.{platform}.com/{username}")
-    if not parsed:
-        return {"state": "unknown", "name": "", "bio": "",
-                "texts": [], "captions": []}
-    try:
-        identity = social_identity(parsed)
-    except Exception:
-        return {"state": "unknown", "name": "", "bio": "",
-                "texts": [], "captions": []}
-    profile = identity.get("profile") or {}
-    return {"state": identity.get("state"),
-            "name": identity.get("name") or "",
-            "bio": profile.get("bio") or "",
-            "texts": identity.get("texts") or [],
-            "captions": profile.get("captions") or []}
 
+def _inv_public(platform, username):
+    return _measured_public(platform, username)
 
 def _inv_analyze(user_id, target):
     public = _inv_public(target["platform"], target["username"])

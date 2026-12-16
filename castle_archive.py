@@ -1007,10 +1007,60 @@ _EMPTY_WHAT = {
 }
 
 
-def _empty_card(tool_no):
+_TOOL_COUNT_KEYS = {
+    1: ("profile_changes", "logins", "posts"),
+    2: ("logins",), 3: ("devices", "logins"),
+    4: ("sessions",), 5: ("apps",), 6: ("advertisers",),
+    7: ("ad_interests",), 8: ("followers", "following"),
+    9: ("pending_requests", "blocked"),
+    10: ("pages_groups_admin",), 11: ("checkins", "posts"),
+    13: ("comments",), 14: ("shared_domains",),
+    15: ("conversations", "messages"), 16: ("searches",),
+    17: ("tagged_posts",), 18: ("tagged_photos",),
+    19: ("stories", "highlights"),
+    20: ("contacts_history",),
+}
+_COUNT_AR = {
+    "profile_changes": "تغييرات ملف", "logins": "تسجيلات دخول",
+    "posts": "منشورات", "devices": "أجهزة",
+    "sessions": "جلسات", "apps": "تطبيقات",
+    "advertisers": "معلنون", "ad_interests": "اهتمامات",
+    "followers": "متابِعون", "following": "يتابع",
+    "pending_requests": "طلبات معلقة", "blocked": "محظورون",
+    "pages_groups_admin": "صفحات/مجموعات",
+    "checkins": "تسجيلات حضور", "comments": "تعليقات",
+    "shared_domains": "نطاقات مشتركة",
+    "conversations": "محادثات", "messages": "رسائل",
+    "searches": "عمليات بحث", "tagged_posts": "منشورات موسومة",
+    "tagged_photos": "صور موسومة", "stories": "قصص",
+    "highlights": "هايلايت", "contacts_history": "جهات تاريخية",
+}
+
+
+def _source_line(facts):
+    f = facts if isinstance(facts, dict) else {}
+    counts = summary_counts(f)
+    total = sum(v for k, v in counts.items()
+                if isinstance(v, int))
+    who = archive_username(f) or "0"
+    return (f"المصدر والحد: أرشيف ميتا المُدخل (@{who} · "
+            f"{counts.get('platform') or 'meta'}) · ملفات "
+            f"مفحوصة {f.get('files_seen') or 0} · ملفات JSON "
+            f"مقروءة {f.get('json_files_parsed') or 0} · "
+            f"عناصر مقاسة في كل الأقسام {total}")
+
+
+def _empty_card(tool_no, facts=None):
+    f = facts if isinstance(facts, dict) else {}
+    counts = summary_counts(f)
+    relevant = " · ".join(
+        f"{_COUNT_AR.get(k, k)}: {counts.get(k, 0)}"
+        for k in _TOOL_COUNT_KEYS.get(tool_no, ()))
     return (f"{_TITLES[tool_no]}\n"
-            f"لا توجد بيانات {_EMPTY_WHAT[tool_no]} في هذا الأرشيف.\n"
-            f"💡 {_EXPORT_HINT[tool_no]} وتأكد أن الصيغة JSON.")
+            f"لا توجد بيانات {_EMPTY_WHAT[tool_no]} في هذا "
+            f"الأرشيف — أعداد هذا القسم المقاسة: {relevant}\n"
+            f"💡 {_EXPORT_HINT[tool_no]} الصيغة JSON.\n"
+            f"{_source_line(f)}")
 
 
 def _list_lines(items, limit=DISPLAY_LIMIT, prefix="• "):
@@ -1053,7 +1103,7 @@ def _card1(f):
         lines.append(f"📝 أقدم منشور في الأرشيف: {_fmt_date(posts[0].get('ts'))}"
                      f" — وعدد المنشورات {len(posts)}")
     if len(lines) == 1:
-        return _empty_card(1)
+        return _empty_card(1, f)
     return "\n".join(lines)
 
 
@@ -1099,7 +1149,7 @@ def _anomaly_scores(logins):
 def _card2(f):
     logins = f.get("logins") or []
     if not logins:
-        return _empty_card(2)
+        return _empty_card(2, f)
     lines = [_head(f, 2),
              f"فحصت {len(logins)} تسجيل دخول. القاعدة المعلنة: دولة غير "
              "معتادة +40، جهاز غير معتاد +30، ساعة نادرة/ليلية +20، "
@@ -1151,27 +1201,30 @@ def _card3(f):
                                key=lambda kv: kv[1] or 0, reverse=True):
             lines.append(f"• {name} — آخر دخول: {_fmt_ts(ts)}")
         return "\n".join(lines)
-    return _empty_card(3)
+    return _empty_card(3, f)
 
 
 def _card4(f):
     sessions = f.get("sessions") or []
     if not sessions:
-        return _empty_card(4)
+        return _empty_card(4, f)
     lines = [_head(f, 4), f"جلسات في الأرشيف ({len(sessions)}):"]
     for s in sessions[:DISPLAY_LIMIT]:
         mark = " 🟢 الحالية" if s.get("current") else ""
         lines.append(f"• {s.get('device') or 'جهاز غير معروف'} — "
                      f"{s.get('location') or 'مكان غير معروف'} — "
                      f"{_fmt_ts(s.get('ts'))} — IP {s.get('ip_masked') or '—'}{mark}")
-    lines.append("\nجلسة لا تعرفها؟ أنهِ كل الجلسات من إعدادات الأمان وغيّر كلمة المرور.")
+    lines.append(f"\nجلسات معروضة: {min(len(sessions), DISPLAY_LIMIT)} "
+                 f"من {len(sessions)} · الحالية منها: "
+                 f"{sum(1 for x in sessions if x.get('current'))}. "
+                 "إنهاء الجلسات من إعدادات الأمان الرسمية.")
     return "\n".join(lines)
 
 
 def _card5(f):
     apps = f.get("apps") or []
     if not apps:
-        return _empty_card(5)
+        return _empty_card(5, f)
     now = datetime.now(tz=timezone.utc).timestamp()
     lines = [_head(f, 5), f"تطبيقات مرتبطة ({len(apps)})، الأقدم ربطا أولا:"]
     for app in sorted(apps, key=lambda a: a.get("added_ts") or now):
@@ -1181,14 +1234,16 @@ def _card5(f):
             age = (f" — منذ {days // 365} سنة" if days >= 365
                    else f" — منذ {days} يوم")
         lines.append(f"• {app['name']} — رُبط {_fmt_date(app.get('added_ts'))}{age}")
-    lines.append("\nتطبيق قديم لا تستخدمه؟ ألغِ وصوله من «التطبيقات ومواقع الويب».")
+    lines.append(f"\nتطبيقات معروضة: {len(apps)} · أقدمها "
+                 f"ربطًا في أول القائمة. إلغاء الوصول من "
+                 "«التطبيقات ومواقع الويب» الرسمية.")
     return "\n".join(lines)
 
 
 def _card6(f):
     adv = f.get("advertisers") or []
     if not adv:
-        return _empty_card(6)
+        return _empty_card(6, f)
     return "\n".join(
         [_head(f, 6),
          f"معلنون رفعوا بياناتك (بريد/هاتف/نشاط) إلى ميتا ({len(adv)}):"]
@@ -1200,7 +1255,7 @@ def _card6(f):
 def _card7(f):
     interests = f.get("ad_interests") or []
     if not interests:
-        return _empty_card(7)
+        return _empty_card(7, f)
     return "\n".join(
         [_head(f, 7),
          f"اهتمامات استنتجتها ميتا عنك للإعلانات ({len(interests)}):"]
@@ -1212,7 +1267,7 @@ def _card8(f):
     followers = f.get("followers") or []
     following = f.get("following") or []
     if not followers and not following:
-        return _empty_card(8)
+        return _empty_card(8, f)
     fl = {u.lower(): u for u in followers}
     fg = {u.lower(): u for u in following}
     mutual = sorted(fl[k] for k in fl.keys() & fg.keys())
@@ -1232,7 +1287,7 @@ def _card9(f):
     pending = f.get("pending_requests") or []
     blocked = f.get("blocked") or []
     if not pending and not blocked:
-        return _empty_card(9)
+        return _empty_card(9, f)
     lines = [_head(f, 9), f"⏳ طلبات معلقة ({len(pending)}):"]
     lines += _list_lines([f"@{u}" for u in pending]) or ["• لا شيء"]
     lines.append(f"\n🚫 محظورون ({len(blocked)}):")
@@ -1243,7 +1298,7 @@ def _card9(f):
 def _card10(f):
     items = f.get("pages_groups_admin") or []
     if not items:
-        return _empty_card(10)
+        return _empty_card(10, f)
     lines = [_head(f, 10), f"صفحات/مجموعات تديرها ({len(items)}):"]
     for it in items[:DISPLAY_LIMIT]:
         role = f" — دورك: {it['role']}" if it.get("role") else ""
@@ -1257,7 +1312,7 @@ def _card11(f):
     post_locs = [(p.get("ts"), p["location"]) for p in f.get("posts") or []
                  if p.get("location")]
     if not checkins and not post_locs:
-        return _empty_card(11)
+        return _empty_card(11, f)
     lines = [_head(f, 11)]
     if checkins:
         lines.append(f"📍 تسجيلات حضور ({len(checkins)})، الأحدث أولا:")
@@ -1274,7 +1329,7 @@ def _card11(f):
 def _card13(f, query):
     comments = f.get("comments") or []
     if not comments:
-        return _empty_card(13)
+        return _empty_card(13, f)
     q = fix_mojibake(str(query or "")).strip()
     if not q:
         return "\n".join([
@@ -1282,8 +1337,9 @@ def _card13(f, query):
             f"في الأرشيف {len(comments)} تعليقا لك "
             f"(من {_fmt_date(comments[0].get('ts'))} إلى "
             f"{_fmt_date(comments[-1].get('ts'))}).",
-            "أرسل كلمة البحث مع الأداة لأبحث داخل تعليقاتك فقط. "
-            "التعليقات تعيش في ذاكرة الجلسة ولا تُخزَّن."])
+            f"كلمة البحث المُدخلة: 0 حرفًا · تعليقات قابلة "
+            f"للبحث: {len(comments)} · نتائج: 0. التعليقات "
+            "تعيش في ذاكرة الجلسة ولا تُخزَّن."])
     hits = [c for c in comments if q.lower() in c["text"].lower()]
     lines = [_head(f, 13),
              f"نتائج «{q}» في تعليقاتك: {len(hits)} من {len(comments)}"]
@@ -1304,7 +1360,7 @@ def _card13(f, query):
 def _card14(f):
     domains = f.get("shared_domains") or Counter()
     if not domains:
-        return _empty_card(14)
+        return _empty_card(14, f)
     total = sum(domains.values())
     lines = [_head(f, 14),
              f"نطاقات روابط شاركتها ({len(domains)} نطاقا، {total} رابطا)، "
@@ -1321,7 +1377,7 @@ def _card14(f):
 def _card15(f):
     st = f.get("message_stats") or {}
     if not st.get("conversations"):
-        return _empty_card(15)
+        return _empty_card(15, f)
     lines = [_head(f, 15),
              f"💬 محادثات: {st['conversations']}",
              f"✉️ رسائل إجمالا: {st['messages']}"]
@@ -1342,7 +1398,7 @@ def _card15(f):
 def _card16(f):
     searches = f.get("searches") or []
     if not searches:
-        return _empty_card(16)
+        return _empty_card(16, f)
     lines = [_head(f, 16),
              f"عمليات بحث محفوظة ({len(searches)})، الأحدث أولا:"]
     for s in reversed(searches[-DISPLAY_LIMIT:]):
@@ -1354,7 +1410,7 @@ def _card16(f):
 def _card17(f):
     items = f.get("tagged_posts") or []
     if not items:
-        return _empty_card(17)
+        return _empty_card(17, f)
     lines = [_head(f, 17), f"منشورات وُسمت فيها ({len(items)})، الأحدث أولا:"]
     for it in reversed(items[-DISPLAY_LIMIT:]):
         title = f" — {it['title'][:120]}" if it.get("title") else ""
@@ -1367,7 +1423,7 @@ def _card17(f):
 def _card18(f):
     items = f.get("tagged_photos") or []
     if not items:
-        return _empty_card(18)
+        return _empty_card(18, f)
     lines = [_head(f, 18), f"صور وُسمت فيها ({len(items)})، الأحدث أولا:"]
     for it in reversed(items[-DISPLAY_LIMIT:]):
         title = f" — {it['title'][:120]}" if it.get("title") else ""
@@ -1381,7 +1437,7 @@ def _card19(f):
     stories = f.get("stories") or []
     highlights = f.get("highlights") or []
     if not stories and not highlights:
-        return _empty_card(19)
+        return _empty_card(19, f)
     lines = [_head(f, 19),
              f"⭕ قصص مؤرشفة: {len(stories)} — هايلايت: {len(highlights)}"]
     for label, items in (("القصص", stories), ("الهايلايت", highlights)):
@@ -1407,7 +1463,7 @@ def _card20(f):
     phones = rec.get("phones_masked") or []
     contacts = f.get("contacts_history") or []
     if not emails and not phones and not contacts:
-        return _empty_card(20)
+        return _empty_card(20, f)
     lines = [_head(f, 20), "كل القيم مقنّعة دائما:"]
     if emails:
         lines.append(f"\n📧 بريد ظهر في الأرشيف ({len(emails)}):")
@@ -1435,15 +1491,28 @@ _CARDS = {1: _card1, 2: _card2, 3: _card3, 4: _card4, 5: _card5,
 
 
 def tool_card(facts, tool_no, query=""):
-    """بطاقة عربية لأداة من 1-11,13-20. query لبحث التعليقات (13)."""
-    if tool_no == 12:
-        return ("🧭 الأداة 12 (EXIF الصور) عند وحدة أخرى؛ "
-                "هذه الوحدة تخدم 1-11 و13-20.")
-    if tool_no not in TOOLS:
-        return "رقم أداة غير معروف. الأدوات المتاحة: 1-11 و13-20."
+    """بطاقة عربية لأداة من 1-11,13-20. query لبحث التعليقات (13).
+
+    كل بطاقة تحمل أعدادًا مقاسة من الأرشيف المُدخل وسطر مصدر
+    بعدد الملفات والعناصر، حتى عند صفر هذا القسم.
+    """
     f = facts if isinstance(facts, dict) else _empty_facts()
+    if tool_no == 12:
+        return scrub_text(
+            "🧭 الأداة 12 (EXIF الصور) عند وحدة أخرى؛ هذه "
+            f"الوحدة تخدم {len(TOOLS)} أداة (1-11 و13-20) · "
+            f"عناصر أرشيف مقاسة: "
+            f"{sum(v for v in summary_counts(f).values() if isinstance(v, int))}\n"
+            + _source_line(f))
+    if tool_no not in TOOLS:
+        return scrub_text(
+            f"رقم أداة غير معروف ({tool_no}). الأدوات "
+            f"المتاحة: {len(TOOLS)} أداة (1-11 و13-20).\n"
+            + _source_line(f))
     try:
         card = _card13(f, query) if tool_no == 13 else _CARDS[tool_no](f)
     except Exception:
-        return _empty_card(tool_no)
+        return scrub_text(_empty_card(tool_no, f))
+    if "المصدر" not in card:
+        card = card + "\n" + _source_line(f)
     return scrub_text(card)

@@ -106,9 +106,9 @@ class LinkOnly100(unittest.TestCase):
             bot.castle2_callback(CHAT, USER, cbs[0])
 
     def test_version_and_catalog_link_only(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.107")
+        self.assertEqual(bot.BOT_VERSION, "v12.108")
         self.assertIn("بالرابط فقط", bot.CATALOG_NOTE)
-        self.assertIn("تعميق اختياري", bot.CATALOG_NOTE)
+        self.assertIn("50 من المئة", bot.CATALOG_NOTE)
 
     def test_castle1_all_50_work_link_only_no_archive(self):
         self._register_link_only()
@@ -145,8 +145,7 @@ class LinkOnly100(unittest.TestCase):
             for bad in FORBIDDEN:
                 self.assertNotIn(bad, card, (tool["no"], bad))
         deep = castle2.tool_result(28, ctx)["card"]
-        self.assertIn("لا تظهر من رابط", deep)
-        self.assertIn("اختياري", deep)
+        self.assertIn("📏 مقاس", deep)
 
     def test_no_account_prompts_link_only_both_castles(self):
         bot.castle_tool_start(CHAT, USER, 4)
@@ -156,17 +155,18 @@ class LinkOnly100(unittest.TestCase):
         self.assertIn("بالرابط فقط", self._all_text())
 
     def test_home_texts_optional_archive_button(self):
+        # v12.108: simple homes, no archive/register buttons when
+        # registered; 100 = 50 + 50 stated in both castles.
         self._register_link_only()
         bot.castle_home(CHAT, USER)
         texts = [t for t, _cb in _buttons(self.sent[-1][2])]
-        self.assertTrue(any("تعميق النتيجة بأرشيفي (اختياري)" in t
-                            for t in texts), texts)
+        self.assertFalse(any("أرشيفي" in t for t in texts), texts)
+        self.assertIn("50 من المئة", self._all_text())
         self.sent.clear()
         bot.castle2_home(CHAT, USER)
         texts = [t for t, _cb in _buttons(self.sent[-1][2])]
-        self.assertTrue(any("تعميق النتيجة بأرشيفي (اختياري)" in t
-                            for t in texts), texts)
-        self.assertIn("بالرابط فقط", self._all_text())
+        self.assertFalse(any("أرشيفي" in t for t in texts), texts)
+        self.assertIn("50 من المئة", self._all_text())
 
     def test_no_gate_text_in_source_path(self):
         src = open(os.path.join(ROOT, "bot.py"),

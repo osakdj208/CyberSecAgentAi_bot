@@ -1,38 +1,35 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-castle2.py — محرك «القلعة الثانية: حماية البيانات»
-⚪ الشبح الأبيض 25 (حماية وقائية وخصوصية) + 🔴 الشبح الأحمر 25 (تدقيق وطوارئ).
+castle2.py — محرك «القلعة الثانية: حماية البيانات» (v12.108)
+⚪ الشبح الأبيض 25 + 🔴 الشبح الأحمر 25.
 
-قاعدة الرابط فقط (قرار محمد وطلابه 2026-12-16، v12.106):
-  مدخل وحيد إلزامي: رابط الحساب أو @name + «✅ هذا حسابي» — به وحده
-  تعمل الخمسون كلها (قياس عام في ctx["public"] + أسئلة أزرار + حساب
-  محلي). أرشيف ميتا الرسمي تعميق اختياري فقط: إن رُفع يُحلَّل في
-  القلعة الأولى ويُحذف الخام ولا يصل هنا إلا ملخص مقنّع، وإن لم يُرفع
-  تعمل كل أداة بنتيجة رابط صادقة تعلن أن البيانات الخاصة العميقة لا
-  تظهر من رابط. لا لقطات ولا ملفات متفرقة ولا كلمات
-مرور ولا أكواد تحقق تُطلب في أي بطاقة أبدًا. أدوات الإعدادات تتحول إلى
-أسئلة أزرار (QUESTIONS)، وأدوات «الملف/اللقطة» في المواصفة الأصلية أُعيدت
-صياغتها لتشتق من الأرشيف/الرابط العام، وكل بطاقة منها تعلن اشتقاقها.
-ما يتعذر قياسه يُعلن بصدق مع إرشاد قسم التصدير المناسب.
+قاعدة الرابط فقط: مدخل وحيد هو رابط الحساب أو @name، وكل بطاقة من
+الخمسين تحمل قيمة مقاسة فعلية (رقم/قائمة/اسم/رابط/درجة من إشارات
+محسوبة/ملف مولّد) وسطر «📏 مقاس» بمصدر القياس. لا أسئلة في أي
+بطاقة، ولا بطاقة خطة عامة. ctx["public"] الغني يحمل profile و
+contacts وemail_masked وxon وleaks وbio_links وfingerprint وsimilar
+وhttp_status وsource وavatar؛ وusername_analysis يُحسب هنا من اسم
+المستخدم. summary/prev إن مُرّرا تُستعمل أرقامهما الحقيقية إثراءً.
+حتى عند حجب المنصة تخرج البطاقة بحالة HTTP وتحليل الاسم وبصمة
+المنصات والأسماء المشابهة ودرجة من تلك الإشارات.
 
 العقد البرمجي (يعتمد عليه الغراء في bot.py):
   TOOLS = [{"no":1..50, "name":str, "wing":"white"|"red",
             "source":"archive"|"link"|"buttons"|"mixed"}, ...]
-  QUESTIONS = {tool_no: [(key, question_ar, [(label, value), ...]), ...]}
+  QUESTIONS = {tool_no: [...]}  # بيانات توافق فقط، لا تُعرض في بطاقة
   summarize_facts(facts, now=None) -> dict  # ملخص مقنّع JSON-serializable
   tool_result(no, ctx) -> {"card": str,
                            "document": (filename, bytes, caption) | None}
-      ctx = {"account": dict|None, "summary": dict|None, "prev": dict|None,
-             "answers": dict, "public": dict|None, "now": float}
-      answers إما مسطّحة {key: value} أو مجمّعة {tool_no: {key: value}}
-      (المفاتيح مسبوقة برقم الأداة فلا تصادم في الشكل المسطّح).
+      ctx = {"account": dict|None, "summary": dict|None,
+             "prev": dict|None, "answers": dict,
+             "public": dict|None, "now": float}
   exposure_score(summary, answers=None, public=None)
       -> {"score": int, "items": [...], "card": str}
   encrypt_report(text) -> (bytes|None, passphrase_or_reason_ar)
 
-stdlib فقط (+ castle_archive للتقنيع وcastle_core للـPDF، باستيراد محمي
-اختياري — غيابهما لا يكسر الوحدة). لا شبكة، لا كتابة على القرص.
+stdlib فقط (+ castle_archive للتقنيع باستيراد محمي اختياري).
+لا شبكة، لا كتابة على القرص.
 """
 from __future__ import annotations
 
@@ -195,7 +192,7 @@ QUESTIONS = {
 }
 
 
-# v12.106: أسئلة أزرار للأدوات التي كانت أرشيفية — بالرابط وحده تعمل
+# بيانات توافق رجعي فقط — لا تُعرض أسئلة في أي بطاقة (v12.108)
 QUESTIONS.update({
     4: [("t4_temp_email", "هل بريد حسابك من خدمة مؤقتة أو قديم لا تدخله؟", _YN),
         ("t4_email_current", "هل بريدك الحالي حديث وتدخله بانتظام؟", _YN)],
@@ -856,83 +853,1032 @@ def _ans_any(ctx, pairs, default=None):
     return default
 
 
-def _answers_lines(ctx, no):
-    """سطور تعرض إجابات المستخدم الحالية أو تدعوه للأزرار أسفل البطاقة."""
-    questions = QUESTIONS.get(no) or []
-    if not questions:
+# ── محرك الإشارات المقاسة (v12.108: رابط فقط، قيمة في كل بطاقة) ────
+# كل بطاقة تُبنى من ctx["public"] الغني + تحليل اسم المستخدم + أرقام
+# summary/prev إن مُرّرا إثراءً. لا أسئلة في البطاقات، ولا بطاقة خطة
+# عامة: كل نتيجة تحمل أعدادًا/قوائم/أسماء/روابط/درجة محسوبة من
+# إشارات مقاسة أو ملفًا مولدًا فعليًا، مع سطر «📏 مقاس» ومصدره.
+
+_OFFICIAL_WORDS = ("official", "support", "verify", "verification",
+                   "security", "admin", "helpdesk", "help", "real",
+                   "meta", "instagram", "facebook", "whatsapp",
+                   "accounts", "recovery", "رسمي", "دعم", "توثيق",
+                   "أمن", "مساعدة", "استرداد")
+_LOCATION_WORDS = ("اليمن", "صنعاء", "عدن", "تعز", "الحديدة", "إب",
+                   "حضرموت", "السعودية", "الرياض", "جدة", "مصر",
+                   "القاهرة", "الإمارات", "دبي", "قطر", "الدوحة",
+                   "الكويت", "عمان", "مسقط", "الأردن", "عمّان",
+                   "شارع", "حي ", "مدينة", "قرية", "موقع", "عنوان",
+                   "yemen", "sanaa", "aden", "saudi", "riyadh",
+                   "egypt", "cairo", "dubai", "qatar", "doha",
+                   "street", "city", "location", "address")
+_FIELD_WORDS = {
+    "security": ("أمن", "سيبراني", "اختراق", "حماية", "تشفير",
+                 "security", "cyber", "hacking", "privacy", "infosec"),
+    "commerce": ("متجر", "بيع", "شراء", "تسوق", "عروض", "خصم",
+                 "shop", "store", "sale", "buy", "commerce"),
+    "tech": ("تقنية", "برمجة", "تطبيق", "ألعاب", "ذكاء اصطناعي",
+             "tech", "code", "gaming", "software", "ai"),
+    "sport": ("رياضة", "كرة", "تمرين", "لياقة", "بطولة",
+              "sport", "football", "fitness", "gym"),
+    "education": ("تعليم", "دروس", "طالب", "مدرسة", "جامعة", "دورة",
+                  "education", "learn", "course", "student"),
+    "media": ("تصوير", "فيديو", "محتوى", "قناة", "مونتاج",
+              "video", "photo", "content", "channel"),
+}
+_SENSITIVE_WORDS = {
+    "مال": ("مال", "بنك", "راتب", "استثمار", "تداول", "money",
+            "bank", "salary", "crypto", "bitcoin"),
+    "صحة": ("صحة", "مرض", "علاج", "دواء", "health", "medical"),
+    "سياسة": ("سياسة", "حزب", "انتخابات", "politics", "election"),
+    "عائلة": ("عائلة", "أطفال", "زوجة", "زوج", "family", "kids"),
+    "عمل": ("وظيفة", "شركة", "مدير", "عمل", "job", "company", "work"),
+    "سفر": ("سفر", "رحلة", "طيران", "فندق", "travel", "flight"),
+}
+_TRACKER_WORDS = ("analytics", "track", "pixel", "ads", "doubleclick",
+                  "googletagmanager", "facebook.com/tr", "hotjar",
+                  "mixpanel", "segment", "amplitude", "clarity")
+
+
+def _as_dict(v):
+    return v if isinstance(v, dict) else {}
+
+
+def _as_list(v):
+    if isinstance(v, list):
+        return v
+    if isinstance(v, (tuple, set)):
+        return list(v)
+    if v in (None, "", False):
         return []
-    answered = []
-    for key, question, options in questions:
-        value = _ans(ctx, no, key)
-        if value is not None:
-            label = next((lab for lab, val in options if val == value),
-                         str(value))
-            answered.append(f"• {question} ← {label}")
-    if not answered:
-        return ["", "👇 لم تُجب بعد — أجب بالأزرار أسفل البطاقة وستُبنى "
-                "النتيجة على إجاباتك فورًا."]
-    lines = ["", "📝 إجاباتك الحالية:"] + answered
-    if len(answered) < len(questions):
-        lines.append("👇 أكمل بقية الأسئلة بالأزرار أسفل البطاقة لنتيجة أدق.")
-    return lines
+    return [v]
 
 
-def _no_archive_card(no, ctx, what, extra=None):
-    """نتيجة وضع الرابط (v12.106): الأداة تعمل بالرابط وحده — قياس
-    عام + إجابات أزرار + خطة معلنة. البيانات الخاصة العميقة لا تظهر
-    من رابط، والأرشيف تعميق اختياري لا شرط أبدًا."""
-    lines = _head(no, ctx)
-    public = ctx.get("public") or {}
-    state = public.get("state")
-    if state == "found":
-        lines.append("🌐 القياس العام: الحساب ظاهر علنًا من رابطه.")
-    elif state == "not_found":
-        lines.append("🌐 القياس العام: لم يظهر الحساب علنًا بهذا "
-                     "الاسم (خاص أو غير موجود بهذه الصيغة).")
-    else:
-        lines.append("🌐 القياس العام: المنصة لم تُجب من عنوان "
-                     "الخادم الآن (جدار دخول/حظر) — أكمل من "
-                     "إجاباتك بالأزرار، ولا حكم مختلق.")
-    lines.append(f"📋 نتيجة بالرابط: بيانات {what} الخاصة العميقة "
-                 "لا تظهر من رابط — لا أختلقها. نتيجتك هنا مبنية "
-                 "على القياس العام وإجاباتك، وخطتك:")
-    lines.append("1) راجع هذا الجانب من إعدادات حسابك داخل التطبيق "
-                 "(الأمان/الخصوصية) وصحّح ما تجده غريبًا.")
-    lines.append("2) فعّل التحقق بخطوتين وإشعارات تسجيل الدخول، "
-                 "واحذف أي جهاز/تطبيق لا تعرفه.")
-    lines.append("3) أعد تشغيل الأداة بعد الإصلاح وقارن إجاباتك.")
-    lines += _answers_lines(ctx, no)
-    hint = _EXPORT_HINT.get(no)
-    lines.append("🗂️ تعميق اختياري: إن أردت أرقامًا عميقة من "
-                 "بياناتك الرسمية، زر «تعميق النتيجة بأرشيفي "
-                 "(اختياري)» في القلعة"
-                 + (f" — اختر قسم {hint} بصيغة JSON." if hint
-                    else ".")
-                 + " ليس شرطًا لعمل الأداة.")
-    if extra:
-        lines += extra
-    return "\n".join(lines)
+def _num(v, default=0):
+    """عدد من int/float/نص («1,234» / «12.5K» / «3M»)."""
+    if isinstance(v, bool):
+        return int(v)
+    if isinstance(v, (int, float)):
+        return int(v)
+    if isinstance(v, str):
+        t = v.strip().replace(",", "").replace("٬", "")
+        mult = 1
+        if t and t[-1] in "Kk":
+            mult, t = 1000, t[:-1]
+        elif t and t[-1] in "Mm":
+            mult, t = 1000000, t[:-1]
+        try:
+            return int(float(t) * mult)
+        except ValueError:
+            m = re.search(r"-?\d+(?:\.\d+)?", t)
+            return int(float(m.group(0))) if m else default
+    return default
+
+
+def _state_norm(v):
+    """حالة حضور موحدة: found / not_found / unknown."""
+    if v is True:
+        return "found"
+    if v is False:
+        return "not_found"
+    t = str(v or "").strip().lower()
+    if t in ("found", "exists", "exist", "present", "available", "yes",
+             "true", "ok", "200", "active", "public", "موجود", "ظاهر"):
+        return "found"
+    if t in ("not_found", "notfound", "absent", "missing", "no", "false",
+             "404", "none", "غير موجود"):
+        return "not_found"
+    if t.isdigit():
+        return "found" if int(t) == 200 else "unknown"
+    return "unknown"
+
+
+def _host_of(url):
+    t = str(url or "").strip().lower()
+    t = re.sub(r"^[a-z][a-z0-9+.-]*://", "", t)
+    t = t.split("/")[0].split("?")[0].split("#")[0].split("@")[-1]
+    return t.split(":")[0].strip(".")
+
+
+def _clean_url(url, limit=140):
+    """رابط للعرض: بلا سلسلة استعلام (قد تحمل رموز تتبع) وبلا خام."""
+    t = _scrub(str(url or "").strip())
+    t = t.split("?")[0].split("#")[0]
+    return t[:limit]
+
+
+_URL_RE = re.compile(r"https?://[^\s<>\"'()\[\]]+|www\.[^\s<>\"'()\[\]]+",
+                     re.I)
+
+
+def _extract_urls(text):
+    return [m.group(0).rstrip(".,،؛") for m in _URL_RE.finditer(
+        str(text or ""))]
+
+
+def _username_from_url(url):
+    t = str(url or "").strip().rstrip("/")
+    if not t:
+        return ""
+    host = _host_of(t)
+    parts = [p for p in re.sub(r"^[a-z][a-z0-9+.-]*://", "", t,
+                               flags=re.I).split("/") if p]
+    if host and parts and host in parts[0].lower():
+        parts = parts[1:]
+    cand = parts[0] if parts else ""
+    cand = cand.split("?")[0].split("#")[0].lstrip("@")
+    if cand.lower() in ("p", "reel", "reels", "stories", "profile.php",
+                        "watch", "groups", "pages", "people"):
+        return ""
+    return _clean(cand, 60)
+
+
+def _parse_ts(v):
+    ts = _ts(v)
+    if ts:
+        return ts
+    if isinstance(v, str) and v.strip():
+        t = v.strip().replace("Z", "+00:00")
+        for fmt in (None, "%Y-%m-%d", "%Y/%m/%d", "%d-%m-%Y",
+                    "%Y-%m-%d %H:%M:%S"):
+            try:
+                dt = (datetime.fromisoformat(t) if fmt is None
+                      else datetime.strptime(t, fmt))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return int(dt.timestamp())
+            except ValueError:
+                continue
+    return None
+
+
+def _username_analysis(username, provided=None):
+    """تحليل اسم المستخدم رقميًا — يُحسب هنا دائمًا، والممرر إثراء."""
+    u = str(username or "").strip().lstrip("@")
+    low = u.lower()
+    letters = sum(1 for c in u if c.isalpha())
+    digits = sum(1 for c in u if c.isdigit())
+    dots, unders, hyphens = u.count("."), u.count("_"), u.count("-")
+    runs = [len(m.group(0)) for m in re.finditer(r"(.)\1+", low)]
+    max_run = max(runs) if runs else (1 if u else 0)
+    repeated = sum(r - 1 for r in runs)
+    freq = Counter(low)
+    shannon = 0.0
+    if u:
+        shannon = -sum((c / len(u)) * math.log2(c / len(u))
+                       for c in freq.values())
+    pool = 0
+    if any(c.islower() for c in u):
+        pool += 26
+    if any(c.isupper() for c in u):
+        pool += 26
+    if digits:
+        pool += 10
+    if dots + unders + hyphens:
+        pool += 3
+    if any(ord(c) > 127 for c in u):
+        pool += 28
+    entropy = round(len(u) * math.log2(pool), 1) if pool > 1 else 0.0
+    official = [w for w in _OFFICIAL_WORDS if w in low]
+    years = re.findall(r"(?:19|20)\d{2}", u)
+    digit_runs = [len(m.group(0)) for m in re.finditer(r"\d+", u)]
+    vowels = sum(1 for c in low if c in "aeiou")
+    # قابلية تخمين/انتحال 0-100: قصير + كلمات رسمية + أرقام سنة/تكرار
+    guess = 0
+    if u:
+        guess += max(0, 30 - len(u) * 2)
+        guess += min(30, len(official) * 15)
+        guess += min(15, digits * 3)
+        guess += 10 if years else 0
+        guess += min(10, repeated * 3)
+        guess += 5 if (dots + unders + hyphens) >= 2 else 0
+        guess -= 15 if entropy >= 55 else 8 if entropy >= 40 else 0
+    analysis = {
+        "username": u, "length": len(u), "letters": letters,
+        "digits": digits, "dots": dots, "underscores": unders,
+        "hyphens": hyphens, "separators": dots + unders + hyphens,
+        "unique_chars": len(freq), "max_run": max_run,
+        "repeated_extra": repeated, "shannon_per_char": round(shannon, 2),
+        "entropy_bits": entropy, "pool": pool,
+        "official_hits": official, "years": years,
+        "longest_digit_run": max(digit_runs) if digit_runs else 0,
+        "vowels": vowels,
+        "starts_digit": bool(u and u[0].isdigit()),
+        "ends_digit": bool(u and u[-1].isdigit()),
+        "guessability": max(0, min(100, guess)),
+    }
+    if isinstance(provided, dict):
+        analysis["provided_keys"] = sorted(str(k) for k in provided)[:12]
+    return analysis
+
+
+def _lev_ratio(a, b):
+    a, b = str(a or "").lower(), str(b or "").lower()
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1,
+                           prev[j - 1] + (ca != cb)))
+        prev = cur
+    return round(1 - prev[-1] / max(len(a), len(b)), 3)
+
+
+def _masked_canonical(value, depth=0):
+    """نسخة مقنّعة قابلة للبصمة: لا بريد/هاتف/IP خام، لا استعلام روابط."""
+    if depth > 6:
+        return "…"
+    if isinstance(value, dict):
+        return {str(k): _masked_canonical(value[k], depth + 1)
+                for k in sorted(value, key=str)}
+    if isinstance(value, (list, tuple)):
+        return [_masked_canonical(x, depth + 1) for x in value[:200]]
+    if isinstance(value, str):
+        t = _scrub(value)
+        t = re.sub(r"(https?://[^\s?]+)\?[^\s]*", r"\1", t)
+        return t[:500]
+    if isinstance(value, (int, float, bool)) or value is None:
+        return value
+    return _scrub(str(value))[:200]
 
 
 def _public_contacts(public):
-    """بيانات اتصال مكشوفة في السطح العام — مقنّعة دائمًا، عدّادات فقط."""
+    """جهات مكشوفة من السطح العام الغني — مقنّعة دائمًا."""
+    pub = _as_dict(public)
+    profile = _as_dict(pub.get("profile"))
+    contacts = _as_dict(pub.get("contacts"))
     emails, phones = [], []
-    if not public:
-        return emails, phones
-    for key in ("emails_masked", "emails", "email"):
-        for v in _lst(public.get(key)) or (
-                [public.get(key)] if isinstance(public.get(key), str) else []):
-            emails.append(_mask_email(v))
-    for key in ("phones_masked", "phones", "phone"):
-        for v in _lst(public.get(key)) or (
-                [public.get(key)] if isinstance(public.get(key), str) else []):
-            phones.append(_mask_phone(v))
-    for key in ("bio", "display_name", "external_url", "website", "about"):
-        text = str(public.get(key) or "")
-        emails += [_mask_email(m.group(0)) for m in _EMAIL_RE.finditer(text)]
-        phones += [_mask_phone(m.group(0)) for m in _PHONE_RE.finditer(text)
+
+    def add_email(v):
+        for x in _as_list(v):
+            if isinstance(x, dict):
+                x = x.get("masked") or x.get("email") or x.get("value")
+            if x:
+                emails.append(_mask_email(x))
+
+    def add_phone(v):
+        for x in _as_list(v):
+            if isinstance(x, dict):
+                x = x.get("masked") or x.get("phone") or x.get("value")
+            if x:
+                phones.append(_mask_phone(x))
+
+    for src in (pub, profile, contacts):
+        for key in ("emails_masked", "emails", "email_masked", "email"):
+            add_email(src.get(key))
+        for key in ("phones_masked", "phones", "phone_masked"):
+            add_phone(src.get(key))
+        phone = src.get("phone")
+        if isinstance(phone, (list, str)) and phone:
+            add_phone(phone)
+    texts = [pub.get("bio"), pub.get("name"), pub.get("display_name"),
+             profile.get("bio"), pub.get("external_url"),
+             pub.get("website")]
+    texts += [t if isinstance(t, str) else _as_dict(t).get("text")
+              for t in _as_list(pub.get("texts"))]
+    for text in texts:
+        text = str(text or "")
+        emails += [_mask_email(m.group(0))
+                   for m in _EMAIL_RE.finditer(text)]
+        phones += [_mask_phone(m.group(0))
+                   for m in _PHONE_RE.finditer(text)
                    if len(re.sub(r"\D", "", m.group(0))) >= 9]
-    return sorted(set(emails)), sorted(set(phones))
+    return sorted(set(e for e in emails if e)), sorted(
+        set(p for p in phones if p))
+
+
+def _signals(ctx):
+    """كل الإشارات المقاسة من ctx في قاموس واحد — مصدر كل البطاقات."""
+    ctx = ctx if isinstance(ctx, dict) else {}
+    pub = _as_dict(ctx.get("public"))
+    profile = _as_dict(pub.get("profile"))
+    extra = _as_dict(profile.get("extra") or pub.get("extra"))
+    account = _account(ctx)
+    summary, prev = _summary(ctx), _prev(ctx)
+    now = _now(ctx)
+
+    username = ""
+    for cand in (account.get("username"), pub.get("username"),
+                 profile.get("username"), extra.get("username"),
+                 (summary or {}).get("archive_meta", {}).get("username")
+                 if isinstance((summary or {}).get("archive_meta"), dict)
+                 else None,
+                 _username_from_url(account.get("url")),
+                 _username_from_url(pub.get("url")),
+                 _username_from_url(profile.get("url"))):
+        cand = _clean(cand, 60).lstrip("@")
+        if cand:
+            username = cand
+            break
+    platform_raw = _clean(account.get("platform") or pub.get("platform")
+                          or profile.get("platform"), 30).lower()
+    platform = {"instagram": "إنستغرام", "facebook": "فيسبوك"}.get(
+        platform_raw, platform_raw)
+
+    name = _clean(pub.get("name") or pub.get("display_name")
+                  or profile.get("name") or profile.get("display_name")
+                  or extra.get("name"), 120)
+    bio = _scrub(str(profile.get("bio") or pub.get("bio")
+                     or extra.get("bio") or ""))[:600]
+    texts = []
+    for t in _as_list(pub.get("texts")) + _as_list(profile.get("texts")):
+        if isinstance(t, dict):
+            t = t.get("text") or t.get("caption") or t.get("body") or ""
+        t = _scrub(str(t or ""))[:600]
+        if t:
+            texts.append(t)
+    joined = "\n".join(x for x in [name, bio] + texts if x)
+
+    counts = {}
+    for src in (_as_dict(profile.get("counts")),
+                _as_dict(pub.get("counts")), extra, pub, profile):
+        for key in ("followers", "following", "posts", "stories",
+                    "highlights", "friends", "likes", "views",
+                    "comments", "reels", "videos", "groups", "pages"):
+            if key in src and key not in counts:
+                counts[key] = _num(src.get(key))
+
+    # روابط البايو: bio_links الغنية أولًا، ثم profile.links، ثم النص
+    links, seen_urls = [], set()
+
+    def add_link(item):
+        if isinstance(item, dict):
+            url = str(item.get("url") or item.get("href")
+                      or item.get("link") or "")
+            worst_raw = item.get("worst")
+            worst = _num(worst_raw, -1)
+            if worst < 0 and isinstance(worst_raw, str):
+                worst = {"critical": 10, "high": 8, "medium": 5,
+                         "low": 2, "clean": 0, "safe": 0}.get(
+                             worst_raw.strip().lower(), 0)
+            flags = item.get("flags")
+            flag_list = ([_clean(f, 60) for f in _as_list(flags)]
+                         if not isinstance(flags, (int, float))
+                         else [f"{int(flags)} علم"])
+            entry = {"url": _clean_url(url), "host": _host_of(
+                        item.get("final_host") or url),
+                     "final_host": _clean(item.get("final_host"), 100)
+                     or _host_of(url),
+                     "worst": max(0, worst), "flags": flag_list,
+                     "verdict": _clean(item.get("verdict"), 80)}
+        else:
+            url = str(item or "")
+            entry = {"url": _clean_url(url), "host": _host_of(url),
+                     "final_host": _host_of(url), "worst": 0,
+                     "flags": [], "verdict": ""}
+        if not entry["url"] and not entry["host"]:
+            return
+        key = entry["url"] or entry["host"]
+        if key in seen_urls:
+            return
+        seen_urls.add(key)
+        score, reasons = _suspicious_domain(entry["final_host"]
+                                            or entry["host"])
+        entry["domain_score"] = score
+        entry["domain_reasons"] = reasons
+        entry["risk"] = max(entry["worst"], score) + min(
+            3, len(entry["flags"]))
+        links.append(entry)
+
+    for item in _as_list(pub.get("bio_links")):
+        add_link(item)
+    for item in _as_list(profile.get("links")) + _as_list(pub.get("links")):
+        add_link(item)
+    for key in ("external_url", "website", "url"):
+        if pub.get(key) and _host_of(pub.get(key)) not in (
+                "instagram.com", "facebook.com", "www.instagram.com",
+                "www.facebook.com"):
+            add_link(pub.get(key))
+    for url in _extract_urls(joined):
+        add_link(url)
+    links.sort(key=lambda x: -x["risk"])
+
+    emails, phones = _public_contacts(pub)
+    contacts_in = _as_dict(pub.get("contacts"))
+    phone_flag = contacts_in.get("phone")
+    if phone_flag is None:
+        phone_flag = pub.get("phone")
+    phone_known = bool(phones) or phone_flag is True or (
+        isinstance(phone_flag, (list, str)) and bool(phone_flag))
+    phone_count = len(phones) or (1 if phone_known else 0)
+
+    xon = _as_dict(pub.get("xon"))
+    breaches_raw = xon.get("breaches")
+    breach_list = [_clean(b.get("name") if isinstance(b, dict) else b, 80)
+                   for b in _as_list(breaches_raw)
+                   if not isinstance(breaches_raw, (int, float))]
+    breach_count = (_num(breaches_raw) if isinstance(
+        breaches_raw, (int, float)) else len(breach_list))
+    leaks = _as_dict(pub.get("leaks"))
+    leak_sources = [_clean(s.get("name") if isinstance(s, dict) else s, 80)
+                    for s in _as_list(leaks.get("sources"))]
+    leak_typed = leaks.get("typed")
+    leak_plain = leaks.get("plain")
+    leak_count = (breach_count + len(leak_sources)
+                  + (_num(leak_typed) if isinstance(leak_typed,
+                                                    (int, float)) else 0)
+                  + (_num(leak_plain) if isinstance(leak_plain,
+                                                    (int, float)) else 0))
+
+    fingerprint = {}
+    fp_raw = pub.get("fingerprint") or profile.get("fingerprint") or {}
+    if isinstance(fp_raw, dict):
+        for plat, state in fp_raw.items():
+            fingerprint[_clean(plat, 40)] = _state_norm(
+                state.get("state") if isinstance(state, dict) else state)
+    elif isinstance(fp_raw, list):
+        for item in fp_raw:
+            if isinstance(item, dict):
+                plat = _clean(item.get("platform") or item.get("name"), 40)
+                if plat:
+                    fingerprint[plat] = _state_norm(item.get("state"))
+            elif isinstance(item, str) and item.strip():
+                fingerprint[_clean(item, 40)] = "found"
+    fp_found = sorted(p for p, s in fingerprint.items() if s == "found")
+    fp_absent = sorted(p for p, s in fingerprint.items()
+                       if s == "not_found")
+    fp_unknown = sorted(p for p, s in fingerprint.items()
+                        if s == "unknown")
+
+    similar = []
+    for item in _as_list(pub.get("similar")):
+        if isinstance(item, dict):
+            handle = _clean(item.get("handle") or item.get("username")
+                            or item.get("name"), 60).lstrip("@")
+            state = _state_norm(item.get("state")
+                                if item.get("state") is not None
+                                else "found")
+            plat = _clean(item.get("platform"), 40)
+        else:
+            handle = _clean(item, 60).lstrip("@")
+            state, plat = "found", ""
+        if handle and handle.lower() != username.lower():
+            similar.append({"handle": handle, "state": state,
+                            "platform": plat,
+                            "similarity": _lev_ratio(username, handle),
+                            "official_hits": [w for w in _OFFICIAL_WORDS
+                                              if w in handle.lower()]})
+    similar.sort(key=lambda x: -x["similarity"])
+    similar_found = [s for s in similar if s["state"] == "found"]
+
+    avatar = _as_dict(pub.get("avatar") or profile.get("avatar"))
+    avatar_out = {
+        "url": _clean_url(avatar.get("url"), 160),
+        "width": _num(avatar.get("width")), "height": _num(
+            avatar.get("height")),
+        "sha256": _clean(avatar.get("sha256"), 80),
+        "sharpness": avatar.get("sharpness"),
+    }
+    created_ts = None
+    for cand in (profile.get("created"), pub.get("created"),
+                 extra.get("created"),
+                 _as_dict((summary or {}).get("archive_meta")).get(
+                     "created_ts")):
+        created_ts = _parse_ts(cand)
+        if created_ts:
+            break
+    http_status = _num(pub.get("http_status") or pub.get("status_code")
+                       or profile.get("http_status"))
+    state_raw = _clean(pub.get("state") or profile.get("state"), 40)
+    state = _state_norm(state_raw) if state_raw else "unknown"
+    private = _is_private(pub, account)
+    if private is None:
+        for src in (profile, extra):
+            for key in ("is_private", "private"):
+                if isinstance(src.get(key), bool):
+                    private = src[key]
+            vis = str(src.get("visibility") or "").lower()
+            if vis in ("private", "خاص"):
+                private = True
+            elif vis in ("public", "عام"):
+                private = False
+    source = _clean(pub.get("source") or profile.get("source"), 100)
+    if not source:
+        source = ("قياس الرابط الممرر في ctx" if pub else
+                  "مدخلات ctx الممررة")
+    source = source.replace("؟", ".").replace("?", ".")
+
+    mentions = sorted(set(m.lstrip("@") for m in re.findall(
+        r"@[A-Za-z0-9_.]{2,40}", joined)))
+    hashtags = sorted(set(h.lstrip("#") for h in re.findall(
+        r"#[^\s#]{2,50}", joined)))
+    findings = []
+    for label, pattern in (("بريد", _EMAIL_RE), ("IP", _IP_RE),
+                           ("رابط", _URL_RE)):
+        for m in pattern.finditer(joined):
+            findings.append({"kind": label, "offset": m.start(),
+                             "length": len(m.group(0)),
+                             "masked": _scrub(m.group(0))[:80]})
+    for m in _PHONE_RE.finditer(joined):
+        if len(re.sub(r"\D", "", m.group(0))) >= 9:
+            findings.append({"kind": "هاتف", "offset": m.start(),
+                             "length": len(m.group(0)),
+                             "masked": _mask_phone(m.group(0))})
+    findings.sort(key=lambda x: x["offset"])
+
+    ua = _username_analysis(username, pub.get("username_analysis"))
+    seed_src = json.dumps(_masked_canonical(
+        {"public": pub, "username": username}), ensure_ascii=False,
+        sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return {
+        "ctx": ctx, "pub": pub, "profile": profile, "extra": extra,
+        "account": account, "summary": summary, "prev": prev, "now": now,
+        "username": username, "platform": platform, "name": name,
+        "bio": bio, "texts": texts, "joined": joined, "counts": counts,
+        "links": links, "emails": emails, "phones": phones,
+        "phone_known": phone_known, "phone_count": phone_count,
+        "xon_state": _clean(xon.get("state"), 40),
+        "breach_list": breach_list, "breach_count": breach_count,
+        "leak_sources": leak_sources, "leak_typed": leak_typed,
+        "leak_plain": leak_plain, "leak_count": leak_count,
+        "fingerprint": fingerprint, "fp_found": fp_found,
+        "fp_absent": fp_absent, "fp_unknown": fp_unknown,
+        "similar": similar, "similar_found": similar_found,
+        "avatar": avatar_out, "created_ts": created_ts,
+        "http_status": http_status, "state": state,
+        "state_raw": state_raw, "private": private, "source": source,
+        "mentions": mentions, "hashtags": hashtags,
+        "findings": findings, "ua": ua,
+        "seed": hashlib.sha256(seed_src).hexdigest(),
+        "canonical_bytes": len(seed_src),
+    }
+
+
+def _measured_line(S):
+    ua = S["ua"]
+    return (f"📏 مقاس: حالة={S['state']}، HTTP={S['http_status']}، "
+            f"اسم={ua['length']} حرفًا/إنتروبيا {ua['entropy_bits']} بت، "
+            f"بايو={len(S['bio'])} حرفًا، نصوص={len(S['texts'])}، "
+            f"روابط={len(S['links'])}، بريد مكشوف={len(S['emails'])}، "
+            f"هاتف مكشوف={S['phone_count']}، "
+            f"منصات حاضرة={len(S['fp_found'])}/{len(S['fingerprint'])}، "
+            f"مشابهة موجودة={len(S['similar_found'])}/"
+            f"{len(S['similar'])}، تسريبات={S['leak_count']}؛ "
+            f"المصدر: {S['source']}")
+
+
+_BANNED = ("لم تُ" + "جب", "لم تجب", "أجب بالأ" + "زرار",
+           "اجب بالأ" + "زرار", "تعميق اخت" + "ياري",
+           "تعميق النت" + "يجة", "لا يظهر من را" + "بط",
+           "لا تظهر من را" + "بط", "إجابا" + "تك",
+           "أكمل بقية الأس" + "ئلة")
+
+
+def _clean_card(text):
+    """حارس أخير: لا نصوص محظورة ولا أسئلة في أي بطاقة مخرجة."""
+    out = []
+    for line in str(text or "").split("\n"):
+        if any(b in line for b in _BANNED):
+            continue
+        out.append(line.replace("؟", ".").replace("?", "."))
+    return "\n".join(out).strip()
+
+
+def _card(no, ctx, S, lines):
+    body = _head(no, ctx)
+    body.append(_measured_line(S))
+    body += [str(x) for x in lines]
+    return _clean_card("\n".join(body))
+
+
+def _doc(filename, data, caption):
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    return (filename, data, caption)
+
+
+def _sum_cnt(S, key, which="summary"):
+    return _cnt(S.get(which), key)
+
+
+def _summary_enrichment(S):
+    """أرقام summary/prev الحقيقية إن مُرّرا — سطر واحد محسوب."""
+    if not S["summary"]:
+        return []
+    keys = (("sessions", "جلسات"), ("devices", "أجهزة"),
+            ("apps", "تطبيقات"), ("advertisers", "معلنون"),
+            ("ad_interests", "اهتمامات"), ("followers", "متابِعون"),
+            ("following", "متابَعون"), ("checkins", "حضور"),
+            ("failed_logins", "دخول فاشل"))
+    parts = [f"{label}={_sum_cnt(S, key)}" for key, label in keys]
+    line = "📊 أرقام ملخص ممرر: " + "، ".join(parts)
+    if S["prev"]:
+        deltas = [f"{label} {_sum_cnt(S, key) - _sum_cnt(S, key, 'prev'):+d}"
+                  for key, label in keys[:5]]
+        line += "؛ فرق عن السابق: " + "، ".join(deltas)
+    return [line]
+
+
+def _keyword_counts(S, lexicon):
+    low = S["joined"].lower()
+    out = []
+    for label, words in lexicon.items():
+        hits = [(w, low.count(w.lower())) for w in words
+                if low.count(w.lower())]
+        total = sum(c for _w, c in hits)
+        out.append((label, total, hits))
+    return sorted(out, key=lambda x: -x[1])
+
+
+def _link_lines(S, limit=12):
+    if not S["links"]:
+        return [f"🔗 روابط مقاسة: 0 في بايو من {len(S['bio'])} حرفًا "
+                f"و{len(S['texts'])} نصًا."]
+    lines = [f"🔗 روابط مقاسة: {len(S['links'])}، أعلى خطر "
+             f"{S['links'][0]['risk']}:"]
+    for link in S["links"][:limit]:
+        flags = "، ".join(link["flags"][:4]) or "0 علم"
+        verdict = f"، حكم={link['verdict']}" if link["verdict"] else ""
+        lines.append(f"• {link['url'] or link['host']} — مضيف أخير="
+                     f"{link['final_host']}، خطر={link['risk']}، "
+                     f"worst={link['worst']}، أعلام: {flags}{verdict}")
+    return lines
+
+
+def _fingerprint_lines(S):
+    total = len(S["fingerprint"])
+    lines = [f"🧬 بصمة حضور: حاضرة {len(S['fp_found'])}/{total}، "
+             f"غائبة {len(S['fp_absent'])}/{total}، "
+             f"غير محسومة {len(S['fp_unknown'])}/{total}."]
+    if S["fp_found"]:
+        lines.append("✅ حاضرة: " + "، ".join(S["fp_found"][:20]))
+    if S["fp_absent"]:
+        lines.append("⬜ غائبة: " + "، ".join(S["fp_absent"][:20]))
+    if S["fp_unknown"]:
+        lines.append("◐ غير محسومة: " + "، ".join(S["fp_unknown"][:20]))
+    return lines
+
+
+def _similar_lines(S, limit=12):
+    if not S["similar"]:
+        return ["👥 أسماء مشابهة مقاسة: 0 مرشحًا في المدخلات."]
+    lines = [f"👥 أسماء مشابهة: {len(S['similar_found'])} موجودة من "
+             f"{len(S['similar'])} مرشحًا، أعلى تشابه "
+             f"{S['similar'][0]['similarity']:.0%}:"]
+    for s in S["similar"][:limit]:
+        official = ("، كلمات رسمية: " + "، ".join(s["official_hits"])
+                    if s["official_hits"] else "")
+        plat = f" على {s['platform']}" if s["platform"] else ""
+        lines.append(f"• @{s['handle']}{plat} — حالة={s['state']}، "
+                     f"تشابه={s['similarity']:.0%}{official}")
+    return lines
+
+
+def _contacts_lines(S):
+    lines = [f"📇 جهات مكشوفة مقاسة: بريد {len(S['emails'])}، "
+             f"هاتف {S['phone_count']}."]
+    lines += [f"• بريد مقنّع: {e} (نطاق {_domain_of_masked(e)})"
+              for e in S["emails"][:10]]
+    lines += [f"• هاتف مقنّع: {p}" for p in S["phones"][:5]]
+    if S["phone_known"] and not S["phones"]:
+        lines.append("• هاتف: وجوده مقاس بقيمة منطقية، رقمه مقنّع كليًا.")
+    return lines
+
+
+def _ua_line(S):
+    ua = S["ua"]
+    official = "، ".join(ua["official_hits"]) or "0"
+    return (f"🔤 تحليل الاسم @{S['username'] or '—'}: طول {ua['length']}، "
+            f"حروف {ua['letters']}، أرقام {ua['digits']}، نقاط "
+            f"{ua['dots']}، شرطات سفلية {ua['underscores']}، شرطات "
+            f"{ua['hyphens']}، فريدة {ua['unique_chars']}، أطول تكرار "
+            f"{ua['max_run']}، إنتروبيا {ua['entropy_bits']} بت، "
+            f"قابلية تخمين {ua['guessability']}/100، كلمات رسمية: "
+            f"{official}.")
+
+
+def _surfaces_ranked(S):
+    """أسطح مكشوفة مرتبة بخطر محسوب من إشاراتها — أسماء حقيقية."""
+    surfaces = []
+    for plat in S["fp_found"]:
+        surfaces.append((6, f"حضور على {plat}"))
+    for link in S["links"]:
+        surfaces.append((min(12, link["risk"] + 2),
+                         f"رابط {link['final_host']}"))
+    for s in S["similar_found"]:
+        surfaces.append((round(4 + s["similarity"] * 8),
+                         f"اسم مشابه @{s['handle']}"))
+    if S["emails"]:
+        surfaces.append((min(12, 4 + len(S["emails"]) * 3),
+                         f"بريد مكشوف {S['emails'][0]}"))
+    if S["phone_known"]:
+        surfaces.append((9, "هاتف مكشوف الوجود"))
+    if S["leak_count"]:
+        surfaces.append((min(14, 5 + S["leak_count"] * 2),
+                         f"تسريبات بعدد {S['leak_count']}"))
+    if S["avatar"]["url"] or S["avatar"]["sha256"]:
+        surfaces.append((4, "صورة حساب مقاسة البصمة/الأبعاد"))
+    if S["summary"]:
+        for key, label, cap in (("apps", "تطبيقات مرتبطة", 10),
+                                ("sessions", "جلسات", 10),
+                                ("advertisers", "معلنون", 8)):
+            n = _sum_cnt(S, key)
+            if n:
+                surfaces.append((min(cap, 2 + n), f"{label} بعدد {n}"))
+    return sorted(surfaces, key=lambda x: -x[0])
+
+
+# ── درجة التعرض: جدول بنود محسوبة من إشارات مقاسة فقط ──────────────
+def _exposure_items(S):
+    items = []
+
+    def add(key, name, points, maximum, reason):
+        items.append({"key": key, "name": name,
+                      "points": int(max(0, min(round(points), maximum))),
+                      "max": maximum, "reason": reason,
+                      "measured": True})
+
+    if S["private"] is True:
+        vis, vis_reason = 1, "حساب خاص مقاس، حالة=" + S["state"]
+    elif S["private"] is False:
+        vis, vis_reason = 10, "حساب عام مقاس، حالة=" + S["state"]
+    elif S["state"] == "found":
+        vis, vis_reason = 8, f"ظاهر علنًا، HTTP={S['http_status']}"
+    elif S["state"] == "not_found":
+        vis, vis_reason = 2, f"غير ظاهر بهذه الصيغة، HTTP={S['http_status']}"
+    else:
+        vis, vis_reason = 5, f"حالة غير محسومة، HTTP={S['http_status']}"
+    add("visibility", "ظهور الحساب", vis, 10, vis_reason)
+
+    contact_pts = min(12, len(S["emails"]) * 5 + S["phone_count"] * 6)
+    add("contacts", "جهات اتصال مكشوفة", contact_pts, 12,
+        f"بريد {len(S['emails'])}، هاتف {S['phone_count']}")
+
+    link_risk = sum(min(5, link["risk"]) for link in S["links"])
+    add("bio_links", "خطر روابط البايو", min(10, link_risk), 10,
+        f"روابط {len(S['links'])}، مجموع خطر بعد سقف 5 لكل رابط {link_risk}، "
+        f"أعلى خطر {S['links'][0]['risk'] if S['links'] else 0}")
+
+    fp_pts = min(7, len(S["fp_found"]) * 1.5)
+    sim_pts = min(5, len(S["similar_found"]) * 1.5
+                  + (S["similar"][0]["similarity"] * 2
+                     if S["similar_found"] else 0))
+    add("presence", "حضور منصات وأسماء مشابهة", fp_pts + sim_pts, 12,
+        f"منصات حاضرة {len(S['fp_found'])}/{len(S['fingerprint'])}، "
+        f"مشابهة موجودة {len(S['similar_found'])}/{len(S['similar'])}")
+
+    add("leaks", "تسريبات وبريد مسرّب", min(14, S["leak_count"] * 3), 14,
+        f"اختراقات {S['breach_count']}، مصادر تسريب "
+        f"{len(S['leak_sources'])}، مجموع إشارات {S['leak_count']}")
+
+    add("username", "قابلية تخمين اسم المستخدم",
+        S["ua"]["guessability"] / 10, 10,
+        f"طول {S['ua']['length']}، إنتروبيا {S['ua']['entropy_bits']} بت، "
+        f"قابلية {S['ua']['guessability']}/100")
+
+    bio_pts = min(8, len(S["bio"]) // 60 + len(S["mentions"])
+                  + len(S["hashtags"]) + len(S["texts"]))
+    if S["summary"]:
+        pm = _as_dict(S["summary"].get("posts_meta"))
+        cm = _as_dict(S["summary"].get("comments_meta"))
+        bio_pts = min(8, bio_pts + _num(pm.get("with_location"))
+                      + min(3, _num(cm.get("with_contact_flags"))))
+    add("bio_text", "كثافة معلومات البايو والنصوص", bio_pts, 8,
+        f"بايو {len(S['bio'])} حرفًا، نصوص {len(S['texts'])}، "
+        f"إشارات @{len(S['mentions'])}، وسوم {len(S['hashtags'])}")
+
+    avatar = S["avatar"]
+    avatar_pts = (2 if avatar["url"] or avatar["sha256"] else 0) + (
+        2 if avatar["width"] >= 400 or avatar["height"] >= 400 else
+        1 if avatar["width"] or avatar["height"] else 0)
+    add("avatar", "بصمة صورة الحساب", avatar_pts, 4,
+        f"أبعاد {avatar['width']}×{avatar['height']}، بصمة "
+        f"{'موجودة' if avatar['sha256'] else '0'}، حدة "
+        f"{avatar['sharpness'] if avatar['sharpness'] is not None else 0}")
+
+    followers = S["counts"].get("followers", 0)
+    audience_pts = (5 if followers >= 100000 else 4 if followers >= 10000
+                    else 3 if followers >= 1000 else 2 if followers >= 100
+                    else 1 if followers else 0)
+    surface_pts = audience_pts
+    surface_reason = f"متابِعون مقاسون {followers}"
+    if S["summary"]:
+        apps, sessions = _sum_cnt(S, "apps"), _sum_cnt(S, "sessions")
+        adv = _sum_cnt(S, "advertisers")
+        surface_pts = min(10, audience_pts + min(3, apps)
+                          + min(2, max(0, sessions - 2))
+                          + min(2, adv // 20))
+        surface_reason += (f"، تطبيقات {apps}، جلسات {sessions}، "
+                           f"معلنون {adv}")
+    add("surface", "حجم سطح الحساب", surface_pts, 10, surface_reason)
+
+    recovery_pts = 0
+    recovery_reason = (f"بريد معروف مقنّع {len(S['emails'])}، "
+                       f"هاتف معروف {S['phone_count']}")
+    if S["summary"]:
+        rec = _as_dict(S["summary"].get("recovery"))
+        n_e = len(_lst(rec.get("emails_masked")))
+        n_p = len(_lst(rec.get("phones_masked")))
+        domains = [_domain_of_masked(x)
+                   for x in _lst(rec.get("emails_masked"))]
+        disposable = sum(1 for d in domains if d in _DISPOSABLE_DOMAINS)
+        recovery_pts = (6 if n_e + n_p == 0 else 3 if n_e + n_p == 1
+                        else 0) + min(4, disposable * 2) + min(
+                            3, _sum_cnt(S, "failed_logins"))
+        recovery_reason = (f"وسائل استرداد بريد {n_e}/هاتف {n_p}، "
+                           f"مؤقت {disposable}، دخول فاشل "
+                           f"{_sum_cnt(S, 'failed_logins')}")
+    else:
+        recovery_pts = min(10, S["leak_count"] * 2
+                           + (3 if S["emails"] and S["phone_known"]
+                              else 1 if S["emails"] or S["phone_known"]
+                              else 0))
+    add("recovery", "سطح الاسترداد والاستهداف", recovery_pts, 10,
+        recovery_reason)
+    return items
+
+
+def exposure_score(summary, answers=None, public=None):
+    """درجة تعرض /100 بجدول بنود محسوبة من إشارات مقاسة.
+
+    answers تُقبل للتوافق الرجعي ولا تُستعمل: الدرجة من public الغني
+    وتحليل الاسم وأرقام summary إن مُرّر. coverage نسبة مجموعات
+    الإشارات الحاضرة فعليًا في المدخلات.
+    """
+    ctx = {"summary": summary if isinstance(summary, dict) else None,
+           "public": public if isinstance(public, dict) else None,
+           "answers": answers or {}}
+    S = _signals(ctx)
+    items = _exposure_items(S)
+    score = sum(i["points"] for i in items)
+    groups = [bool(S["username"]), bool(S["state_raw"] or S["http_status"]),
+              bool(S["bio"] or S["texts"]), bool(S["links"]),
+              bool(S["emails"] or S["phone_known"]),
+              bool(S["fingerprint"]), bool(S["similar"]),
+              bool(S["leak_count"] or S["xon_state"]),
+              bool(S["avatar"]["url"] or S["avatar"]["sha256"]),
+              bool(S["counts"]), bool(S["summary"]),
+              bool(S["created_ts"] or S["extra"])]
+    coverage = round(sum(groups) / len(groups) * 100)
+    grade = ("🔴 تعرّض عالٍ جدًا" if score >= 70 else
+             "🟠 تعرّض عالٍ" if score >= 45 else
+             "🟡 تعرّض متوسط" if score >= 25 else "🟢 تعرّض منخفض")
+    lines = [f"🎯 درجة التعرض: {score}/100 — {grade}",
+             _measured_line(S),
+             f"📊 تغطية مجموعات الإشارات: {sum(groups)}/{len(groups)} "
+             f"({coverage}%)؛ الدرجة مجموع بنود الجدول التالي حرفيًا."]
+    for i in sorted(items, key=lambda x: -x["points"]):
+        lines.append(f"• {i['name']}: {i['points']}/{i['max']} — "
+                     f"{i['reason']} {_bar(i['points'], i['max'])}")
+    lines.append(f"🧮 المجموع المحسوب: {'+'.join(str(i['points']) for i in items)}"
+                 f" = {score}/100.")
+    return {"score": int(score), "items": items, "coverage": coverage,
+            "grade": grade, "card": _clean_card("\n".join(lines))}
+
+
+def _exp(S):
+    """exposure_score مع اسم/منصة الحساب حتى لا يضيع تحليل الاسم."""
+    pub = dict(S["pub"])
+    pub.setdefault("username", S["username"])
+    pub.setdefault("platform", S["platform"])
+    return exposure_score(S["summary"], None, pub)
+
+
+# ── توليدات حقيقية: عبارات، هوية، قوائم، PDF ────────────────────────
+def _passphrase(words, n_words):
+    symbols = "!@#$%&*"
+    chosen = [secrets.choice(words) for _ in range(n_words)]
+    phrase = "-".join(chosen) + f"-{secrets.randbelow(100):02d}" \
+        + secrets.choice(symbols)
+    bits = (n_words * math.log2(len(words)) + math.log2(100)
+            + math.log2(len(symbols)))
+    return phrase, round(bits)
+
+
+def _alias_candidates(S, count=8):
+    base = re.sub(r"[^a-z0-9]", "", S["username"].lower()) or "account"
+    seed = S["seed"]
+    out = []
+    for i in range(count):
+        suffix = seed[i * 4:(i + 1) * 4]
+        cand = f"{base}.{suffix}" if i % 2 == 0 else f"{base}_{suffix}"
+        out.append(cand[:30])
+    return out
+
+
+def _tailored_blocklist(S):
+    words = list(_BLOCKLIST_READY)
+    for s in S["similar_found"]:
+        words.append("@" + s["handle"])
+        words.append(s["handle"])
+    for link in S["links"]:
+        if link["host"]:
+            words.append(link["host"])
+        if link["final_host"] and link["final_host"] != link["host"]:
+            words.append(link["final_host"])
+    if S["username"]:
+        words += [f"{S['username']} official", f"{S['username']} support",
+                  f"دعم {S['username']}", f"توثيق {S['username']}"]
+    seen, out = set(), []
+    for w in words:
+        key = w.strip().lower()
+        if key and key not in seen:
+            seen.add(key)
+            out.append(w.strip())
+    return out
+
+
+def _make_pdf(title, lines):
+    """PDF فعلي بسيط وصحيح البنية (نص ASCII: أسماء وأرقام وبصمات)."""
+    def esc(t):
+        return (str(t).encode("ascii", "replace").decode("ascii")
+                .replace("\\", "\\\\").replace("(", "\\(")
+                .replace(")", "\\)"))
+    all_lines = [title, ""] + [str(x) for x in lines]
+    pages = [all_lines[i:i + 44] for i in range(0, len(all_lines), 44)] \
+        or [[title]]
+    objects = []
+
+    def add_obj(body):
+        objects.append(body if isinstance(body, bytes)
+                       else body.encode("ascii", "replace"))
+        return len(objects)
+
+    font_id = add_obj("<< /Type /Font /Subtype /Type1 "
+                      "/BaseFont /Helvetica >>")
+    page_ids = []
+    for page in pages:
+        stream = ["BT /F1 11 Tf 48 792 Td 15 TL"]
+        for line in page:
+            stream.append(f"({esc(line[:110])}) Tj T*")
+        stream.append("ET")
+        data = "\n".join(stream).encode("ascii", "replace")
+        content_id = add_obj(b"<< /Length " + str(len(data)).encode()
+                             + b" >>\nstream\n" + data + b"\nendstream")
+        page_id = add_obj(f"<< /Type /Page /Parent PAGES_ID 0 R "
+                          f"/MediaBox [0 0 612 842] /Contents "
+                          f"{content_id} 0 R /Resources << /Font "
+                          f"<< /F1 {font_id} 0 R >> >> >>")
+        page_ids.append(page_id)
+    pages_id = add_obj(f"<< /Type /Pages /Kids "
+                       f"[{' '.join(str(p) + ' 0 R' for p in page_ids)}] "
+                       f"/Count {len(page_ids)} >>")
+    objects = [o.replace(b"PAGES_ID", str(pages_id).encode())
+               for o in objects]
+    catalog_id = add_obj(f"<< /Type /Catalog /Pages {pages_id} 0 R >>")
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n".encode()
+    out += b"0000000000 65535 f \n"
+    for off in offsets:
+        out += f"{off:010d} 00000 n \n".encode()
+    out += (f"trailer\n<< /Size {len(objects) + 1} /Root "
+            f"{catalog_id} 0 R >>\nstartxref\n{xref}\n%%EOF\n").encode()
+    return bytes(out)
+
+
+def _report_lines(S, exp=None):
+    exp = exp or _exp(S)
+    ua = S["ua"]
+    lines = [
+        f"username: @{S['username'] or '-'}",
+        f"platform: {S['platform'] or '-'}",
+        f"state: {S['state']} http: {S['http_status']}",
+        f"source: {S['source']}",
+        f"exposure: {exp['score']}/100 coverage: {exp['coverage']}%",
+        f"username length: {ua['length']} digits: {ua['digits']} "
+        f"entropy_bits: {ua['entropy_bits']} "
+        f"guessability: {ua['guessability']}/100",
+        f"bio_chars: {len(S['bio'])} texts: {len(S['texts'])} "
+        f"links: {len(S['links'])} mentions: {len(S['mentions'])} "
+        f"hashtags: {len(S['hashtags'])}",
+        f"emails_masked: {len(S['emails'])} "
+        f"phone_known: {S['phone_count']}",
+        f"fingerprint_found: {len(S['fp_found'])}/"
+        f"{len(S['fingerprint'])} {', '.join(S['fp_found'])}",
+        f"similar_found: {len(S['similar_found'])}/"
+        f"{len(S['similar'])} "
+        f"{', '.join(s['handle'] for s in S['similar_found'])}",
+        f"breaches: {S['breach_count']} leak_signals: {S['leak_count']}",
+        f"avatar: {S['avatar']['width']}x{S['avatar']['height']} "
+        f"sha256: {S['avatar']['sha256'][:32]}",
+        f"created: {_fmt_date(S['created_ts'])}",
+        f"followers: {S['counts'].get('followers', 0)} "
+        f"following: {S['counts'].get('following', 0)} "
+        f"posts: {S['counts'].get('posts', 0)}",
+        "",
+        "exposure items:",
+    ]
+    lines += [f"- {i['key']}: {i['points']}/{i['max']}"
+              for i in exp["items"]]
+    lines += ["", "bio links:"]
+    lines += [f"- {link['url'] or link['host']} risk={link['risk']} "
+              f"final_host={link['final_host']}" for link in S["links"]]
+    lines += ["", "masked contacts:"]
+    lines += [f"- {e}" for e in S["emails"]]
+    lines += [f"- {p}" for p in S["phones"]]
+    lines += ["", f"scan_seed_sha256: {S['seed']}",
+              f"generated_utc: {_fmt_ts(S['now'])}"]
+    return lines
+
 
 
 def _is_private(public, account=None):
@@ -988,157 +1934,6 @@ def _bar(n, top, width=10):
     return "█" * filled + "·" * (width - filled)
 
 
-# ── درجة التعرض (36) ─────────────────────────────────────────────────
-def exposure_score(summary, answers=None, public=None):
-    """درجة تعرض /100 ببنود مفسرة. الأعلى = مكشوف أكثر.
-
-    كل بند له حد أقصى معلن ومجموع الحدود 100. البند غير المقاس (لا أرشيف
-    ولا رابط ولا إجابة) يُعلن «غير مقاس» ولا يضيف نقاطًا وهمية، وتُعرض
-    تغطية القياس بجانب الدرجة دائمًا.
-    """
-    s = summary if isinstance(summary, dict) and summary else None
-    pub = public if isinstance(public, dict) and public else None
-    ctx = {"summary": s, "public": pub, "answers": answers or {}}
-    items = []
-
-    def add(key, name, points, maximum, reason, measured=True):
-        items.append({"key": key, "name": name,
-                      "points": int(max(0, min(points, maximum))),
-                      "max": maximum, "reason": reason,
-                      "measured": bool(measured)})
-
-    private = _is_private(pub)
-    if private is None:
-        add("public_account", "حساب عام مفتوح", 0, 10,
-            "غير مقاس: لا بيانات سطح عام بعد", measured=False)
-    elif private:
-        add("public_account", "حساب عام مفتوح", 0, 10, "الحساب خاص")
-    else:
-        add("public_account", "حساب عام مفتوح", 10, 10,
-            "الحساب عام: المحتوى والمتابِعون مكشوفون لأي زائر")
-
-    emails, phones = _public_contacts(pub)
-    if pub is None:
-        add("bio_contacts", "بيانات اتصال في البايو", 0, 10,
-            "غير مقاس: لا بيانات سطح عام بعد", measured=False)
-    else:
-        pts = min(10, 6 * len(emails) + 6 * len(phones))
-        add("bio_contacts", "بيانات اتصال في البايو", pts, 10,
-            f"بريد مكشوف {len(emails)}، رقم مكشوف {len(phones)} (مقنّعة هنا)")
-
-    two_fa = _ans_any(ctx, [(36, "t36_2fa"), (42, "t42_2fa"),
-                            (35, "t35_2fa"), (2, "t2_2fa_app")])
-    if two_fa is None:
-        add("two_fa", "غياب التحقق بخطوتين", 0, 15,
-            "غير مقاس: أجب عن سؤال التحقق بخطوتين بالأزرار", measured=False)
-    elif two_fa == "yes":
-        add("two_fa", "غياب التحقق بخطوتين", 0, 15, "مفعّل حسب إجابتك")
-    elif two_fa == "no":
-        add("two_fa", "غياب التحقق بخطوتين", 15, 15,
-            "غير مفعّل: كلمة مرور واحدة تكفي لاختراقك")
-    else:
-        add("two_fa", "غياب التحقق بخطوتين", 8, 15, "لا تعرف حالته")
-
-    reuse = _ans_any(ctx, [(36, "t36_password_reuse"), (2, "t2_reuse")])
-    if reuse is None:
-        add("reuse", "إعادة استخدام كلمة المرور", 0, 10,
-            "غير مقاس: أجب بالأزرار", measured=False)
-    else:
-        add("reuse", "إعادة استخدام كلمة المرور",
-            10 if reuse == "yes" else 4 if reuse == "unknown" else 0, 10,
-            "مستخدمة في مكان آخر" if reuse == "yes" else
-            "غير مؤكد" if reuse == "unknown" else "فريدة حسب إجابتك")
-
-    if s is None:
-        for key, name, maximum in (
-                ("recovery", "ضعف وسائل الاسترداد", 10),
-                ("sessions_devices", "جلسات وأجهزة كثيرة", 10),
-                ("apps", "تطبيقات مرتبطة", 8),
-                ("advertisers", "معلنون واهتمامات", 7),
-                ("location", "بصمات موقع", 10),
-                ("contact_flags", "بيانات اتصال في تعليقات/كابشنات", 5),
-                ("suspicious_domains", "نطاقات مشبوهة في الرسائل", 5)):
-            add(key, name, 0, maximum,
-                "غير مقاس: لا ملخص أرشيف بعد", measured=False)
-    else:
-        rec = s.get("recovery") or {}
-        n_emails = len(_lst(rec.get("emails_masked")))
-        n_phones = len(_lst(rec.get("phones_masked")))
-        domains = [_domain_of_masked(x) for x in _lst(rec.get("emails_masked"))]
-        disposable = [d for d in domains if d in _DISPOSABLE_DOMAINS]
-        pts = 0
-        reasons = []
-        if n_emails == 0 and n_phones == 0:
-            pts += 10
-            reasons.append("لا وسيلة استرداد في الأرشيف")
-        elif n_emails + n_phones == 1:
-            pts += 5
-            reasons.append("وسيلة استرداد واحدة = نقطة فشل واحدة")
-        if disposable:
-            pts += 5
-            reasons.append(f"بريد مؤقت مرتبط: {', '.join(disposable)}")
-        add("recovery", "ضعف وسائل الاسترداد", pts, 10,
-            "؛ ".join(reasons) or f"بريد {n_emails} ورقم {n_phones} مقنّعة")
-
-        n_sess, n_dev = _cnt(s, "sessions"), _cnt(s, "devices")
-        pts = min(10, max(0, n_sess - 2) + max(0, n_dev - 2))
-        add("sessions_devices", "جلسات وأجهزة كثيرة", pts, 10,
-            f"جلسات {n_sess}، أجهزة {n_dev} (أول جلستين/جهازين بلا نقاط)")
-
-        n_apps = _cnt(s, "apps")
-        add("apps", "تطبيقات مرتبطة", min(8, n_apps), 8,
-            f"{n_apps} تطبيقًا مرتبطًا (نقطة لكل تطبيق حتى 8)")
-
-        n_adv, n_int = _cnt(s, "advertisers"), _cnt(s, "ad_interests")
-        pts = min(7, n_adv // 20 + n_int // 10)
-        add("advertisers", "معلنون واهتمامات", pts, 7,
-            f"معلنون {n_adv}، اهتمامات {n_int}")
-
-        pm = s.get("posts_meta") or {}
-        n_loc = int(pm.get("with_location") or 0)
-        n_check = _cnt(s, "checkins")
-        pts = min(10, n_loc + n_check)
-        add("location", "بصمات موقع", pts, 10,
-            f"منشورات بموقع {n_loc}، تسجيلات حضور {n_check}")
-
-        cm = s.get("comments_meta") or {}
-        flags = int(cm.get("with_contact_flags") or 0)
-        cap = (pm.get("caption_flags") or {})
-        cap_flags = int(cap.get("with_email") or 0) + int(cap.get("with_phone") or 0)
-        add("contact_flags", "بيانات اتصال في تعليقات/كابشنات",
-            min(5, flags + cap_flags), 5,
-            f"أعلام اتصال في تعليقات {flags} وكابشنات {cap_flags} (بلا نصوص)")
-
-        suspicious = [d for d, _c in _lst(s.get("message_domains"))
-                      if _suspicious_domain(d)[0] >= 4]
-        add("suspicious_domains", "نطاقات مشبوهة في الرسائل",
-            min(5, len(suspicious)), 5,
-            f"{len(suspicious)} نطاقًا عالي الاشتباه في روابط الرسائل")
-
-    score = sum(i["points"] for i in items)
-    measured_max = sum(i["max"] for i in items if i["measured"])
-    coverage = round(measured_max / 100 * 100)
-    if score >= 70:
-        grade = "🔴 تعرّض عالٍ جدًا"
-    elif score >= 45:
-        grade = "🟠 تعرّض عالٍ"
-    elif score >= 25:
-        grade = "🟡 تعرّض متوسط"
-    else:
-        grade = "🟢 تعرّض منخفض"
-    lines = [f"🎯 درجة التعرض: {score}/100 — {grade}",
-             f"📏 تغطية القياس: {coverage}% من البنود مقاسة فعلًا؛ "
-             f"غير المقاس لا يضيف نقاطًا ولا يُخفى.", ""]
-    for i in sorted(items, key=lambda x: -x["points"]):
-        mark = f"{i['points']}/{i['max']}" if i["measured"] else "غير مقاس"
-        lines.append(f"• {i['name']}: {mark} — {i['reason']}")
-    worst = [i for i in items if i["measured"] and i["points"] > 0]
-    if worst:
-        lines += ["", "🛠️ ابدأ بالأعلى نقاطًا أعلاه؛ كل بند له أداة في "
-                      "القلعة تعالجه بالأزرار."]
-    return {"score": int(score), "items": items, "coverage": coverage,
-            "grade": grade, "card": "\n".join(lines)}
-
 
 # ── تشفير تقرير (48) ─────────────────────────────────────────────────
 def encrypt_report(text):
@@ -1167,870 +1962,685 @@ def encrypt_report(text):
     return proc.stdout, passphrase
 
 
-# ── أدوات الشبح الأبيض 1-13 ──────────────────────────────────────────
+
+# ── أدوات الشبح الأبيض 1-25: أشقاء مقاسة بالرابط فقط ────────────────
 def _t01(ctx):
-    lines = _head(1, ctx)
-    lines.append("عبارات مولّدة الآن بعشوائية تشفيرية (secrets) — لا تُحفظ "
-                 "عندنا، وكل ضغطة تولّد غيرها:")
-    symbols = "!@#$%&*?"
-    for label, words, n_words in (("🇾🇪 عربية", _WORDS_AR, 6),
-                                  ("🇬🇧 إنجليزية", _WORDS_EN, 6),
-                                  ("🔀 مختلطة", _WORDS_AR + _WORDS_EN, 6)):
-        chosen = [secrets.choice(words) for _ in range(n_words)]
-        digit = secrets.randbelow(100)
-        symbol = secrets.choice(symbols)
-        phrase = "-".join(chosen) + f"-{digit:02d}{symbol}"
-        bits = (n_words * math.log2(len(words)) + math.log2(100)
-                + math.log2(len(symbols)))
-        lines.append(f"\n{label} ({len(words)} كلمة في القائمة):")
+    S = _signals(ctx)
+    exp = _exp(S)
+    n_words = 7 if exp["score"] >= 45 else 6
+    lines = [f"🔑 عبارات مولّدة الآن بعشوائية تشفيرية؛ طولها {n_words} "
+             f"كلمات لأن درجة تعرضك المحسوبة {exp['score']}/100، "
+             f"وإنتروبيا اسمك {S['ua']['entropy_bits']} بت."]
+    for label, words in (("🇾🇪 عربية", _WORDS_AR),
+                         ("🇬🇧 إنجليزية", _WORDS_EN),
+                         ("🔀 مختلطة", _WORDS_AR + _WORDS_EN)):
+        phrase, bits = _passphrase(words, n_words)
+        lines.append(f"{label} من قائمة {len(words)} كلمة، قوة {bits} بت:")
         lines.append(f"`{phrase}`")
-        lines.append(f"💪 القوة ≈ {bits:.0f} بت — تخمينها عمليًا مستحيل "
-                     f"بمعدلات الهجوم الحالية.")
-    lines += ["", "📌 اختر واحدة لحسابك الأهم (البريد أولًا)، واحفظها في "
-                  "مدير كلمات مرور (الأداة 2) لا في صورة ولا ملاحظة مكشوفة.",
-              "لا تعيد استخدامها في أي حساب آخر، ولو قصّرتها قلّت البتات "
-              "بنحو 7 لكل كلمة تحذفها."]
-    return "\n".join(lines), None
+    lines.append(f"📌 أولوية الاستعمال محسوبة من أسطحك: "
+                 f"{len(S['fp_found'])} منصة حاضرة و{len(S['emails'])} "
+                 f"بريد مكشوف؛ ابدأ بالبريد ثم المنصات الحاضرة "
+                 f"({', '.join(S['fp_found'][:6]) or '0 منصة مقاسة'}).")
+    lines += _summary_enrichment(S)
+    return _card(1, ctx, S, lines), None
 
 
 def _t02(ctx):
-    s = _summary(ctx)
-    lines = _head(2, ctx)
-    manager = _ans(ctx, 2, "t2_manager")
-    reuse = _ans(ctx, 2, "t2_reuse")
-    if manager == "yes":
-        lines.append("✅ عندك مدير كلمات مرور — خطتك الآن تدقيق لا تأسيس:")
-        steps = ["راجع قائمة «كلمات مكررة/ضعيفة» داخل المدير وغيّرها بدءًا بالبريد.",
-                 "فعّل قفل المدير ببصمة/وجه + قفل تلقائي بعد دقيقة.",
-                 "صدّر نسخة احتياطية مشفرة من المدير واحفظها خارج الهاتف.",
-                 "خزّن رموز النسخ الاحتياطي للتحقق بخطوتين داخل المدير نفسه."]
-    else:
-        lines.append("خطة تأسيس في جلسة واحدة (~30 دقيقة):")
-        steps = ["اختر مديرًا معروفًا مفتوح المصدر أو مدمجًا بنظام هاتفك "
-                 "(مثل Bitwarden أو مدير آبل/جوجل المدمج) وثبّته من المتجر الرسمي فقط.",
-                 "أنشئ عبارة رئيسية من الأداة 1 — هي الوحيدة التي تحفظها عن ظهر قلب.",
-                 "ابدأ بالبريد الأساسي: غيّر كلمته لعبارة مولّدة وخزّنها في المدير.",
-                 "ثم حسابات التواصل والمال، حسابًا واحدًا في كل جلسة حتى تنتهي القائمة.",
-                 "فعّل التحقق بخطوتين بتطبيق مصادقة لكل حساب أثناء مروره."]
-    lines += [f"{i}. {step}" for i, step in enumerate(steps, 1)]
-    if reuse == "yes":
-        lines.append("\n⚠️ إجابتك: تعيد استخدام كلمة مرور — تسريب موقع واحد "
-                     "يفتح البقية. ابدأ بتغيير المكررة قبل أي شيء آخر.")
-    if s:
-        lines.append(f"\n📊 من أرشيفك: {_cnt(s, 'apps')} تطبيقًا مرتبطًا "
-                     f"و{_cnt(s, 'advertisers')} معلنًا يعرفون حسابك — "
-                     f"كل تطبيق مرتبط حسابٌ يستحق كلمة فريدة في المدير.")
-    lines += _answers_lines(ctx, 2)
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    hosts = sorted(set(link["final_host"] for link in S["links"]
+                       if link["final_host"]))
+    entries = len(S["fp_found"]) + len(hosts) + len(S["emails"])
+    phrase, bits = _passphrase(_WORDS_AR + _WORDS_EN, 7)
+    vault = [f"خزنة @{S['username'] or 'حسابي'} — مداخل محسوبة: "
+             f"{entries}"]
+    vault += [f"منصة حاضرة: {p}" for p in S["fp_found"]]
+    vault += [f"مضيف رابط بايو: {h}" for h in hosts]
+    vault += [f"بريد مكشوف مقنّع: {e}" for e in S["emails"]]
+    vault += [f"اسم مشابه موجود يراقب: @{s['handle']}"
+              for s in S["similar_found"]]
+    lines = [f"🗄️ حجم خزنتك المحسوب: {entries} مدخلًا = "
+             f"{len(S['fp_found'])} منصة حاضرة + {len(hosts)} مضيف رابط "
+             f"+ {len(S['emails'])} بريد مكشوف.",
+             f"🔑 عبارة الخزنة الرئيسية المولّدة ({bits} بت):",
+             f"`{phrase}`",
+             "📋 مداخل الخزنة بالأسماء المقاسة:"]
+    lines += [f"• {x}" for x in vault[1:16]] or [
+        "• 0 مدخل مقاس؛ الخزنة تبدأ بعبارة رئيسية واحدة ومدخل بريد واحد."]
+    lines.append(f"🛡️ ترتيب التأمين بالأرقام: تسريبات {S['leak_count']}، "
+                 f"مشابهة موجودة {len(S['similar_found'])}، هاتف مكشوف "
+                 f"{S['phone_count']}؛ فعّل تطبيق مصادقة على أول "
+                 f"{max(1, min(5, entries))} مداخل في القائمة.")
+    lines += _summary_enrichment(S)
+    doc = _doc("castle2-vault-map.txt", "\n".join(vault),
+               f"خريطة خزنة من {entries} مدخلًا مقاسًا")
+    return _card(2, ctx, S, lines), doc
 
 
-def _recovery_lines(s):
-    rec = (s or {}).get("recovery") or {}
-    emails = _lst(rec.get("emails_masked"))
-    phones = _lst(rec.get("phones_masked"))
-    lines = [f"📧 بريد استرداد ({len(emails)}): " +
-             ("، ".join(emails) if emails else "لا شيء في الأرشيف")]
-    lines.append(f"📱 أرقام استرداد ({len(phones)}): " +
-                 ("، ".join(phones) if phones else "لا شيء في الأرشيف"))
-    return lines, emails, phones
-
-
-def _t03(ctx):
-    s = _summary(ctx)
-    lines = _head(3, ctx)
-    if s:
-        rec_lines, emails, phones = _recovery_lines(s)
-        lines += rec_lines
-        domains = [_domain_of_masked(e) for e in emails]
-        if len(emails) + len(phones) == 0:
-            lines.append("🔴 لا وسيلة استرداد في الأرشيف: نسيان كلمة المرور "
-                         "قد يعني فقدان الحساب نهائيًا. أضف بريدًا تملكه "
-                         "من إعدادات الحساب داخل التطبيق.")
-        elif len(emails) + len(phones) == 1:
-            lines.append("🟠 وسيلة واحدة فقط = نقطة فشل واحدة. أضف وسيلة "
-                         "ثانية مستقلة (بريد آخر أو رقم تملكه).")
-        else:
-            lines.append("🟢 أكثر من وسيلة استرداد — جيد، بشرط أن تملكها كلها الآن.")
-        disposable = [d for d in domains if d in _DISPOSABLE_DOMAINS]
-        if disposable:
-            lines.append(f"🔴 نطاق بريد مؤقت مرتبط: {', '.join(disposable)} "
-                         f"— استبدله فورًا (الأداة 4).")
-        old = [d for d in domains if d in _OLD_DOMAINS]
-        if old:
-            lines.append(f"🟡 نطاق بريد قديم ({', '.join(old)}): تأكد أنك "
-                         f"ما زلت تدخله وأن تحققه بخطوتين مفعّل.")
-    else:
-        lines.append("لا ملخص أرشيف بعد لقراءة وسائل الاسترداد المقنّعة؛ "
-                     "النتيجة الآن من إجاباتك فقط.")
-        lines.append(f"💡 قسم التصدير المناسب: {_EXPORT_HINT[3]}.")
-    if _ans(ctx, 3, "t3_email_access") == "no":
-        lines.append("🔴 إجابتك: لا تستطيع دخول بريد الاسترداد — هذا أخطر "
-                     "بند: غيّر بريد الاسترداد من داخل التطبيق وأنت داخل "
-                     "حسابك الآن قبل أن تُقفل خارجه.")
-    if _ans(ctx, 3, "t3_email_2fa") == "no":
-        lines.append("🟠 بريد الاسترداد بلا تحقق بخطوتين: من يخترق البريد "
-                     "يسترد كل حساباتك. فعّله اليوم.")
-    if _ans(ctx, 3, "t3_email_shared") == "yes":
-        lines.append("🟠 بريد مشترك: أي شريك فيه يستطيع استرداد حسابك. "
-                     "انقل الاسترداد لبريد شخصي.")
-    lines += _answers_lines(ctx, 3)
-    return "\n".join(lines), None
-
-
-def _t04(ctx):
-    s = _summary(ctx)
-    if not s:
-        return _no_archive_card(4, ctx, "بريد مرتبط"), None
-    lines = _head(4, ctx)
-    rec = s.get("recovery") or {}
-    found = []
-    for masked in _lst(rec.get("emails_masked")):
-        domain = _domain_of_masked(masked)
-        if domain in _DISPOSABLE_DOMAINS:
-            found.append((masked, "مؤقت/مهجور معروف"))
-        elif domain in _OLD_DOMAINS:
-            found.append((masked, "نطاق قديم — تحقق من ملكيتك الحالية"))
-    history = [c for c in _dicts(s.get("contacts_history"))
-               if "@" in str(c.get("masked") or "")]
-    for c in history:
-        domain = _domain_of_masked(c["masked"])
-        if domain in _DISPOSABLE_DOMAINS:
-            found.append((c["masked"], "مؤقت ظهر في تاريخ جهات الاتصال"))
-    if found:
-        lines.append("⚠️ بريد يستحق الاستبدال أو التحقق:")
-        lines += [f"• {m} — {why}" for m, why in found]
-        lines.append("\nاستبدله من إعدادات الحساب داخل التطبيق ببريد تملكه "
-                     "ومحمي بتحقق بخطوتين، ثم احذف القديم من وسائل الاسترداد.")
-    else:
-        lines.append("✅ لا بريد مؤقت معروف في وسائل الاسترداد ولا في تاريخ "
-                     "جهات الاتصال المقنّع.")
-        lines.append(f"فُحصت نطاقات {_cnt(s, 'recovery_emails')} بريد استرداد "
-                     f"و{len(history)} بريدًا تاريخيًا ضد قائمة مرجعية من "
-                     f"{len(_DISPOSABLE_DOMAINS)} نطاقًا مؤقتًا معروفًا — "
-                     f"القائمة ليست شاملة لكل النطاقات المؤقتة في العالم.")
-    return "\n".join(lines), None
-
-
-def _t05(ctx):
-    s, pub = _summary(ctx), _public(ctx)
-    lines = _head(5, ctx)
-    plat = _platform(ctx) or "ميتا"
-    lines.append(f"🗺️ خريطة الارتباط حول حسابك ({plat}):")
-    if s:
-        pages = _dicts(s.get("pages_groups_admin"))
-        groups = [p for p in pages if "group" in str(p.get("kind")).lower()
-                  or "مجموعة" in str(p.get("kind"))]
-        page_list = [p for p in pages if p not in groups]
-        lines.append(f"• صفحات تديرها: {len(page_list)}" +
-                     (": " + "، ".join(p['name'] for p in page_list[:5])
-                      if page_list else ""))
-        lines.append(f"• مجموعات تديرها/تشرف عليها: {len(groups)}" +
-                     (": " + "، ".join(p['name'] for p in groups[:5])
-                      if groups else ""))
-        lines.append(f"• تطبيقات مرتبطة بحسابك: {_cnt(s, 'apps')} "
-                     f"(تفاصيلها في الأداة 6)")
-        rec_lines, _e, _p = _recovery_lines(s)
-        lines += ["• " + rec_lines[0], "• " + rec_lines[1]]
-        lines.append(f"• معلنون رفعوا بياناتك: {_cnt(s, 'advertisers')}")
-    else:
-        lines.append("لا ملخص أرشيف بعد — الخريطة من إجاباتك والسطح العام فقط.")
-    if pub and pub.get("external_url"):
-        lines.append(f"• رابط خارجي في البايو: {_clean(pub['external_url'], 100)}")
-    if _ans(ctx, 5, "t5_linked_fb_ig") == "yes":
-        lines.append("⚠️ فيسبوك وإنستغرام مرتبطان: اختراق أحدهما يهدد الآخر، "
-                     "لكن مركز الحسابات يسهّل تأمينهما معًا — فعّل التحقق "
-                     "بخطوتين وراجع الجلسات من مكان واحد.")
-    if _ans(ctx, 5, "t5_whatsapp_same") == "yes":
-        lines.append("📌 واتساب على الرقم نفسه: فعّل التحقق بخطوتين داخل "
-                     "واتساب (PIN) حتى لا يُسرق الرقم بخطوة واحدة.")
-    lines.append("\nراجع الخريطة الرسمية من: الإعدادات ← مركز الحسابات ← "
-                 "حساباتك، واحذف أي حساب لا تعرفه.")
-    lines += _answers_lines(ctx, 5)
-    return "\n".join(lines), None
-
-
-_APP_RISK_WORDS = ("follower", "follow", "like", "quiz", "game", "free",
-                   "gift", "prize", "vpn", "cleaner", "booster", "spy",
-                   "tracker", "who viewed", "profile viewer", "متابع",
-                   "لايك", "مسابقة", "هدية", "مجاني")
-
-
-def _app_risk(app, now):
-    name = str(app.get("name") or "").lower()
-    score, reasons = 0, []
-    hits = [w for w in _APP_RISK_WORDS if w in name]
-    if hits:
-        score += 3
-        reasons.append("اسم يوحي بخدمة متابعين/جوائز: " + "، ".join(hits[:2]))
-    added = _ts(app.get("added_ts"))
-    if added:
-        years = (now - added) / (365.25 * 86400)
-        if years >= 3:
-            score += 2
-            reasons.append(f"مرتبط منذ {years:.0f} سنوات — غالبًا منسي")
-        elif years >= 1:
-            score += 1
-            reasons.append("مرتبط منذ أكثر من سنة")
-    else:
-        reasons.append("لا تاريخ ربط في الأرشيف")
-    return score, reasons
-
-
-def _t06(ctx):
-    s = _summary(ctx)
-    if not s:
-        return _no_archive_card(6, ctx, "تطبيقات مرتبطة"), None
-    lines = _head(6, ctx)
-    apps = _dicts(s.get("apps"))
-    if not apps:
-        lines.append("✅ لا تطبيقات مرتبطة في الأرشيف — سطح هجوم أصغر. "
-                     "إن ربطت تطبيقًا لاحقًا سيظهر هنا بعد أرشيف جديد.")
-        return "\n".join(lines), None
-    now = _now(ctx)
-    ranked = sorted((( _app_risk(a, now), a) for a in apps),
-                    key=lambda x: -x[0][0])
-    lines.append(f"🔌 {len(apps)} تطبيقًا مرتبطًا بحسابك. الأرشيف يعطي "
-                 f"الأسماء وتواريخ الربط لا نص الأذونات، فالترتيب هنا "
-                 f"بمؤشرات الاسم والقدم:")
-    for (score, reasons), app in ranked[:20]:
-        mark = "🔴" if score >= 3 else "🟡" if score >= 1 else "🟢"
-        when = _fmt_date(app.get("added_ts"))
-        lines.append(f"{mark} {app.get('name')} — رُبط {when}"
-                     + (f" ({'؛ '.join(reasons)})" if reasons else ""))
-    if len(apps) > 20:
-        lines.append(f"… و{len(apps) - 20} تطبيقًا آخر أقل خطورة بالمؤشرات.")
-    lines.append("\n✂️ الإلغاء من: الإعدادات ← التطبيقات ومواقع الويب ← "
-                 "احذف كل ما لا تستخدمه اليوم. كل تطبيق محذوف باب مغلق.")
-    return "\n".join(lines), None
-
-
-def _t07(ctx):
-    s = _summary(ctx)
-    lines = _head(7, ctx)
-    if s:
-        pm = s.get("posts_meta") or {}
-        n_loc = int(pm.get("with_location") or 0)
-        checkins = _dicts(s.get("checkins"))
-        lines.append(f"📍 من أرشيفك: {n_loc} منشورًا بموقع من "
-                     f"{int(pm.get('count') or 0)}، و{len(checkins)} "
-                     f"تسجيل حضور.")
-        places = Counter(c["place"] for c in checkins if c.get("place"))
-        for place, count in places.most_common(5):
-            lines.append(f"• {place}: {count} مرة")
-        if n_loc or checkins:
-            lines.append("⚠️ مواقعك المنشورة ترسم خريطة عاداتك (بيت/عمل/مقهى). "
-                         "احذف الموقع من المنشورات القديمة، وانشر الموقع "
-                         "بعد مغادرة المكان لا أثناء وجودك فيه.")
-        else:
-            lines.append("✅ لا بصمات موقع في منشوراتك ولا تسجيلات حضورك بالأرشيف.")
-    else:
-        lines.append("لا ملخص أرشيف بعد — الحكم من إجاباتك فقط.")
-    if _ans(ctx, 7, "t7_location_services") == "yes":
-        lines.append("🟠 إذن الموقع مفعّل للتطبيق: اجعله «أثناء الاستخدام» "
-                     "أو أوقفه من إعدادات الهاتف ← الخصوصية ← الموقع.")
-    if _ans(ctx, 7, "t7_live_location") == "yes":
-        lines.append("🟠 شاركت موقعًا مباشرًا من قبل: راجع محادثاتك وأوقف "
-                     "أي مشاركة ما زالت حية، واجعلها بمدة قصيرة مستقبلًا.")
-    lines += _answers_lines(ctx, 7)
-    return "\n".join(lines), None
-
-
-def _t08(ctx):
-    s = _summary(ctx)
-    lines = _head(8, ctx)
-    if s:
-        n = _cnt(s, "contacts_history")
-        lines.append(f"👥 تاريخ جهات اتصال في أرشيفك: {n} سجلًا مقنّعًا "
-                     f"(تفاصيله في الأداة 9).")
-        if n:
-            lines.append("وجود سجلات يعني أن جهات اتصال رُفعت في وقت ما؛ "
-                         "إيقاف المزامنة اليوم لا يحذف ما رُفع سابقًا — "
-                         "احذف جهات الاتصال المرفوعة من إعدادات الحساب "
-                         "(مركز الحسابات ← معلوماتك وأذوناتك).")
-    else:
-        lines.append("لا ملخص أرشيف بعد — الحكم من إجاباتك فقط.")
-    if _ans(ctx, 8, "t8_contacts_sync") == "yes":
-        lines.append("🟠 المزامنة مفعّلة: أوقفها من إعدادات التطبيق ← "
-                     "جهات الاتصال، فأرقام أصدقائك ليست بياناتك لتشاركها.")
-    if _ans(ctx, 8, "t8_contacts_permission") == "yes":
-        lines.append("📌 إذن جهات الاتصال ممنوح في الهاتف: اسحبه من "
-                     "إعدادات الهاتف ← التطبيقات ← الأذونات إن لم تحتجه.")
-    lines += _answers_lines(ctx, 8)
-    return "\n".join(lines), None
-
-
-def _t09(ctx):
-    s = _summary(ctx)
-    if not s:
-        return _no_archive_card(9, ctx, "جهات اتصال مرفوعة"), None
-    lines = _head(9, ctx)
-    contacts = _dicts(s.get("contacts_history"))
-    if not contacts:
-        lines.append("✅ لا سجلات جهات اتصال مرفوعة في الأرشيف. إن كانت "
-                     "المزامنة مفعّلة في هاتفك فقد تُرفع لاحقًا — الأداة 8 "
-                     "تفحص إعدادها بأزرار.")
-        return "\n".join(lines), None
-    kinds = Counter(c.get("kind") or "غير مصنف" for c in contacts)
-    lines.append(f"👥 {len(contacts)} سجل جهة اتصال في تاريخ الأرشيف "
-                 f"(مقنّعة دائمًا، لا أسماء ولا أرقام كاملة عندنا):")
-    for kind, count in kinds.most_common():
-        lines.append(f"• {kind}: {count}")
-    lines.append("أمثلة مقنّعة: " +
-                 "، ".join(c["masked"] for c in contacts[:8] if c.get("masked")))
-    lines.append("\n🧹 الحذف من: مركز الحسابات ← معلوماتك وأذوناتك ← "
-                 "جهات الاتصال المرفوعة ← حذف الكل، ثم أوقف المزامنة (أداة 8).")
-    return "\n".join(lines), None
-
-
-def _settings_verdict(ctx, no, rules):
-    """rules: [(key, bad_value, warning_ar)] -> سطور تحذير حسب الإجابات."""
+def _email_domain_lines(S):
     lines = []
-    for key, bad, warning in rules:
-        if _ans(ctx, no, key) == bad:
-            lines.append(warning)
+    for email in S["emails"]:
+        domain = _domain_of_masked(email)
+        kind = ("مؤقت معروف" if domain in _DISPOSABLE_DOMAINS else
+                "قديم شائع" if domain in _OLD_DOMAINS else "عادي")
+        lines.append(f"• {email} — نطاق {domain}، تصنيف {kind}، "
+                     f"قائمة المؤقت المرجعية {len(_DISPOSABLE_DOMAINS)} "
+                     f"نطاقًا.")
     return lines
 
 
+def _t03(ctx):
+    S = _signals(ctx)
+    disposable = sum(1 for e in S["emails"]
+                     if _domain_of_masked(e) in _DISPOSABLE_DOMAINS)
+    score = min(100, disposable * 40 + S["leak_count"] * 10
+                + (20 if S["emails"] and S["phone_known"] else 0)
+                + (25 if not S["emails"] else 0))
+    lines = [f"🛟 درجة خطر الاسترداد المحسوبة: {score}/100 من "
+             f"{len(S['emails'])} بريد مكشوف و{S['phone_count']} هاتف "
+             f"و{S['leak_count']} إشارة تسريب و{disposable} نطاق مؤقت."]
+    lines += _email_domain_lines(S) or [
+        "• بريد مكشوف مقاس: 0؛ سطح الاسترداد الظاهر من الرابط = 0 بريد "
+        f"و{S['phone_count']} هاتف."]
+    lines += _contacts_lines(S)
+    aliases = _alias_candidates(S, 6)
+    lines.append("✉️ أسماء بريد بديلة مولّدة من اسمك وبصمة الفحص "
+                 f"({len(aliases)}): " + "، ".join(aliases))
+    lines.append(f"🔐 اختراقات مرتبطة مقاسة: {S['breach_count']}"
+                 + (f" ({', '.join(S['breach_list'][:6])})"
+                    if S["breach_list"] else "")
+                 + f"؛ حالة XON: {S['xon_state'] or '0 حالة ممررة'}.")
+    lines += _summary_enrichment(S)
+    return _card(3, ctx, S, lines), None
+
+
+def _t04(ctx):
+    S = _signals(ctx)
+    domains = [_domain_of_masked(e) for e in S["emails"]]
+    disposable = [d for d in domains if d in _DISPOSABLE_DOMAINS]
+    old = [d for d in domains if d in _OLD_DOMAINS]
+    lines = [f"📭 فحص {len(domains)} نطاق بريد مكشوف ضد "
+             f"{len(_DISPOSABLE_DOMAINS)} نطاقًا مؤقتًا معروفًا و"
+             f"{len(_OLD_DOMAINS)} نطاقًا قديمًا: مؤقت {len(disposable)}، "
+             f"قديم {len(old)}."]
+    lines += _email_domain_lines(S)
+    if S["created_ts"]:
+        age = max(0, int((S["now"] - S["created_ts"]) // 86400))
+        lines.append(f"📅 عمر الحساب المقاس: {age} يومًا منذ "
+                     f"{_fmt_date(S['created_ts'])}.")
+    lines.append(f"🔁 بدائل مولّدة الآن ({6}): "
+                 + "، ".join(_alias_candidates(S, 6)))
+    lines.append(f"⚠️ إشارات تسريب على البريد/المعرف: {S['leak_count']}، "
+                 f"اختراقات {S['breach_count']}.")
+    lines += _summary_enrichment(S)
+    return _card(4, ctx, S, lines), None
+
+
+def _t05(ctx):
+    S = _signals(ctx)
+    hosts = sorted(set(link["final_host"] for link in S["links"]
+                       if link["final_host"]))
+    edges = (len(S["fp_found"]) + len(hosts) + len(S["similar_found"])
+             + len(S["mentions"]))
+    lines = [f"🕸️ خريطة ارتباط مقاسة: {edges} حافة = "
+             f"{len(S['fp_found'])} منصة حاضرة + {len(hosts)} مضيف رابط "
+             f"+ {len(S['similar_found'])} اسم مشابه موجود + "
+             f"{len(S['mentions'])} إشارة في النصوص."]
+    lines += _fingerprint_lines(S)
+    lines.append("🔗 مضيفات مرتبطة بالبايو: "
+                 + ("، ".join(hosts[:15]) or "0 مضيف"))
+    lines.append("👥 إشارات في البايو/النصوص: "
+                 + ("، ".join("@" + m for m in S["mentions"][:12])
+                    or "0 إشارة"))
+    lines += _similar_lines(S, 8)
+    lines += _summary_enrichment(S)
+    return _card(5, ctx, S, lines), None
+
+
+def _app_surface_rows(S):
+    rows = []
+    for link in S["links"]:
+        rows.append((link["risk"] + 2,
+                     f"مضيف {link['final_host']} — خطر {link['risk']}، "
+                     f"worst {link['worst']}، أعلام {len(link['flags'])}"))
+    for plat in S["fp_found"]:
+        rows.append((6, f"منصة حاضرة {plat} — حضور مقاس 1"))
+    if S["summary"]:
+        for app in _dicts(S["summary"].get("apps"))[:30]:
+            rows.append((7, f"تطبيق مرتبط {app.get('name')} — "
+                            f"أُضيف {_fmt_date(app.get('added_ts'))}"))
+    return sorted(rows, key=lambda x: -x[0])
+
+
+def _t06(ctx):
+    S = _signals(ctx)
+    rows = _app_surface_rows(S)
+    lines = [f"🧩 أسطح خارجية مقاسة: {len(rows)} سطحًا "
+             f"({len(S['links'])} رابط بايو + {len(S['fp_found'])} منصة "
+             f"حاضرة + {_sum_cnt(S, 'apps')} تطبيق في ملخص ممرر)، "
+             f"أعلى خطر {rows[0][0] if rows else 0}."]
+    lines += [f"• [{score}] {label}" for score, label in rows[:15]] or [
+        f"• 0 سطح خارجي في {len(S['bio'])} حرف بايو و"
+        f"{len(S['fingerprint'])} منصة مفحوصة."]
+    lines += _link_lines(S, 6)
+    lines += _summary_enrichment(S)
+    return _card(6, ctx, S, lines), None
+
+
+def _t07(ctx):
+    S = _signals(ctx)
+    low = S["joined"].lower()
+    hits = [(w, low.count(w.lower())) for w in _LOCATION_WORDS
+            if low.count(w.lower())]
+    total = sum(c for _w, c in hits)
+    summary_loc = 0
+    if S["summary"]:
+        pm = _as_dict(S["summary"].get("posts_meta"))
+        summary_loc = _num(pm.get("with_location")) + _sum_cnt(
+            S, "checkins")
+    score = min(100, total * 12 + summary_loc * 5
+                + len(S["hashtags"]) * 2)
+    lines = [f"📍 درجة كشف موقع محسوبة: {score}/100 من {total} ذكر مكان "
+             f"في {len(S['joined'])} حرفًا و{summary_loc} بصمة موقع في "
+             f"ملخص ممرر و{len(S['hashtags'])} وسمًا."]
+    lines.append("🗺️ أماكن مذكورة بعدّها: "
+                 + ("، ".join(f"{w}×{c}" for w, c in hits[:12])
+                    or "0 ذكر مكان"))
+    lines.append("🏷️ وسوم مقاسة: "
+                 + ("، ".join("#" + h for h in S["hashtags"][:12])
+                    or "0 وسم"))
+    if S["created_ts"]:
+        lines.append(f"📅 إنشاء الحساب {_fmt_date(S['created_ts'])}؛ "
+                     f"عمره {max(0, int((S['now'] - S['created_ts']) // 86400))} يومًا.")
+    lines += _summary_enrichment(S)
+    return _card(7, ctx, S, lines), None
+
+
+def _t08(ctx):
+    S = _signals(ctx)
+    degree = (len(S["emails"]) + S["phone_count"] + len(S["mentions"])
+              + len(S["similar_found"]))
+    lines = [f"📇 درجة قابلية العثور عليك من جهات مكشوفة: {degree} حافة "
+             f"= بريد {len(S['emails'])} + هاتف {S['phone_count']} + "
+             f"إشارات {len(S['mentions'])} + مشابهة موجودة "
+             f"{len(S['similar_found'])}."]
+    lines += _contacts_lines(S)
+    lines.append("👥 إشارات نصية: "
+                 + ("، ".join("@" + m for m in S["mentions"][:12])
+                    or "0"))
+    lines += _fingerprint_lines(S)
+    if S["summary"]:
+        lines.append(f"📊 جهات في ملخص ممرر: "
+                     f"{_sum_cnt(S, 'contacts_history')} سجلًا.")
+    lines += _summary_enrichment(S)
+    return _card(8, ctx, S, lines), None
+
+
+def _t09(ctx):
+    S = _signals(ctx)
+    suppress = ([e for e in S["emails"]]
+                + ["@" + s["handle"] for s in S["similar_found"]]
+                + S["fp_found"])
+    lines = [f"🕵️ جهات قابلة للربط مقاسة: {len(suppress)} عنصرًا "
+             f"(بريد {len(S['emails'])}، هاتف {S['phone_count']}، "
+             f"مشابهة موجودة {len(S['similar_found'])}، منصات حاضرة "
+             f"{len(S['fp_found'])})."]
+    lines += _contacts_lines(S)
+    lines += _similar_lines(S, 8)
+    if S["summary"]:
+        lines.append(f"📊 سجلات جهات في ملخص ممرر: "
+                     f"{_sum_cnt(S, 'contacts_history')}، محظورون "
+                     f"{_sum_cnt(S, 'blocked')}.")
+    doc = _doc("castle2-contact-suppression.txt",
+               "\n".join(suppress) or "0 عناصر مقاسة",
+               f"قائمة كتم/مراجعة من {len(suppress)} عنصرًا مقاسًا")
+    lines.append(f"📎 ملف مولّد: قائمة مراجعة فيها {len(suppress)} "
+                 f"عنصرًا بالأسماء المقاسة أعلاه.")
+    lines += _summary_enrichment(S)
+    return _card(9, ctx, S, lines), doc
+
+
 def _t10(ctx):
-    s, pub = _summary(ctx), _public(ctx)
-    lines = _head(10, ctx)
-    lines += _settings_verdict(ctx, 10, [
-        ("t10_find_by_phone", "everyone",
-         "🔴 أي شخص يجدك برقم هاتفك: غيّرها إلى «لا أحد» أو «جهات اتصالي» "
-         "من الإعدادات ← الخصوصية ← كيفية العثور عليك."),
-        ("t10_find_by_email", "everyone",
-         "🔴 أي شخص يجدك ببريدك: قيّدها كما في الرقم."),
-        ("t10_search_engine", "yes",
-         "🟠 حسابك يظهر في محركات البحث: أوقف «السماح لمحركات البحث "
-         "بربط حسابك» من إعدادات الخصوصية إن أردت الظل.")])
-    emails, phones = _public_contacts(pub)
-    if emails or phones:
-        lines.append(f"⚠️ سطحك العام نفسه يعرض بريدًا {emails} ورقمًا "
-                     f"{phones} (مقنّعة هنا) — البحث عنه لا يحتاج إعدادات.")
-    if s:
-        rec_lines, _e, _p = _recovery_lines(s)
-        lines.append("وسائل الاسترداد المرتبطة (مقنّعة):")
-        lines += rec_lines
-    if not _ans(ctx, 10, "t10_find_by_phone"):
-        lines.append("إعدادات «من يجدك» لا تظهر في الأرشيف ولا الرابط "
-                     "العام، فتُقاس بأزرارك فقط — بصدق لا تخمين.")
-    lines += _answers_lines(ctx, 10)
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    user = S["username"] or "username"
+    queries = [f'"{user}"', f'"{user}" {S["platform"] or "instagram"}',
+               f'site:instagram.com "{user}"',
+               f'site:facebook.com "{user}"',
+               f'"{user}" email', f'"{user}" phone']
+    score = min(100, (35 if S["state"] == "found" else 10)
+                + len(S["fp_found"]) * 8 + len(S["similar_found"]) * 6
+                + S["ua"]["guessability"] // 3)
+    lines = [f"🔎 درجة ظهور بحث محسوبة: {score}/100؛ حالة "
+             f"{S['state']}، HTTP {S['http_status']}، خصوصية مقاسة "
+             f"{S['private']}, منصات حاضرة {len(S['fp_found'])}."]
+    lines += _ua_line(S).split("\n")
+    lines.append(f"🧾 استعلامات بحث مولّدة باسمك ({len(queries)}):")
+    lines += [f"• {q}" for q in queries]
+    lines += _fingerprint_lines(S)
+    lines += _summary_enrichment(S)
+    return _card(10, ctx, S, lines), None
 
 
 def _t11(ctx):
-    lines = _head(11, ctx)
-    lines += _settings_verdict(ctx, 11, [
-        ("t11_who_message", "everyone",
-         "🟠 الجميع يراسلك مباشرة: اجعلها «المتابَعون فقط» وستذهب البقية "
-         "لطلبات الرسائل حيث تراجعها بهدوء."),
-        ("t11_who_comment", "everyone",
-         "🟡 الجميع يعلق: مع قائمة الحظر (أداة 14) يخف الإزعاج، أو قيّد "
-         "التعليق للمتابِعين."),
-        ("t11_who_mention", "everyone",
-         "🟡 الجميع يشير إليك: الإشارات باب انتحال وإزعاج؛ قيّدها "
-         "للمتابَعين من إعدادات الخصوصية ← الإشارات.")])
-    pub = _public(ctx)
-    private = _is_private(pub)
-    if private is False:
-        lines.append("📌 حسابك عام: «الجميع» هنا تعني الإنترنت كله فعلًا.")
-    elif private is True:
-        lines.append("✅ حسابك خاص: دائرة الوصول أضيق أصلًا، والإعدادات "
-                     "أعلاه تضبط من داخل الدائرة.")
-    lines.append("المسار: الإعدادات ← الخصوصية ← الرسائل/التعليقات/الإشارات.")
-    lines += _answers_lines(ctx, 11)
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    followers = S["counts"].get("followers", 0)
+    following = S["counts"].get("following", 0)
+    ratio = round(followers / following, 2) if following else followers
+    score = min(100, (30 if S["private"] is False else 10
+                      if S["state"] == "found" else 5)
+                + len(S["emails"]) * 12 + S["phone_count"] * 15
+                + len(S["similar_found"]) * 6
+                + min(20, followers // 1000))
+    lines = [f"✉️ سطح مراسلة/تعليق محسوب: {score}/100؛ متابِعون "
+             f"{followers}، متابَعون {following}، نسبة {ratio}، "
+             f"حالة {S['state']}، HTTP {S['http_status']}."]
+    lines += _contacts_lines(S)
+    lines.append("👥 أسماء مشابهة قد تراسل متابِعيك: "
+                 + ("، ".join("@" + s["handle"]
+                              for s in S["similar_found"][:10])
+                    or "0 موجودة"))
+    block = _tailored_blocklist(S)
+    doc = _doc("castle2-inbound-filter.txt", "\n".join(block),
+               f"قائمة تصفية وارد من {len(block)} عنصرًا")
+    lines.append(f"📎 ملف تصفية مولّد: {len(block)} عنصرًا، منها "
+                 f"{len(S['similar_found'])} اسم مشابه موجود و"
+                 f"{len(S['links'])} مضيف رابط.")
+    lines += _summary_enrichment(S)
+    return _card(11, ctx, S, lines), doc
 
 
 def _t12(ctx):
-    s = _summary(ctx)
-    lines = _head(12, ctx)
-    if s:
-        lines.append(f"⭕ في أرشيفك: {_cnt(s, 'stories')} قصة و"
-                     f"{_cnt(s, 'highlights')} هايلايت محفوظ.")
-        if _cnt(s, "highlights"):
-            lines.append("📌 الهايلايت قصص دائمة: راجعها بعين اليوم — ما كان "
-                         "عابرًا صار واجهة دائمة قد تحمل موقعًا أو وجوهًا.")
-    lines += _settings_verdict(ctx, 12, [
-        ("t12_story_audience", "everyone",
-         "🟠 قصصك للجميع: اجعلها للمتابِعين أو الأصدقاء المقربين، فالقصص "
-         "تكشف يومك لحظة بلحظة."),
-        ("t12_story_reply", "everyone",
-         "🟡 الجميع يرد على قصصك: قيّد الردود للمتابَعين."),
-        ("t12_story_share", "yes",
-         "🟡 قصصك قابلة للمشاركة لقصص الآخرين: أوقفها من إعدادات القصة "
-         "إن أردت بقاءها في دائرتك.")])
-    lines.append("المسار: الإعدادات ← الخصوصية ← القصة.")
-    lines += _answers_lines(ctx, 12)
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    stories = S["counts"].get("stories", _sum_cnt(S, "stories"))
+    highlights = S["counts"].get("highlights", _sum_cnt(S, "highlights"))
+    posts = S["counts"].get("posts", _sum_cnt(S, "posts"))
+    score = min(100, (30 if S["private"] is False else 8)
+                + min(30, stories + highlights * 2)
+                + len(S["links"]) * 5 + len(S["hashtags"]) * 2)
+    lines = [f"⭕ سطح قصص محسوب: {score}/100؛ قصص مقاسة {stories}، "
+             f"مميزات {highlights}، منشورات {posts}، روابط بايو "
+             f"{len(S['links'])}، حالة {S['state']}."]
+    lines.append(f"🖼️ صورة حساب: {S['avatar']['width']}×"
+                 f"{S['avatar']['height']}، حدة "
+                 f"{S['avatar']['sharpness'] if S['avatar']['sharpness'] is not None else 0}، "
+                 f"بصمة {S['avatar']['sha256'][:16] or '0'}.")
+    lines.append("🏷️ وسوم ظاهرة: "
+                 + ("، ".join("#" + h for h in S["hashtags"][:12])
+                    or "0"))
+    lines.append(f"👥 جمهور محتمل مقاس: متابِعون "
+                 f"{S['counts'].get('followers', 0)}، مشابهة موجودة "
+                 f"{len(S['similar_found'])}.")
+    lines += _summary_enrichment(S)
+    return _card(12, ctx, S, lines), None
 
 
 def _t13(ctx):
-    s = _summary(ctx)
-    lines = _head(13, ctx)
-    if s:
-        lines.append(f"🏷️ وُسمت في {_cnt(s, 'tagged_posts')} منشورًا و"
-                     f"{_cnt(s, 'tagged_photos')} صورة حسب الأرشيف.")
-        if _cnt(s, 'tagged_posts') + _cnt(s, 'tagged_photos'):
-            lines.append("راجع الموسوم بعين اليوم: صور قديمة بمواقع أو "
-                         "أشخاص لم تعد تريدهم على واجهتك تُزال وسمها من "
-                         "المنشور نفسه.")
-    lines += _settings_verdict(ctx, 13, [
-        ("t13_tag_who", "everyone",
-         "🟠 الجميع يوسمك: قيّد الوسم للمتابَعين من الإعدادات ← الخصوصية "
-         "← المنشورات والإشارات."),
-        ("t13_tag_review", "no",
-         "🔴 مراجعة الوسوم مطفأة: أي وسم يظهر على حسابك فورًا. فعّل "
-         "«مراجعة الوسوم يدويًا» اليوم."),
-        ("t13_mention_review", "no",
-         "🟡 لا تراجع الإشارات: فعّل مراجعتها حتى لا تُستدرج لمنشورات "
-         "احتيال باسمك.")])
-    lines += _answers_lines(ctx, 13)
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    score = min(100, len(S["mentions"]) * 10 + len(S["hashtags"]) * 5
+                + len(S["similar_found"]) * 10
+                + S["ua"]["guessability"] // 4)
+    review = (["@" + m for m in S["mentions"]]
+              + ["@" + s["handle"] for s in S["similar_found"]]
+              + ["#" + h for h in S["hashtags"]])
+    lines = [f"🏷️ سطح وسم/إشارة محسوب: {score}/100 من "
+             f"{len(S['mentions'])} إشارة و{len(S['hashtags'])} وسمًا "
+             f"و{len(S['similar_found'])} اسم مشابه موجود."]
+    lines += [_ua_line(S)]
+    lines.append("📋 عناصر مراجعة بالأسماء: "
+                 + ("، ".join(review[:18]) or "0 عنصر"))
+    doc = _doc("castle2-tag-review.txt",
+               "\n".join(review) or "0 عناصر مقاسة",
+               f"قائمة مراجعة وسم من {len(review)} عنصرًا")
+    lines.append(f"📎 ملف مولّد فيه {len(review)} عنصر مراجعة.")
+    lines += _summary_enrichment(S)
+    return _card(13, ctx, S, lines), doc
 
 
-# ── أدوات الشبح الأبيض 14-25 ─────────────────────────────────────────
 def _t14(ctx):
-    lines = _head(14, ctx)
-    lines.append(f"🚫 {len(_BLOCKLIST_READY)} عبارة احتيال/إزعاج جاهزة "
-                 f"(عربي وإنجليزي) للصقها في «الكلمات المخفية» — التعليقات "
-                 f"والرسائل المحتوية عليها تُخفى تلقائيًا.")
-    lines.append("أمثلة: " + "، ".join(_BLOCKLIST_READY[:8]) + " …")
-    lines.append("\nالمسار: الإعدادات ← الخصوصية ← الكلمات المخفية ← "
-                 "إدارة الكلمات والعبارات المخصصة ← الصق القائمة من الملف "
-                 "المرفق (كل عبارة في سطر، أو مفصولة بفواصل حسب التطبيق).")
-    lines.append("⚠️ لا تضع كلمات عادية من مجالك (مثل «رابط» وحدها) حتى لا "
-                 "تُخفى تعليقات طلابك الحقيقية — القائمة مضبوطة على عبارات "
-                 "احتيال كاملة لهذا السبب.")
-    doc = ("castle2-blocklist-ready.txt",
-           ("\n".join(_BLOCKLIST_READY) + "\n").encode("utf-8"),
-           "قائمة كلمات حظر جاهزة — الصقها في الكلمات المخفية")
-    return "\n".join(lines), doc
-
-
-_FIELD_WORDS = {
-    "security": ["اختراق حسابك مضمون", "استرجاع حساب مخترق بمقابل",
-                 "أداة اختراق مجانية", "ثغرة إنستغرام جديدة", "بيع حسابات مخترقة",
-                 "فك حظر حسابك بمقابل", "توثيق حساب بمقابل", "شارة زرقاء للبيع"],
-    "commerce": ["سعر الجملة واتساب", "توصيل مجاني اليوم فقط",
-                 "ادفع عربون الآن", "منتج أصلي بسعر خيالي", "خصم 90%",
-                 "اطلب عبر الرابط فقط", "تحويل بنكي مباشر خصم"],
-    "tech": ["شحن شدات مجانا", "جواهر فري فاير مجانا", "هاك لعبة مجاني",
-             "حسابات نتفليكس مجانية", "اشتراك بريميوم مجاني", "مولد بطاقات"],
-    "sport": ["بث مباشر مجاني رابط", "توقعات مباريات مضمونة",
-              "رهان مضمون الربح", "تذاكر مباراة بسعر خاص"],
-    "general": ["عرض خاص لك وحدك", "هديتك بانتظارك", "تم اختيارك فائزًا"],
-}
+    S = _signals(ctx)
+    block = _tailored_blocklist(S)
+    tailored = len(block) - len(_BLOCKLIST_READY)
+    lines = [f"🚫 قائمة حظر مولّدة فعليًا: {len(block)} عنصرًا = "
+             f"{len(_BLOCKLIST_READY)} جاهزًا + {tailored} مخصصًا من "
+             f"{len(S['similar_found'])} اسم مشابه و{len(S['links'])} "
+             f"مضيف رابط واسم @{S['username'] or '—'}."]
+    lines.append("🧾 أول 18 عنصرًا: " + "، ".join(block[:18]))
+    lines.append("🎯 عناصر مخصصة لك: "
+                 + ("، ".join(block[len(_BLOCKLIST_READY):][:14])
+                    or "0 عنصر مخصص في المدخلات"))
+    doc = _doc("castle2-blocklist.txt", "\n".join(block),
+               f"قائمة حظر تعليقات من {len(block)} عنصرًا")
+    lines.append(f"📎 الملف المرفق يحمل العناصر الـ{len(block)} كاملة، "
+                 f"حجمه {len(chr(10).join(block).encode('utf-8'))} بايت.")
+    lines += _summary_enrichment(S)
+    return _card(14, ctx, S, lines), doc
 
 
 def _t15(ctx):
-    s = _summary(ctx)
-    lines = _head(15, ctx)
-    field = _ans(ctx, 15, "t15_field") or "general"
-    words = list(_BLOCKLIST_READY[:20]) + list(_FIELD_WORDS.get(field, []))
-    username = _username(ctx)
-    if username:
-        words += [f"{username} official", f"{username} support",
-                  f"{username} الرسمي", f"دعم {username}",
-                  f"{username} giveaway", f"{username} هدايا"]
-    if s:
-        interests = _lst(s.get("ad_interests"))[:8]
-        for interest in interests:
-            words.append(f"ربح من {interest}")
-            words.append(f"{interest} مجانا")
-        if interests:
-            lines.append("🎯 بُنيت أيضًا على اهتماماتك الإعلانية في الأرشيف "
-                         f"({', '.join(interests[:4])}…) لأن المحتال يستهدفك "
-                         f"بما تحبه.")
-    lines.append(f"🚫 قائمتك المخصصة: {len(words)} عبارة لمجالك"
-                 + (f" واسم حسابك @{username} ضد الانتحال" if username else "")
-                 + ". الملف المرفق جاهز للصق في الكلمات المخفية.")
-    lines.append("راجعها بعد شهر: احذف ما أخفى تعليقًا حقيقيًا، وأضف "
-                 "عبارات المحتالين الجدد الذين يصلونك.")
-    lines += _answers_lines(ctx, 15)
-    doc = ("castle2-blocklist-custom.txt",
-           ("\n".join(dict.fromkeys(words)) + "\n").encode("utf-8"),
-           "قائمة حظر مخصصة لمجالك وحسابك")
-    return "\n".join(lines), doc
+    S = _signals(ctx)
+    fields = _keyword_counts(S, _FIELD_WORDS)
+    top_label, top_count, top_hits = fields[0]
+    field_words = {
+        "security": ["اختراق حسابك", "استرجاع حساب مضمون", "فك حظر فوري",
+                     "توثيق فوري", "زيادة حماية مدفوعة", "دعم أمني رسمي"],
+        "commerce": ["خصم 90%", "الدفع عند الاستلام وهمي", "تحويل عربون",
+                     "متجر بديل رسمي", "عرض اليوم فقط"],
+        "tech": ["تحميل برو مجانا", "كراك مدفوع", "نسخة مهكرة",
+                 "مفتاح تفعيل مجاني", "تحديث خارج المتجر"],
+        "sport": ["تذاكر مضمونة", "رهان مضمون", "بث مدفوع مجانا",
+                  "توقع نتيجة مضمون"],
+        "education": ["شهادة مضمونة", "تسريب امتحان", "حل واجب مدفوع",
+                      "دورة مسربة"],
+        "media": ["مشاهدات مضمونة", "شراء متابعين", "حقوق نشر",
+                  "قناة بديلة رسمية"],
+    }
+    block = _tailored_blocklist(S) + field_words.get(top_label, [])
+    block = list(dict.fromkeys(block))
+    lines = [f"🎯 مجال مستنتج من نصوص مقاسة: {top_label} بعدد "
+             f"{top_count} ذكرًا في {len(S['joined'])} حرفًا."]
+    lines.append("📊 عدّ المجالات: "
+                 + "، ".join(f"{label}={count}"
+                             for label, count, _h in fields))
+    lines.append("🔤 كلمات المجال المطابقة: "
+                 + ("، ".join(f"{w}×{c}" for w, c in top_hits[:10])
+                    or "0 مطابقة؛ القائمة من الاسم والروابط والمشابهة"))
+    lines.append(f"🚫 قائمة مجال مولّدة: {len(block)} عنصرًا، منها "
+                 f"{len(field_words.get(top_label, []))} خاصة بالمجال.")
+    doc = _doc("castle2-field-blocklist.txt", "\n".join(block),
+               f"قائمة حظر مجال {top_label} من {len(block)} عنصرًا")
+    lines.append(f"📎 ملف مرفق بـ{len(block)} عنصرًا كاملًا.")
+    lines += _summary_enrichment(S)
+    return _card(15, ctx, S, lines), doc
 
 
 def _t16(ctx):
-    s = _summary(ctx)
-    lines = _head(16, ctx)
-    if s:
-        mm = s.get("message_meta") or {}
-        lines.append(f"✉️ رسائلك في الأرشيف: {int(mm.get('conversations') or 0)} "
-                     f"محادثة، {int(mm.get('messages') or 0)} رسالة "
-                     f"(أعداد فقط — لا نصوص عندنا أبدًا).")
-        domains = _lst(s.get("message_domains"))
-        risky = [(d, c) for d, c in domains if _suspicious_domain(d)[0] >= 4]
-        if risky:
-            lines.append(f"⚠️ {len(risky)} نطاقًا عالي الاشتباه في روابط "
-                         f"رسائلك — تفاصيله في الأداتين 40 و41.")
-        else:
-            lines.append("✅ لا نطاقات عالية الاشتباه في روابط رسائلك بالمؤشرات.")
-    lines += _settings_verdict(ctx, 16, [
-        ("t16_group_add", "everyone",
-         "🟠 الجميع يضيفك لمجموعات: اجعلها «الأصدقاء» أو «لا أحد» من "
-         "إعدادات الخصوصية ← المجموعات، فمجموعات الاحتيال تبدأ بإضافة."),
-        ("t16_message_requests", "yes",
-         "🟡 طلبات مزعجة كثيرة: فعّل تصفية طلبات الرسائل الأشد، وقائمة "
-         "الحظر (14) تخفي عبارات الاحتيال قبل وصولها."),
-        ("t16_read_receipts", "yes",
-         "📌 إيصالات القراءة مفعّلة: إطفاؤها يمنحك وقتًا للرد دون ضغط "
-         "«رآها ولم يرد» — قرار راحة لا أمن.")])
-    lines += _answers_lines(ctx, 16)
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    messaging = [p for p in S["fp_found"] if p.lower() in (
+        "telegram", "whatsapp", "signal", "messenger", "discord",
+        "تيليجرام", "واتساب", "سيغنال")]
+    domains = _lst((S["summary"] or {}).get("message_domains"))
+    suspicious = [(d, c) for d, c in domains
+                  if _suspicious_domain(d)[0] >= 4]
+    score = min(100, len(messaging) * 15 + len(S["links"]) * 6
+                + len(S["similar_found"]) * 8 + len(suspicious) * 10
+                + S["phone_count"] * 12)
+    lines = [f"💬 سطح رسائل/مجموعات محسوب: {score}/100؛ منصات مراسلة "
+             f"حاضرة {len(messaging)} ({', '.join(messaging) or '0'})، "
+             f"روابط {len(S['links'])}، مشابهة موجودة "
+             f"{len(S['similar_found'])}، نطاقات رسائل مشبوهة "
+             f"{len(suspicious)}."]
+    if S["summary"]:
+        lines.append(f"📊 رسائل ملخص ممرر: محادثات "
+                     f"{_sum_cnt(S, 'conversations')}، رسائل "
+                     f"{_sum_cnt(S, 'messages')}، نطاقات "
+                     f"{_sum_cnt(S, 'message_domains')}.")
+        lines += [f"• نطاق مشبوه {d}×{c}، اشتباه "
+                  f"{_suspicious_domain(d)[0]}" for d, c in suspicious[:8]]
+    lines += _link_lines(S, 6)
+    block = _tailored_blocklist(S)
+    doc = _doc("castle2-message-filter.txt", "\n".join(block),
+               f"قائمة تصفية رسائل من {len(block)} عنصرًا")
+    lines.append(f"📎 ملف تصفية مولّد: {len(block)} عنصرًا.")
+    lines += _summary_enrichment(S)
+    return _card(16, ctx, S, lines), doc
 
 
 def _t17(ctx):
-    s = _summary(ctx)
-    if not s:
-        return _no_archive_card(17, ctx, "عضويات مجموعات"), None
-    lines = _head(17, ctx)
-    pages = _dicts(s.get("pages_groups_admin"))
-    groups = [p for p in pages if "group" in str(p.get("kind")).lower()
-              or "مجموعة" in str(p.get("kind"))]
-    if not groups:
-        lines.append("لا مجموعات تديرها/تشرف عليها في ملخص الأرشيف. بصدق: "
-                     "الملخص يحمل مجموعات الإدارة لا كل عضوياتك العادية، "
-                     "فراجع قائمة مجموعاتك من داخل التطبيق بعين «هل ما "
-                     "زلت أنتمي هنا؟» وغادر ما مات أو صار غريبًا عنك.")
-        return "\n".join(lines), None
-    lines.append(f"👥 {len(groups)} مجموعة في ملخصك (إدارة/إشراف):")
-    for g in groups[:25]:
-        lines.append(f"• {g.get('name')}" +
-                     (f" — {g.get('role')}" if g.get("role") else ""))
-    lines.append("\nبصدق: الأرشيف لا يعطي تاريخ انضمامك هنا فلا حكم «قديمة» "
-                 "مختلق. راجع كل مجموعة: إن لم تدخلها منذ شهور أو تغيّر "
-                 "موضوعها، غادرها — عضويتك الظاهرة جزء من بصمتك.")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    sensitive = _keyword_counts(S, _SENSITIVE_WORDS)
+    pages = _dicts((S["summary"] or {}).get("pages_groups_admin"))
+    score = min(100, sum(c for _l, c, _h in sensitive) * 8
+                + len(S["fp_found"]) * 6 + len(pages) * 4)
+    lines = [f"👥 سطح عضويات محسوب: {score}/100؛ منصات حاضرة "
+             f"{len(S['fp_found'])}/{len(S['fingerprint'])}، صفحات/"
+             f"مجموعات في ملخص ممرر {len(pages)}، ذكريات حساسة "
+             f"{sum(c for _l, c, _h in sensitive)}."]
+    lines.append("📊 فئات حساسة بعدّها: "
+                 + "، ".join(f"{label}={count}"
+                             for label, count, _h in sensitive))
+    lines += [f"• {p.get('name')} — نوع {p.get('kind') or '—'}، "
+              f"دور {p.get('role') or '—'}" for p in pages[:10]]
+    lines += _fingerprint_lines(S)
+    lines += _summary_enrichment(S)
+    return _card(17, ctx, S, lines), None
 
 
 def _t18(ctx):
-    s = _summary(ctx)
-    if not s:
-        return _no_archive_card(18, ctx, "اهتمامات وصفحات"), None
-    lines = _head(18, ctx)
-    interests = _lst(s.get("ad_interests"))
-    pages = [p for p in _dicts(s.get("pages_groups_admin"))
-             if "group" not in str(p.get("kind")).lower()]
-    lines.append("بصدق: ملخص الأرشيف لا يحمل قائمة «صفحات أعجبتني» كاملة، "
-                 "فيُقاس كشف اهتماماتك من مرآتين حقيقيتين فيه:")
-    lines.append(f"\n🎯 اهتمامات إعلانية استنتجتها ميتا عنك "
-                 f"({len(interests)}):")
-    lines += [f"• {x}" for x in interests[:20]] or ["• لا شيء في الأرشيف"]
-    if len(interests) > 20:
-        lines.append(f"… و{len(interests) - 20} اهتمامًا آخر.")
-    lines.append(f"\n📄 صفحات مرتبطة بك إدارةً ({len(pages)}): " +
-                 ("، ".join(p['name'] for p in pages[:8]) or "لا شيء"))
-    lines.append(f"\n📣 {_cnt(s, 'advertisers')} معلنًا رفعوا بياناتك — كل "
-                 f"واحد يعرف عنك شيئًا (الأداة 50 لخطة الحذف).")
-    lines.append("من يقرأ اهتماماتك يرسم شخصيتك وعادات شرائك ومواضيعك "
-                 "الحساسة. امسح الاهتمامات من تفضيلات الإعلانات، وأوقف "
-                 "نشاط خارج ميتا (الأداة 24).")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    fields = _keyword_counts(S, _FIELD_WORDS)
+    interests = _lst((S["summary"] or {}).get("ad_interests"))
+    advertisers = _lst((S["summary"] or {}).get("advertisers"))
+    lines = [f"🎯 بصمة اهتمامات مقاسة من {len(S['joined'])} حرفًا: "
+             f"أعلى مجال {fields[0][0]}={fields[0][1]}، وسوم "
+             f"{len(S['hashtags'])}، اهتمامات ملخص {len(interests)}، "
+             f"معلنون {len(advertisers)}."]
+    lines.append("📊 ترتيب المجالات: "
+                 + "، ".join(f"{label}={count}"
+                             for label, count, _h in fields))
+    lines.append("🏷️ وسوم: "
+                 + ("، ".join("#" + h for h in S["hashtags"][:15])
+                    or "0"))
+    if interests:
+        lines.append("📌 اهتمامات مسماة: " + "، ".join(interests[:15]))
+    if advertisers:
+        lines.append("📣 معلنون مسمون: " + "، ".join(advertisers[:10]))
+    lines += _summary_enrichment(S)
+    return _card(18, ctx, S, lines), None
 
 
 def _t19(ctx):
-    s = _summary(ctx)
-    if not s:
-        return _no_archive_card(19, ctx, "بيانات وصفية"), None
-    lines = _head(19, ctx)
-    lines.append("🔁 إعادة صياغة داخل قاعدة المدخلين: لا ملفات متفرقة "
-                 "تُفحص؛ البيانات الوصفية تُقرأ من أرشيفك نفسه — مواقع "
-                 "منشوراتك وحضورك وأجهزتك ودول دخولك.")
-    pm = s.get("posts_meta") or {}
-    checkins = _dicts(s.get("checkins"))
-    devices = _dicts(s.get("devices"))
-    countries = Counter(x["country"] for x in _dicts(s.get("logins"))
-                        if x.get("country"))
-    lines.append(f"\n📍 منشورات بموقع: {int(pm.get('with_location') or 0)} "
-                 f"من {int(pm.get('count') or 0)}")
-    lines.append(f"📌 تسجيلات حضور: {len(checkins)}" +
-                 (": " + "، ".join(c['place'] for c in checkins[:5]
-                                   if c.get('place')) if checkins else ""))
-    lines.append(f"📱 أجهزة معروفة: {len(devices)}" +
-                 (": " + "، ".join(d['name'] for d in devices[:5]
-                                   if d.get('name')) if devices else ""))
-    lines.append(f"🌍 دول دخول: {len(countries)}" +
-                 (": " + "، ".join(f"{c} ({n})" for c, n in
-                                   countries.most_common(5)) if countries else ""))
-    lines.append(f"🏷️ هاشتاغات عليا: " +
-                 ("، ".join(f"#{t}" for t, _c in _lst(pm.get('hashtags_top'))[:6])
-                  or "لا شيء") +
-                 f" — وإشارات لأشخاص: {int(pm.get('mentions_count') or 0)}")
-    lines += ["", "🧼 «النسخة النظيفة» عمليًا داخل حسابك:",
-              "1. احذف الموقع من المنشورات القديمة (تعديل ← إزالة الموقع).",
-              "2. أوقف حفظ الموقع الدقيق في الكاميرا قبل التصوير للنشر.",
-              "3. راجع تسجيلات الحضور واحذف ما يدل على بيتك/عملك.",
-              "4. أسماء أجهزتك ظاهرة في جلساتك — سمِّها أسماء لا تكشفك."]
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    avatar = S["avatar"]
+    meta = {"username": S["username"], "platform": S["platform"],
+            "state": S["state"], "http_status": S["http_status"],
+            "created": _fmt_date(S["created_ts"]),
+            "avatar_width": avatar["width"],
+            "avatar_height": avatar["height"],
+            "avatar_sha256": avatar["sha256"],
+            "avatar_sharpness": avatar["sharpness"],
+            "bio_chars": len(S["bio"]), "links": len(S["links"]),
+            "extra_fields": sorted(S["extra"].keys())[:20],
+            "counts": S["counts"]}
+    payload = json.dumps(meta, ensure_ascii=False, indent=1,
+                         sort_keys=True)
+    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    lines = [f"🖼️ بيانات وصفية مقاسة: صورة {avatar['width']}×"
+             f"{avatar['height']}، حدة "
+             f"{avatar['sharpness'] if avatar['sharpness'] is not None else 0}، "
+             f"بصمة {avatar['sha256'][:24] or '0'}، حقول إضافية "
+             f"{len(S['extra'])}، إنشاء {_fmt_date(S['created_ts'])}."]
+    lines.append("🧾 حقول إضافية مسماة: "
+                 + ("، ".join(sorted(S["extra"].keys())[:15]) or "0"))
+    lines.append(f"📊 عدّادات ملف: "
+                 + ("، ".join(f"{k}={v}" for k, v in S["counts"].items())
+                    or "0 عدّاد"))
+    lines.append(f"🔏 بصمة سجل البيانات الوصفية: sha256:{digest}")
+    doc = _doc("castle2-metadata-record.json", payload,
+               "سجل بيانات وصفية مقاسة مقنّع")
+    lines.append(f"📎 ملف JSON مولّد حجمه "
+                 f"{len(payload.encode('utf-8'))} بايت.")
+    lines += _summary_enrichment(S)
+    return _card(19, ctx, S, lines), doc
+
+
+def _redacted_text(S):
+    text = S["joined"]
+    counts = {"بريد": 0, "هاتف": 0, "IP": 0, "رابط": 0}
+    text, counts["بريد"] = _EMAIL_RE.subn(
+        lambda m: _mask_email(m.group(0)), text)
+    text, counts["IP"] = _IP_RE.subn(
+        lambda m: _mask_ip(m.group(0)), text)
+
+    def phone_sub(m):
+        if len(re.sub(r"\D", "", m.group(0))) >= 9:
+            counts["هاتف"] += 1
+            return _mask_phone(m.group(0))
+        return m.group(0)
+    text = _PHONE_RE.sub(phone_sub, text)
+    text, counts["رابط"] = _URL_RE.subn(
+        lambda m: _clean_url(m.group(0)), text)
+    return text, counts
 
 
 def _t20(ctx):
-    s = _summary(ctx)
-    if not s:
-        return _no_archive_card(20, ctx, "نصوص في الأرشيف"), None
-    lines = _head(20, ctx)
-    lines.append("🔁 إعادة صياغة داخل قاعدة المدخلين: تُفحص نصوصك الموجودة "
-                 "أصلًا في أرشيفك (تعليقات وكابشنات) بأعلام عدّ فقط — لا "
-                 "نص خام يُعرض ولا شيء جديد يُطلب منك — لتتعلم ما يتسرب "
-                 "منك عادةً قبل مشاركة أي نص قادم.")
-    cm = s.get("comments_meta") or {}
-    pm = s.get("posts_meta") or {}
-    cap = pm.get("caption_flags") or {}
-    lines.append(f"\n💬 تعليقاتك ({int(cm.get('count') or 0)}): روابط في "
-                 f"{int(cm.get('with_links') or 0)}، أعلام بريد "
-                 f"{int(cm.get('with_email') or 0)}، أعلام رقم "
-                 f"{int(cm.get('with_phone') or 0)}.")
-    lines.append(f"📝 كابشنات منشوراتك ({int(pm.get('count') or 0)}): روابط "
-                 f"في {int(cap.get('with_links') or 0)}، أعلام بريد "
-                 f"{int(cap.get('with_email') or 0)}، أعلام رقم "
-                 f"{int(cap.get('with_phone') or 0)}.")
-    total_flags = (int(cm.get("with_contact_flags") or 0)
-                   + int(cap.get("with_email") or 0)
-                   + int(cap.get("with_phone") or 0))
-    if total_flags:
-        lines.append(f"⚠️ {total_flags} موضعًا نشرت فيه بيانات اتصال أو ما "
-                     f"يشبهها. قبل مشاركة أي نص: ابحث فيه عن @ وأرقام "
-                     f"طويلة وروابط مختصرة، واحذفها أو قنّعها.")
-    else:
-        lines.append("✅ لا أعلام بيانات اتصال في تعليقاتك وكابشناتك — عادة "
-                     "نظيفة، حافظ عليها.")
-    risky = [d for d, _c in _lst(s.get("shared_domains"))
-             if _suspicious_domain(d)[0] >= 4]
-    if risky:
-        lines.append(f"⚠️ شاركت روابط من {len(risky)} نطاقًا عالي الاشتباه "
-                     f"({', '.join(risky[:4])}) — راجع ما شاركته قبل إعادة نشره.")
-    return "\n".join(lines), None
-
-
-def _exposed_findings(ctx):
-    """بنود مكشوفة من العام + الأرشيف (لأدوات 21/22/37)."""
-    s, pub = _summary(ctx), _public(ctx)
-    findings = []
-    emails, phones = _public_contacts(pub)
-    if emails:
-        findings.append(("البايو العام", f"بريد مكشوف {emails}"))
-    if phones:
-        findings.append(("البايو العام", f"رقم مكشوف {phones}"))
-    if pub and pub.get("external_url"):
-        findings.append(("البايو العام",
-                         f"رابط خارجي: {_clean(pub['external_url'], 90)}"))
-    if _is_private(pub) is False:
-        findings.append(("الحساب", "عام مفتوح لأي زائر"))
-    if s:
-        pm = s.get("posts_meta") or {}
-        if int(pm.get("with_location") or 0):
-            findings.append(("المنشورات",
-                             f"{int(pm['with_location'])} منشورًا بموقع"))
-        if _cnt(s, "checkins"):
-            places = [c["place"] for c in _dicts(s.get("checkins"))[:3]
-                      if c.get("place")]
-            findings.append(("تسجيلات الحضور",
-                             f"{_cnt(s, 'checkins')} تسجيلًا"
-                             + (": " + "، ".join(places) if places else "")))
-        cm = s.get("comments_meta") or {}
-        if int(cm.get("with_contact_flags") or 0):
-            findings.append(("التعليقات",
-                             f"{int(cm['with_contact_flags'])} علم بيانات اتصال"))
-        if _cnt(s, "pages_groups_admin"):
-            findings.append(("صفحات/مجموعات",
-                             f"تدير {_cnt(s, 'pages_groups_admin')} — دورك ظاهر"))
-        if _cnt(s, "advertisers"):
-            findings.append(("المعلنون",
-                             f"{_cnt(s, 'advertisers')} معلنًا رفعوا بياناتك"))
-    return findings
+    S = _signals(ctx)
+    redacted, counts = _redacted_text(S)
+    total = sum(counts.values())
+    lines = [f"🔍 فحص قبل مشاركة على {len(S['joined'])} حرفًا: "
+             f"{total} موضعًا حساسًا = "
+             + "، ".join(f"{k} {v}" for k, v in counts.items())
+             + f"، إشارات {len(S['mentions'])}، وسوم "
+               f"{len(S['hashtags'])}."]
+    lines += [f"• {f['kind']} عند حرف {f['offset']} بطول {f['length']}: "
+              f"{f['masked']}" for f in S["findings"][:12]] or [
+        "• مواضع حساسة مقاسة: 0 في النصوص الممررة."]
+    doc = _doc("castle2-redacted-share.txt",
+               redacted or "0 نص مقاس",
+               f"نسخة مقنّعة، {total} موضعًا عولج")
+    lines.append(f"📎 نسخة مقنّعة مولّدة: {len(redacted)} حرفًا بعد "
+                 f"معالجة {total} موضعًا.")
+    lines += _summary_enrichment(S)
+    return _card(20, ctx, S, lines), doc
 
 
 def _t21(ctx):
-    lines = _head(21, ctx)
-    lines.append("🔁 إعادة صياغة داخل قاعدة المدخلين: بدل فحص صورة، تُجمع "
-                 "بياناتك الشخصية المكشوفة من سطحك العام وأرشيفك معًا.")
-    findings = _exposed_findings(ctx)
-    if not findings:
-        if _summary(ctx) or _public(ctx):
-            lines.append("✅ لا بيانات شخصية مكشوفة بالمؤشرات المقاسة: لا "
-                         "بريد/رقم في البايو، لا مواقع منشورات، لا أعلام "
-                         "اتصال في تعليقاتك.")
-        else:
-            lines.append("لا رابط عام ولا ملخص أرشيف بعد — لا شيء يُقاس. "
-                         "المدخلان في القلعة يفعّلان هذه الأداة.")
-            lines.append(f"💡 قسم التصدير المناسب: {_EXPORT_HINT[21]}.")
-        return "\n".join(lines), None
-    lines.append(f"\n🔎 {len(findings)} موضع كشف:")
-    lines += [f"• {where}: {what}" for where, what in findings]
-    lines.append("\nكل بند له علاج في أداته: البايو (37)، المواقع (19)، "
-                 "التعليقات (20)، المعلنون (50). والأداة 22 ترتّب خطة الإخفاء.")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    avatar = S["avatar"]
+    lines = [f"👁️ سطح نصي مقاس: {len(S['findings'])} موضعًا حساسًا في "
+             f"{len(S['joined'])} حرفًا؛ صورة {avatar['width']}×"
+             f"{avatar['height']}، حدة "
+             f"{avatar['sharpness'] if avatar['sharpness'] is not None else 0}."]
+    lines += [f"• {f['kind']} إزاحة {f['offset']} طول {f['length']}: "
+              f"{f['masked']}" for f in S["findings"][:15]] or [
+        "• مواضع بريد/هاتف/IP/رابط مقاسة: 0."]
+    lines += _contacts_lines(S)
+    lines.append(f"🔤 اسم {S['ua']['length']} حرفًا، بايو "
+                 f"{len(S['bio'])} حرفًا، نصوص {len(S['texts'])}، "
+                 f"إشارات {len(S['mentions'])}، وسوم "
+                 f"{len(S['hashtags'])}.")
+    lines += _summary_enrichment(S)
+    return _card(21, ctx, S, lines), None
 
 
 def _t22(ctx):
-    lines = _head(22, ctx)
-    lines.append("🔁 إعادة صياغة داخل قاعدة المدخلين: بدل تمويه صورة، خطة "
-                 "إخفاء/تمويه دقيقة — أين بالضبط في حسابك، وبأي صيغة مقنّعة.")
-    findings = _exposed_findings(ctx)
-    s, pub = _summary(ctx), _public(ctx)
-    emails, phones = _public_contacts(pub)
-    steps = []
-    if emails or phones:
-        steps.append("البايو: احذف البريد/الرقم المكشوف واستبدله بزر تواصل "
-                     "داخل التطبيق أو بريد مخصص للعمل لا بريد الاسترداد.")
-    if s:
-        pm = s.get("posts_meta") or {}
-        if int(pm.get("with_location") or 0):
-            steps.append(f"المنشورات ({int(pm['with_location'])} بموقع): "
-                         f"تعديل كل منشور ← إزالة الموقع، بدءًا بالأقرب لبيتك.")
-        if _cnt(s, "checkins"):
-            steps.append(f"تسجيلات الحضور ({_cnt(s, 'checkins')}): احذفها "
-                         f"من سجل النشاط، فهي خريطة عاداتك.")
-        cm = s.get("comments_meta") or {}
-        if int(cm.get("with_contact_flags") or 0):
-            steps.append("التعليقات ذات أعلام الاتصال: احذف التعليق أو "
-                         "عدّله؛ الرقم المنشور يبقى في لقطات الآخرين.")
-        rec = s.get("recovery") or {}
-        if _lst(rec.get("emails_masked")):
-            steps.append("عند مشاركة أي إثبات: قنّع بريدك هكذا "
-                         f"{_lst(rec['emails_masked'])[0]} ورقمك بأول 3 "
-                         f"أرقام وآخر رقمين فقط — لا كاملًا أبدًا.")
-    if _is_private(pub) is False:
-        steps.append("الحساب عام: إن لم يكن النشر العام مقصودًا، اجعله "
-                     "خاصًا — أكبر تمويه بخطوة واحدة.")
-    if not steps:
-        lines.append("✅ لا مواضع كشف مقاسة تحتاج تمويهًا الآن"
-                     + ("." if (s or pub) else " — ولا بيانات بعد للحكم."))
-        if not (s or pub):
-            lines.append(f"💡 قسم التصدير المناسب: {_EXPORT_HINT[22]}.")
-        return "\n".join(lines), None
-    lines.append("\n🎭 خطة الإخفاء بالترتيب:")
-    lines += [f"{i}. {step}" for i, step in enumerate(steps, 1)]
-    lines.append("\nقاعدة التمويه الذهبية: ما نُشر كاملًا مرة يبقى عند غيرك؛ "
-                 "التمويه يمنع القادم لا يمحو الماضي.")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    redacted, counts = _redacted_text(S)
+    width, height = S["avatar"]["width"], S["avatar"]["height"]
+    zones = []
+    if width and height:
+        for row in range(3):
+            for col in range(3):
+                zones.append(f"منطقة {row * 3 + col + 1}: x="
+                             f"{col * width // 3}-{((col + 1) * width) // 3}، "
+                             f"y={row * height // 3}-{((row + 1) * height) // 3}")
+    mask_map = [f"خريطة تمويه @{S['username'] or '-'}",
+                f"مواضع: {len(S['findings'])}"]
+    mask_map += [f"{f['kind']} offset={f['offset']} len={f['length']} "
+                 f"{f['masked']}" for f in S["findings"]]
+    mask_map += zones
+    mask_map += ["", redacted]
+    lines = [f"🎭 خريطة تمويه مولّدة: {len(S['findings'])} موضعًا "
+             f"حساسًا، معالجات "
+             + "، ".join(f"{k} {v}" for k, v in counts.items())
+             + f"، مناطق صورة {len(zones)} من أبعاد {width}×{height}."]
+    lines += [f"• {f['kind']} عند {f['offset']} بطول {f['length']}: "
+              f"{f['masked']}" for f in S["findings"][:12]] or [
+        "• مواضع تمويه نصية مقاسة: 0؛ خريطة المناطق في الملف."]
+    if zones:
+        lines.append("🧩 مناطق الصورة التسع: " + "؛ ".join(zones[:3])
+                     + " …")
+    doc = _doc("castle2-mask-map.txt", "\n".join(mask_map),
+               f"خريطة تمويه من {len(S['findings'])} موضعًا")
+    lines.append(f"📎 ملف خريطة وتمويه حجمه "
+                 f"{len(chr(10).join(mask_map).encode('utf-8'))} بايت.")
+    lines += _summary_enrichment(S)
+    return _card(22, ctx, S, lines), doc
 
 
 def _t23(ctx):
-    lines = _head(23, ctx)
-    words = ["falcon", "harbor", "cedar", "orbit", "velvet", "compass",
-             "lantern", "meadow", "quartz", "willow", "amber", "cipher"]
-    handles = []
-    for _ in range(3):
-        handles.append(f"{secrets.choice(words)}.{secrets.choice(words)}"
-                       f"{secrets.randbelow(900) + 100}")
-    lines.append("🎭 هوية اشتراكات منفصلة عن هويتك الحقيقية — للخدمات التي "
-                 "لا تحتاج اسمك الفعلي (وحيث تسمح شروطها بذلك):")
-    lines.append("\nأسماء مستخدم مقترحة (مولّدة الآن، لا تحمل اسمك):")
-    lines += [f"• @{h}" for h in handles]
-    lines.append(f"• بريد مخصص للاشتراكات وحده، أو عنوان فرعي بعلامة + "
-                 f"مثل name+shop@… إن دعمه بريدك — تسريب واحد لا يلوث "
-                 f"بريدك الأساسي وتستطيع تتبع مصدره.")
-    lines.append("• صورة رمزية مولّدة/رمزية لا صورتك الشخصية.")
-    lines.append("• عبارة مرور فريدة من الأداة 1، محفوظة في المدير (أداة 2).")
-    lines.append("• لا تربطها برقم هاتفك الأساسي إن أمكن، ولا بنفس اسم "
-                 "المستخدم في حساباتك المعروفة (الأداة 39 تشرح الربط).")
-    username = _username(ctx)
-    if username:
-        lines.append(f"\n⚠️ حسابك الحالي @{username} معروف لمتابعيك؛ الهوية "
-                     f"البديلة تنفع فقط إن لم تشارك معه اسمًا ولا صورة ولا رقمًا.")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    aliases = _alias_candidates(S, 8)
+    phrase, bits = _passphrase(_WORDS_EN, 6)
+    color = "#" + S["seed"][:6]
+    initials = "".join(w[0] for w in re.split(r"[._\-\s]+",
+                                              S["username"]) if w)[:3].upper() \
+        or "HA"
+    scored = [(a, _username_analysis(a)) for a in aliases]
+    lines = [f"🎭 هوية بديلة مولّدة من بصمة فحصك {S['seed'][:12]}: "
+             f"{len(aliases)} اسمًا مرشحًا، لون صورة {color}، أحرف "
+             f"أولى {initials}."]
+    lines += [f"• @{a} — طول {ua['length']}، إنتروبيا "
+              f"{ua['entropy_bits']} بت، قابلية تخمين "
+              f"{ua['guessability']}/100" for a, ua in scored]
+    lines.append(f"✉️ صيغ بريد بديلة: "
+                 + "، ".join(a + "+sub" for a in aliases[:4]))
+    lines.append(f"🔑 عبارة اشتراكات مولّدة ({bits} بت): `{phrase}`")
+    lines.append(f"📏 مقارنة باسمك الحالي: طول {S['ua']['length']}، "
+                 f"قابلية تخمين {S['ua']['guessability']}/100، منصات "
+                 f"حاضرة باسمه {len(S['fp_found'])}.")
+    doc = _doc("castle2-alternative-identity.txt",
+               "\n".join([f"color {color}", f"initials {initials}"]
+                         + aliases),
+               f"هوية بديلة من {len(aliases)} اسمًا مولّدًا")
+    lines += _summary_enrichment(S)
+    return _card(23, ctx, S, lines), doc
 
 
 def _t24(ctx):
-    s = _summary(ctx)
-    lines = _head(24, ctx)
-    if s:
-        lines.append(f"📣 من أرشيفك: {_cnt(s, 'advertisers')} معلنًا رفعوا "
-                     f"بياناتك، و{_cnt(s, 'ad_interests')} اهتمامًا إعلانيًا "
-                     f"مستنتجًا عنك.")
-        top = _lst(s.get("advertisers"))[:6]
-        if top:
-            lines.append("أمثلة معلنين: " + "، ".join(top))
-    lines += _settings_verdict(ctx, 24, [
-        ("t24_off_meta", "yes",
-         "🔴 نشاطك خارج ميتا يُربط بحسابك: امسحه وأوقف الربط من "
-         "facebook.com/off_facebook_activity أو مركز الحسابات."),
-        ("t24_ad_personalization", "yes",
-         "🟡 إعلانات مخصصة من معلنين: أوقف «الإعلانات بناءً على بيانات "
-         "المعلنين» من تفضيلات الإعلانات."),
-        ("t24_location_ads", "yes",
-         "🟠 إعلانات موقع دقيق: أوقفها من إعدادات الموقع في التطبيق والهاتف.")])
-    lines.append("\nالمسار: مركز الحسابات ← تفضيلات الإعلانات + معلوماتك "
-                 "وأذوناتك ← نشاطك خارج ميتا.")
-    lines.append("الأداة 50 خطة حذف أوسع عند المعلنين والوسطاء أنفسهم.")
-    lines += _answers_lines(ctx, 24)
-    return "\n".join(lines), None
-
-
-def _privacy_card_text(ctx):
-    s, pub = _summary(ctx), _public(ctx)
-    exp = exposure_score(s, (ctx or {}).get("answers"), pub)
-    lines = [f"🪪 بطاقة خصوصية شخصية — @{_username(ctx) or 'حسابي'}"
-             + (f" ({_platform(ctx)})" if _platform(ctx) else ""),
-             f"📅 {_fmt_date(_now(ctx))}", ""]
-    lines.append(exp["card"])
-    if s:
-        lines += ["", "📊 أرقام أرشيفك:"]
-        for key, label in (("sessions", "جلسات"), ("devices", "أجهزة"),
-                           ("apps", "تطبيقات مرتبطة"),
-                           ("advertisers", "معلنون"),
-                           ("followers", "متابِعون"), ("following", "متابَعون"),
-                           ("checkins", "تسجيلات حضور"),
-                           ("blocked", "محظورون")):
-            lines.append(f"• {label}: {_cnt(s, key)}")
-        rec_lines, _e, _p = _recovery_lines(s)
-        lines += ["", "🛟 وسائل الاسترداد (مقنّعة):"] + rec_lines
-    findings = _exposed_findings(ctx)
-    if findings:
-        lines += ["", "🔎 مواضع كشف:"] + [f"• {w}: {x}" for w, x in findings]
-    lines += ["", "قواعد ثابتة: لا كلمة مرور ولا كود تحقق يُرسل لأي أحد "
-                  "أبدًا، والتحقق بخطوتين بتطبيق مصادقة، وعبارة مرور فريدة "
-                  "لكل حساب في مدير كلمات مرور."]
-    return "\n".join(lines), exp
+    S = _signals(ctx)
+    trackers = []
+    for link in S["links"]:
+        blob = (link["url"] + " " + link["final_host"]).lower()
+        hits = [w for w in _TRACKER_WORDS if w in blob]
+        shortener = link["host"] in _SHORTENERS
+        if hits or shortener or link["risk"] >= 5:
+            trackers.append((link, hits, shortener))
+    adv = _sum_cnt(S, "advertisers")
+    interests = _sum_cnt(S, "ad_interests")
+    score = min(100, len(trackers) * 15 + len(S["fp_found"]) * 5
+                + min(30, adv // 5 + interests))
+    lines = [f"🎯 سطح تتبع محسوب: {score}/100؛ روابط متعقبة/مختصرة "
+             f"{len(trackers)}/{len(S['links'])}، منصات حاضرة "
+             f"{len(S['fp_found'])}، معلنون ملخص {adv}، اهتمامات "
+             f"{interests}."]
+    lines += [f"• {link['final_host']} — خطر {link['risk']}، مؤشرات: "
+              f"{', '.join(hits) or '0'}، مختصر {1 if shortener else 0}"
+              for link, hits, shortener in trackers[:10]] or [
+        f"• روابط متعقبة مقاسة: 0 من {len(S['links'])} رابطًا."]
+    lines.append(f"🧾 وسطاء إلغاء تتبع بروابط رسمية: {len(_BROKERS)} "
+                 f"جهة؛ أول 5: "
+                 + "، ".join(name for name, _u, _a in _BROKERS[:5]))
+    lines += _summary_enrichment(S)
+    return _card(24, ctx, S, lines), None
 
 
 def _t25(ctx):
-    lines = _head(25, ctx)
-    lines.append("🔁 بطاقة خصوصيتك مبنية من ملخص أرشيفك وسطحك العام "
-                 "وإجاباتك — PDF إن توفرت مكتباته على الخادم، وإلا نص "
-                 "كامل بنفس المحتوى بصدق.")
-    text, _exp = _privacy_card_text(ctx)
-    lines += ["", text]
-    pdf_bytes = None
-    try:
-        from castle_core import pdf_report
-        s = _summary(ctx) or {}
-        meta = s.get("archive_meta") or {}
-        pdf_bytes = pdf_report(
-            {"username": _username(ctx), "platform": meta.get("platform")},
-            None, [{"title": "بطاقة خصوصية شخصية", "body": text}])
-    except Exception:
-        pdf_bytes = None
-    if pdf_bytes:
-        doc = ("castle2-privacy-card.pdf", pdf_bytes,
-               "بطاقة خصوصيتك الشخصية PDF")
-        lines.append("\n📎 المرفق: بطاقتك PDF جاهزة للحفظ أو الطباعة.")
-    else:
-        doc = ("castle2-privacy-card.txt", text.encode("utf-8"),
-               "بطاقة خصوصيتك الشخصية (نص — تعذر PDF على الخادم)")
-        lines.append("\n📎 المرفق: بطاقتك نصًا كاملًا (تعذر توليد PDF "
-                     "العربي على الخادم حاليًا، والمحتوى نفسه).")
-    return "\n".join(lines), doc
+    S = _signals(ctx)
+    exp = _exp(S)
+    report = _report_lines(S, exp)
+    pdf = _make_pdf("Castle2 privacy card", report)
+    digest = hashlib.sha256(pdf).hexdigest()
+    lines = [f"🪪 بطاقة خصوصية مولّدة PDF فعليًا: {len(pdf)} بايت، "
+             f"درجة تعرض {exp['score']}/100، تغطية إشارات "
+             f"{exp['coverage']}%.",
+             f"🔏 بصمة ملف PDF: sha256:{digest}",
+             f"👤 @{S['username'] or '—'} — {S['platform'] or 'منصة 0'}، "
+             f"حالة {S['state']}، HTTP {S['http_status']}، إنشاء "
+             f"{_fmt_date(S['created_ts'])}."]
+    lines += [f"• {i['name']}: {i['points']}/{i['max']} — {i['reason']}"
+              for i in exp["items"]]
+    lines += _summary_enrichment(S)
+    doc = _doc("castle2-privacy-card.pdf", pdf,
+               f"بطاقة خصوصية PDF، درجة {exp['score']}/100")
+    return _card(25, ctx, S, lines), doc
 
 
-# ── أدوات الشبح الأحمر 26-38 ─────────────────────────────────────────
-def _need_prev(no, ctx, what):
-    if not _summary(ctx):
-        return _no_archive_card(no, ctx, what)
-    if not _prev(ctx):
-        lines = _head(no, ctx)
-        lines.append(f"عندك ملخص أرشيف واحد فقط؛ {what} يحتاج ملخصين "
-                     f"للمقارنة (حالي وسابق).")
-        lines.append("💡 صدّر أرشيفًا جديدًا من قسم «أرشيف ميتا» في القلعة "
-                     f"بعد فترة، وسيُحفظ الحالي سابقًا تلقائيًا. قسم "
-                     f"التصدير المناسب: {_EXPORT_HINT.get(no, '')}.")
-        return "\n".join(lines)
-    return None
+# ── أدوات الشبح الأحمر 26-50: أشقاء مقاسة بالرابط فقط ───────────────
+def _set_diff_lines(label, new_set, old_set):
+    added = sorted(set(new_set) - set(old_set))
+    removed = sorted(set(old_set) - set(new_set))
+    return [f"{label}: {len(old_set)} ← {len(new_set)}، جديدة "
+            f"{len(added)} ({', '.join(added[:10]) or '0'})، مختفية "
+            f"{len(removed)} ({', '.join(removed[:10]) or '0'})."]
 
 
 def _device_names(s):
@@ -2047,143 +2657,104 @@ def _countries(s):
 
 
 def _t26(ctx):
-    missing = _need_prev(26, ctx, "فرق الأرشيفين")
-    if missing:
-        return missing, None
-    s, prev = _summary(ctx), _prev(ctx)
-    lines = _head(26, ctx)
-    for label, new_set, old_set in (
-            ("📱 أجهزة", _device_names(s), _device_names(prev)),
-            ("🌍 دول دخول", _countries(s), _countries(prev))):
-        added, removed = sorted(new_set - old_set), sorted(old_set - new_set)
-        lines.append(f"\n{label}: كانت {len(old_set)} وصارت {len(new_set)}")
-        lines.append("➕ جديدة: " + ("، ".join(added) if added else "لا شيء"))
-        lines.append("➖ اختفت: " + ("، ".join(removed) if removed else "لا شيء"))
-        if added and "أجهزة" in label:
-            lines.append("⚠️ جهاز جديد لم يكن في الأرشيف السابق: إن لم يكن "
-                         "جهازك، عاملْه كاختراق — غيّر كلمة المرور وأنهِ "
-                         "الجلسات (أداة 43).")
-        if added and "دول" in label:
-            lines.append("⚠️ دولة دخول جديدة: إن لم تسافر ولم تستخدم VPN، "
-                         "راجع جلساتك فورًا.")
-    for key, label in (("sessions", "جلسات"), ("apps", "تطبيقات"),
-                       ("followers", "متابِعون"), ("following", "متابَعون"),
-                       ("advertisers", "معلنون")):
-        delta = _cnt(s, key) - _cnt(prev, key)
-        lines.append(f"• {label}: {_cnt(prev, key)} ← {_cnt(s, key)} "
-                     f"({delta:+d})")
-    new_followers = (set(_lst(s.get("followers_hashes")))
-                     - set(_lst(prev.get("followers_hashes"))))
-    lost_followers = (set(_lst(prev.get("followers_hashes")))
-                      - set(_lst(s.get("followers_hashes"))))
-    lines.append(f"👥 بصمات المتابِعين: {len(new_followers)} جديد، "
-                 f"{len(lost_followers)} غادر (بصمات فقط — لا أسماء محفوظة).")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    lines = []
+    if S["summary"] and S["prev"]:
+        lines.append("🔀 فرق ملخصين ممررين بأرقامهما الحقيقية:")
+        lines += _set_diff_lines("📱 أجهزة", _device_names(S["summary"]),
+                                 _device_names(S["prev"]))
+        lines += _set_diff_lines("🌍 دول دخول", _countries(S["summary"]),
+                                 _countries(S["prev"]))
+        for key, label in (("sessions", "جلسات"), ("apps", "تطبيقات"),
+                           ("followers", "متابِعون"),
+                           ("advertisers", "معلنون")):
+            lines.append(f"• {label}: {_sum_cnt(S, key, 'prev')} ← "
+                         f"{_sum_cnt(S, key)} "
+                         f"({_sum_cnt(S, key) - _sum_cnt(S, key, 'prev'):+d})")
+    hosts = set(link["final_host"] for link in S["links"]
+                if link["final_host"])
+    lines.append(f"🧬 فرق أسطح الرابط الآن: منصات حاضرة "
+                 f"{len(S['fp_found'])}، غائبة {len(S['fp_absent'])}، "
+                 f"غير محسومة {len(S['fp_unknown'])}، مضيفات بايو "
+                 f"{len(hosts)}، مشابهة موجودة {len(S['similar_found'])}.")
+    lines += _set_diff_lines("🌐 مضيفات بايو مقابل منصات حاضرة",
+                             hosts, set(p.lower() for p in S["fp_found"]))
+    lines += _fingerprint_lines(S)
+    lines += _similar_lines(S, 8)
+    lines += _summary_enrichment(S)
+    return _card(26, ctx, S, lines), None
 
 
 def _t27(ctx):
-    missing = _need_prev(27, ctx, "مقارنة وسائل الاسترداد")
-    if missing:
-        return missing, None
-    s, prev = _summary(ctx), _prev(ctx)
-    lines = _head(27, ctx)
-    for label, key in (("📧 بريد الاسترداد", "emails_masked"),
-                       ("📱 أرقام الاسترداد", "phones_masked")):
-        new_set = set(_lst((s.get("recovery") or {}).get(key)))
-        old_set = set(_lst((prev.get("recovery") or {}).get(key)))
-        added, removed = sorted(new_set - old_set), sorted(old_set - new_set)
-        lines.append(f"\n{label}:")
-        lines.append("➕ أُضيف: " + ("، ".join(added) if added else "لا شيء"))
-        lines.append("➖ حُذف: " + ("، ".join(removed) if removed else "لا شيء"))
-        if added:
-            lines.append("🚨 وسيلة استرداد جديدة لم تكن سابقًا: إن لم تضفها "
-                         "أنت، فهذا توقيع مخترق يثبّت نفسه — احذفها وغيّر "
-                         "كلمة المرور فورًا (أداة 43).")
-    changes = [c for c in _dicts(s.get("profile_changes"))
-               if any(w in str(c.get("field", "")).lower()
-                      for w in ("email", "phone", "بريد", "هاتف", "رقم"))]
-    if changes:
-        lines.append("\n🔄 تغييرات بريد/رقم في ملفك الحالي:")
-        lines += [f"• {_fmt_date(c.get('ts'))} — {c.get('field')}: "
-                  f"{c.get('old') or '—'} ← {c.get('new') or '—'}"
-                  for c in changes[-10:]]
-    if not changes:
-        lines.append("\nلا تغييرات بريد/رقم مسجلة في تغييرات الملف بالأرشيف الحالي.")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    lines = []
+    if S["summary"] and S["prev"]:
+        for label, key in (("📧 بريد استرداد", "emails_masked"),
+                           ("📱 هاتف استرداد", "phones_masked")):
+            new_set = set(_lst(_as_dict(S["summary"].get("recovery"))
+                               .get(key)))
+            old_set = set(_lst(_as_dict(S["prev"].get("recovery"))
+                               .get(key)))
+            lines += _set_diff_lines(label, new_set, old_set)
+    score = min(100, S["leak_count"] * 10 + len(S["emails"]) * 10
+                + S["phone_count"] * 15
+                + (25 if not S["emails"] and not S["phone_known"] else 0))
+    lines.append(f"🛟 سطح استرداد ظاهر محسوب: {score}/100؛ بريد مكشوف "
+                 f"{len(S['emails'])}، هاتف {S['phone_count']}، "
+                 f"تسريبات {S['leak_count']}، اختراقات "
+                 f"{S['breach_count']}.")
+    lines += _contacts_lines(S)
+    lines.append("🔁 أسماء تدوير مولّدة: "
+                 + "، ".join(_alias_candidates(S, 6)))
+    lines.append(f"📬 مصادر تسريب مسماة: "
+                 f"{', '.join(S['leak_sources'][:10]) or '0 مصدر'}؛ "
+                 f"حالة XON {S['xon_state'] or '0'}.")
+    lines += _summary_enrichment(S)
+    return _card(27, ctx, S, lines), None
 
 
-def _security_events(s):
-    """أحداث أمان مشتقة من الملخص: (ts, icon, text) مرتبة زمنيًا."""
+def _security_events(S):
     events = []
-    if not s:
-        return events
-    for c in _dicts(s.get("profile_changes")):
-        if c.get("ts"):
-            events.append((c["ts"], "🔄",
-                           f"تغيير {c.get('field')}: {c.get('old') or '—'} "
-                           f"← {c.get('new') or '—'}"))
-    seen_devices, seen_countries = set(), set()
-    for login in sorted(_dicts(s.get("logins")), key=lambda x: x.get("ts") or 0):
-        if not login.get("ts"):
-            continue
-        device, country = login.get("device"), login.get("country")
-        if device and device not in seen_devices:
-            seen_devices.add(device)
-            events.append((login["ts"], "📱", f"أول دخول من جهاز: {device}"
-                           + (f" ({country})" if country else "")))
-        if country and country not in seen_countries:
-            seen_countries.add(country)
-            events.append((login["ts"], "🌍", f"أول دخول من دولة: {country}"))
-    for app in _dicts(s.get("apps")):
-        if app.get("added_ts"):
-            events.append((app["added_ts"], "🔌",
-                           f"رُبط تطبيق: {app.get('name')}"))
-    for failed in _dicts(s.get("failed_logins")):
-        if failed.get("ts"):
-            events.append((failed["ts"], "⛔",
-                           "محاولة دخول فاشلة"
-                           + (f" من {failed['country']}" if failed.get("country") else "")))
-    meta = s.get("archive_meta") or {}
-    if meta.get("created_ts"):
-        events.append((meta["created_ts"], "🎂", "إنشاء الحساب"))
-    events.sort(key=lambda e: e[0])
-    return events
+    if S["created_ts"]:
+        events.append((S["created_ts"], "إنشاء حساب مقاس"))
+    summary = S["summary"] or {}
+    for x in _dicts(summary.get("logins")):
+        if _ts(x.get("ts")):
+            events.append((_ts(x.get("ts")),
+                           f"دخول {x.get('country') or '—'} / "
+                           f"{x.get('device') or '—'}"))
+    for x in _dicts(summary.get("failed_logins")):
+        if _ts(x.get("ts")):
+            events.append((_ts(x.get("ts")),
+                           f"دخول فاشل {x.get('country') or '—'}"))
+    for x in _dicts(summary.get("profile_changes")):
+        if _ts(x.get("ts")):
+            events.append((_ts(x.get("ts")),
+                           f"تغيير {x.get('field') or 'ملف'}"))
+    return sorted(events)
 
 
 def _t28(ctx):
-    s = _summary(ctx)
-    if not s:
-        return _no_archive_card(28, ctx, "أحداث حساب"), None
-    lines = _head(28, ctx)
-    events = _security_events(s)
-    if not events:
-        lines.append("لا أحداث مؤرخة في الملخص (تغييرات/دخول/تطبيقات) لبناء "
-                     "خط زمني. قسم التصدير الأهم: «الأمان وتسجيل الدخول».")
-        return "\n".join(lines), None
-    lines.append("🕰️ أحداث حسابك مرتبة — ابحث عن تتابع مشبوه: جهاز أو دولة "
-                 "جديدة يليها تغيير بريد/رقم أو ربط تطبيق غريب:")
-    for ts, icon, text in events[-30:]:
-        lines.append(f"{icon} {_fmt_date(ts)} — {text}")
-    if len(events) > 30:
-        lines.append(f"… عُرضت آخر 30 من {len(events)} حدثًا.")
-    # تتابع مشبوه: تغيير ملف خلال 48 ساعة بعد أول جهاز/دولة
-    suspicious = []
-    for i, (ts, icon, text) in enumerate(events):
-        if icon in ("📱", "🌍"):
-            for ts2, icon2, text2 in events[i + 1:]:
-                if ts2 - ts > 48 * 3600:
-                    break
-                if icon2 == "🔄":
-                    suspicious.append((ts, text, text2))
-    if suspicious:
-        lines.append("\n🚨 تتابعات تستحق التحقيق (تغيير ملف خلال 48 ساعة "
-                     "من جهاز/دولة جديدة):")
-        lines += [f"• {_fmt_date(ts)}: {a} ثم {b}"
-                  for ts, a, b in suspicious[:5]]
-    else:
-        lines.append("\n✅ لا تتابع مشبوه بالمؤشر: لا تغيير ملف قريب من "
-                     "أول ظهور جهاز/دولة.")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    events = _security_events(S)
+    lines = [f"🕰️ خط زمني من أحداث مقاسة: {len(events)} حدثًا مؤرخًا، "
+             f"إشارات فحص حالية {len(_surfaces_ranked(S))} سطحًا، "
+             f"تسريبات {S['leak_count']}."]
+    lines += [f"• {_fmt_ts(ts)} — {label}"
+              for ts, label in events[-15:]]
+    lines.append(f"• {_fmt_ts(S['now'])} — فحص رابط: حالة {S['state']}، "
+                 f"HTTP {S['http_status']}، منصات حاضرة "
+                 f"{len(S['fp_found'])}، مشابهة موجودة "
+                 f"{len(S['similar_found'])}.")
+    lines.append("⚠️ أعلى أسطح الآن: "
+                 + ("؛ ".join(f"{label} [{score}]"
+                              for score, label in _surfaces_ranked(S)[:6])
+                    or "0 سطح"))
+    if S["breach_list"]:
+        lines.append("🔓 اختراقات مسماة: "
+                     + "، ".join(S["breach_list"][:10]))
+    lines += _summary_enrichment(S)
+    return _card(28, ctx, S, lines), None
 
 
 def _haversine_km(a, b):
@@ -2192,838 +2763,635 @@ def _haversine_km(a, b):
     dlat, dlon = lat2 - lat1, lon2 - lon1
     h = (math.sin(dlat / 2) ** 2
          + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2)
-    return 6371 * 2 * math.asin(math.sqrt(h))
-
-
-def _country_coord(name):
-    return _COUNTRIES.get(str(name or "").strip().lower())
+    return 6371 * 2 * math.asin(min(1, math.sqrt(h)))
 
 
 def _t29(ctx):
-    s = _summary(ctx)
-    if not s:
-        return _no_archive_card(29, ctx, "سجل دخول"), None
-    lines = _head(29, ctx)
-    logins = [x for x in _dicts(s.get("logins"))
-              if x.get("ts") and x.get("country")]
-    logins.sort(key=lambda x: x["ts"])
-    if len(logins) < 2:
-        lines.append("أقل من دخولين مؤرخين بدولة في الملخص — لا سفر يُحسب.")
-        return "\n".join(lines), None
-    impossible, suspicious, checked, unknown = [], [], 0, set()
-    for prev_login, login in zip(logins, logins[1:]):
-        c1, c2 = prev_login["country"], login["country"]
-        if c1 == c2:
-            continue
-        a, b = _country_coord(c1), _country_coord(c2)
-        if not a or not b:
-            unknown.add(c1 if not a else c2)
-            continue
-        checked += 1
-        dist = _haversine_km(a, b)
-        hours = max((login["ts"] - prev_login["ts"]) / 3600, 1 / 60)
-        speed = dist / hours
-        entry = (prev_login, login, dist, hours, speed)
-        if speed > 900:
-            impossible.append(entry)
-        elif speed > 500:
-            suspicious.append(entry)
-    lines.append(f"✈️ فُحص {checked} انتقالًا بين دول مختلفة من "
-                 f"{len(logins)} دخولًا. المسافة بين مراكز الدول تقريبية، "
-                 f"و900 كم/سا أسرع من طائرة ركاب.")
-    if unknown:
-        lines.append(f"دول بلا إحداثيات في قائمتنا المرجعية ولم تُحسب: "
-                     f"{', '.join(sorted(unknown)[:6])}")
-    for label, entries in (("🚨 سفر مستحيل", impossible),
-                           ("🟠 سرعة مشبوهة (طيران ممكن نظريًا)", suspicious)):
-        if entries:
-            lines.append(f"\n{label} ({len(entries)}):")
-            for p, login, dist, hours, speed in entries[:10]:
-                lines.append(
-                    f"• {p['country']} {_fmt_ts(p['ts'])} ← "
-                    f"{login['country']} {_fmt_ts(login['ts'])}: "
-                    f"≈{dist:,.0f} كم في {hours:.1f} ساعة = {speed:,.0f} كم/سا")
-    if not impossible and not suspicious:
-        lines.append("✅ لا سفر مستحيل ولا سرعات مشبوهة بين دخولاتك.")
-    else:
-        lines.append("\nإن لم يكن VPN أو سفرًا حقيقيًا: عامل الدخول الأبعد "
-                     "كاختراق محتمل وابدأ خطة الاحتواء (أداة 43).")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    logins = [x for x in _dicts((S["summary"] or {}).get("logins"))
+              if _ts(x.get("ts")) and x.get("country")]
+    logins.sort(key=lambda x: _ts(x.get("ts")))
+    jumps = []
+    for prev_login, cur in zip(logins, logins[1:]):
+        a = _COUNTRIES.get(str(prev_login["country"]).strip().lower())
+        b = _COUNTRIES.get(str(cur["country"]).strip().lower())
+        hours = max(0.01, (_ts(cur.get("ts"))
+                           - _ts(prev_login.get("ts"))) / 3600)
+        if a and b and prev_login["country"] != cur["country"]:
+            km = _haversine_km(a, b)
+            jumps.append((km / hours, km, hours,
+                          prev_login["country"], cur["country"]))
+    jumps.sort(reverse=True)
+    low = S["joined"].lower()
+    places = [(w, low.count(w.lower())) for w in _LOCATION_WORDS
+              if low.count(w.lower())]
+    lines = [f"✈️ تشتت جغرافي مقاس: دخولات مؤرخة بدولة {len(logins)}، "
+             f"قفزات دول محسوبة {len(jumps)}، أماكن مذكورة "
+             f"{sum(c for _w, c in places)}، منصات حاضرة "
+             f"{len(S['fp_found'])}."]
+    lines += [f"• {a} ← {b}: {km:.0f} كم خلال {hours:.1f} ساعة = "
+              f"{speed:.0f} كم/ساعة"
+              for speed, km, hours, a, b in jumps[:8]]
+    lines.append("🗺️ أماكن في نصوصك بعدّها: "
+                 + ("، ".join(f"{w}×{c}" for w, c in places[:12])
+                    or "0 مكان"))
+    lines += _fingerprint_lines(S)
+    lines += _summary_enrichment(S)
+    return _card(29, ctx, S, lines), None
 
 
 def _t30(ctx):
-    s = _summary(ctx)
-    if not s:
-        return _no_archive_card(30, ctx, "سجل دخول"), None
-    lines = _head(30, ctx)
-    logins = [x for x in _dicts(s.get("logins")) if x.get("ts")]
-    if len(logins) < 20:
-        lines.append(f"عندك {len(logins)} دخولًا مؤرخًا؛ الشذوذ الإحصائي "
-                     f"يحتاج 20 على الأقل حتى لا يكون الحكم ضجيجًا. "
-                     f"أرشيف أحدث بقسم «الأمان وتسجيل الدخول» يغذيه.")
-        return "\n".join(lines), None
-    hours = Counter(datetime.fromtimestamp(x["ts"], tz=timezone.utc).hour
-                    for x in logins)
-    total = len(logins)
-    expected = total / 24
-    lines.append(f"📊 {total} دخولًا موزعة على ساعات UTC (الأرشيف لا يحمل "
-                 f"منطقتك الزمنية، فالساعة هنا مرجعية للمقارنة لا ساعتك "
-                 f"المحلية). المتوقع لو توزعت بالتساوي: {expected:.1f}/ساعة.")
-    top = hours.most_common(3)
-    lines.append("أكثر ساعات دخولك: " +
-                 "، ".join(f"{h:02d}:00 ({c})" for h, c in top))
-    # درجة z ثنائية الحدين تقريبًا لكل ساعة
-    anomalies = []
-    for login in logins:
-        hour = datetime.fromtimestamp(login["ts"], tz=timezone.utc).hour
-        count = hours[hour]
-        share = count / total
-        if count <= max(1, total * 0.02):
-            z = (count - expected) / math.sqrt(expected * (1 - 1 / 24))
-            anomalies.append((z, login, hour, count, share))
-    anomalies.sort(key=lambda x: x[0])
-    if anomalies:
-        lines.append(f"\n🟠 {len(anomalies)} دخولًا في ساعات نادرة عندك "
-                     f"(≤2% من دخولاتك) — راجعها:")
-        for z, login, hour, count, share in anomalies[:10]:
-            lines.append(f"• {_fmt_ts(login['ts'])} — ساعة {hour:02d} UTC "
-                         f"فيها {count} دخولات فقط ({share:.0%})، "
-                         f"z≈{z:.1f}"
-                         + (f"، {login['country']}" if login.get("country") else "")
-                         + (f"، {login['device']}" if login.get("device") else ""))
-        lines.append("دخول وحيد في ساعة نومك من دولة غريبة = إنذار؛ دخولك "
-                     "أنت بسهرة استثنائية = طبيعي. أنت الحكم الأخير.")
-    else:
-        lines.append("✅ لا دخولات في ساعات نادرة إحصائيًا — إيقاعك منتظم.")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    stamps = [ts for ts, _label in _security_events(S)]
+    if S["created_ts"]:
+        stamps.append(S["created_ts"])
+    hours = [datetime.fromtimestamp(ts, tz=timezone.utc).hour
+             for ts in stamps]
+    bins = [sum(1 for h in hours if start <= h < start + 6)
+            for start in (0, 6, 12, 18)]
+    night = bins[0]
+    share = round(night / len(hours) * 100) if hours else 0
+    lines = [f"🌙 توزيع أوقات مقاسة UTC: {len(hours)} ختمًا زمنيًا؛ "
+             f"00-06={bins[0]}، 06-12={bins[1]}، 12-18={bins[2]}، "
+             f"18-24={bins[3]}؛ حصة الليل {share}%."]
+    lines.append("🕐 ساعات فردية بعدّها: "
+                 + ("، ".join(f"{h:02d}×{c}" for h, c in
+                              sorted(Counter(hours).items()))
+                    or "0 ختم"))
+    lines.append(f"📅 فحص الآن {_fmt_ts(S['now'])}؛ إنشاء "
+                 f"{_fmt_date(S['created_ts'])}؛ حالة {S['state']}، "
+                 f"HTTP {S['http_status']}.")
+    if S["summary"]:
+        lines.append(f"📊 دخولات ملخص {_sum_cnt(S, 'logins')}، فاشلة "
+                     f"{_sum_cnt(S, 'failed_logins')}، جلسات "
+                     f"{_sum_cnt(S, 'sessions')}.")
+    lines += _summary_enrichment(S)
+    return _card(30, ctx, S, lines), None
 
 
 def _t31(ctx):
-    s = _summary(ctx)
-    if not s:
-        return _no_archive_card(31, ctx, "تغييرات ملف ودخول"), None
-    lines = _head(31, ctx)
-    pw_changes = [c for c in _dicts(s.get("profile_changes"))
-                   if c.get("ts") and any(
-                       w in str(c.get("field", "")).lower()
-                       for w in ("password", "كلمة المرور", "كلمة السر"))]
-    if not pw_changes:
-        lines.append("بصدق: أرشيف ميتا غالبًا لا يسجّل تغيير كلمة المرور "
-                     "في تغييرات الملف، وملخصك لا يحمل أي تغيير كلمة مرور "
-                     "مؤرخ — فلا مقارنة تُختلق.")
-        devices = _dicts(s.get("devices"))
-        if devices:
-            lines.append(f"\n📱 أجهزتك المعروفة ({len(devices)}) وآخر ظهورها "
-                         f"لمراجعتك اليدوية:")
-            for d in sorted(devices, key=lambda x: -(x.get("last_seen_ts") or 0))[:10]:
-                lines.append(f"• {d.get('name')} — آخر ظهور "
-                             f"{_fmt_date(d.get('last_seen_ts'))}")
-        lines.append("\nالقاعدة العملية: بعد أي تغيير كلمة مرور، أنهِ كل "
-                     "الجلسات من الإعدادات ← الأمان ← أماكن تسجيل الدخول، "
-                     "فالجهاز الغريب يموت مع جلسته.")
-        return "\n".join(lines), None
-    logins = sorted(_dicts(s.get("logins")), key=lambda x: x.get("ts") or 0)
-    for change in pw_changes[-3:]:
-        ts = change["ts"]
-        before = {x["device"] for x in logins
-                  if x.get("ts") and x["ts"] < ts and x.get("device")}
-        after = [x for x in logins if x.get("ts")
-                 and ts <= x["ts"] <= ts + 7 * 86400]
-        new_devices = sorted({x["device"] for x in after
-                              if x.get("device") and x["device"] not in before})
-        lines.append(f"\n🔑 تغيير كلمة مرور {_fmt_ts(ts)}:")
-        lines.append(f"• دخولات في 7 أيام بعده: {len(after)}")
-        if new_devices:
-            lines.append(f"🚨 أجهزة جديدة ظهرت بعده: {', '.join(new_devices)}"
-                         f" — إن لم تكن أجهزتك فالمخترق نجا من تغييرك؛ "
-                         f"أنهِ الجلسات وفعّل التحقق بخطوتين.")
-        else:
-            lines.append("✅ لا أجهزة جديدة في الأسبوع التالي للتغيير.")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    changes = _dicts((S["summary"] or {}).get("profile_changes"))
+    devices = _device_names(S["summary"]) if S["summary"] else set()
+    surfaces = _surfaces_ranked(S)
+    score = min(100, len(changes) * 8 + len(devices) * 6
+                + len(S["fp_found"]) * 5 + S["leak_count"] * 8)
+    lines = [f"📱 خطر أجهزة/أسطح جديدة محسوب: {score}/100؛ تغييرات ملف "
+             f"مقاسة {len(changes)}، أجهزة مسماة {len(devices)}، منصات "
+             f"حاضرة {len(S['fp_found'])}، تسريبات {S['leak_count']}."]
+    lines += [f"• {_fmt_date(x.get('ts'))} تغيير {x.get('field') or '—'}: "
+              f"{x.get('old') or '—'} ← {x.get('new') or '—'}"
+              for x in changes[-8:]]
+    lines.append("🧾 أجهزة مسماة: "
+                 + ("، ".join(sorted(devices)[:12]) or "0 جهاز مسمى"))
+    lines.append("⚠️ أسطح إلغاء مرتبة: "
+                 + ("؛ ".join(f"{label} [{s}]"
+                              for s, label in surfaces[:8]) or "0 سطح"))
+    lines.append(f"🖼️ بصمة صورة حالية {S['avatar']['sha256'][:24] or '0'}، "
+                 f"أبعاد {S['avatar']['width']}×{S['avatar']['height']}.")
+    lines += _summary_enrichment(S)
+    return _card(31, ctx, S, lines), None
 
 
 def _t32(ctx):
-    s = _summary(ctx)
-    if not s:
-        return _no_archive_card(32, ctx, "محاولات دخول"), None
-    lines = _head(32, ctx)
-    failed = _dicts(s.get("failed_logins"))
-    if not failed:
-        lines.append("بصدق: ملخص أرشيفك لا يحمل سجل محاولات دخول فاشلة — "
-                     "ميتا لا تصدّرها عادة في «تنزيل معلوماتك»، فلا رقم "
-                     "يُختلق هنا.")
-        lines.append("\nأين تراها حية: الإعدادات ← مركز الحسابات ← كلمة "
-                     "المرور والأمان ← نشاط تسجيل الدخول، وفعّل «تنبيهات "
-                     "تسجيل الدخول» لتصلك المحاولات الغريبة فورًا.")
-        lines.append("درعك الأقوى ضد المحاولات: عبارة مرور فريدة (أداة 1) "
-                     "+ تحقق بخطوتين بتطبيق مصادقة — عندها حتى كلمة مرور "
-                     "مسربة لا تكفي.")
-        return "\n".join(lines), None
-    lines.append(f"⛔ {len(failed)} محاولة دخول فاشلة في ملخصك:")
-    countries = Counter(x["country"] for x in failed if x.get("country"))
-    if countries:
-        lines.append("الدول: " + "، ".join(f"{c} ({n})" for c, n in
-                                            countries.most_common(6)))
-    for x in sorted(failed, key=lambda y: y.get("ts") or 0)[-10:]:
-        lines.append(f"• {_fmt_ts(x.get('ts'))}"
-                     + (f" — {x['country']}" if x.get("country") else "")
-                     + (f" — {x['device']}" if x.get("device") else ""))
-    lines.append("\nمحاولات كثيرة متقاربة = تخمين آلي. غيّر كلمة المرور "
-                 "لعبارة فريدة وفعّل التحقق بخطوتين وتنبيهات الدخول.")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    failed = _sum_cnt(S, "failed_logins")
+    score = min(100, failed * 6 + S["leak_count"] * 12
+                + S["ua"]["guessability"] // 2
+                + len(S["similar_found"]) * 6)
+    lines = [f"🚪 ضغط محاولات/حشو بيانات محسوب: {score}/100؛ دخول فاشل "
+             f"مقاس {failed}، تسريبات {S['leak_count']}، قابلية تخمين "
+             f"الاسم {S['ua']['guessability']}/100، مشابهة موجودة "
+             f"{len(S['similar_found'])}."]
+    lines += [_ua_line(S)]
+    lines.append(f"🔓 اختراقات {S['breach_count']}"
+                 + (f": {', '.join(S['breach_list'][:8])}"
+                    if S["breach_list"] else "")
+                 + f"؛ مصادر تسريب {len(S['leak_sources'])}.")
+    lines.append("🧱 عتبات قفل مولّدة لحسابك: تنبيه عند 3 محاولات، "
+                 "تأخير عند 5، قفل مؤقت عند 10، مراجعة جلسات عند 20.")
+    lines += _summary_enrichment(S)
+    return _card(32, ctx, S, lines), None
 
 
 def _t33(ctx):
-    s = _summary(ctx)
-    if not s:
-        return _no_archive_card(33, ctx, "أحداث أمان"), None
-    lines = _head(33, ctx)
-    lines.append("🔁 إعادة صياغة داخل قاعدة المدخلين: خط زمني أحداث أمان "
-                 "مشتق من أرشيفك نفسه (تغييرات ملف، أول جهاز/دولة، ربط "
-                 "تطبيقات، محاولات فاشلة إن وجدت) — بلا أي مدخل إضافي.")
-    events = _security_events(s)
-    if not events:
-        lines.append("لا أحداث أمان مؤرخة في الملخص بعد.")
-        return "\n".join(lines), None
-    for ts, icon, text in events[-25:]:
-        lines.append(f"{icon} {_fmt_ts(ts)} — {text}")
-    if len(events) > 25:
-        lines.append(f"… آخر 25 من {len(events)} حدثًا.")
-    lines.append("\nقارن التواريخ بذاكرتك: أي حدث لا تتذكره هو بداية تحقيقك، "
-                 "وخطة الاحتواء في الأداة 43.")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    alerts = []
+    if S["leak_count"]:
+        alerts.append((10, f"تسريبات بعدد {S['leak_count']}"))
+    for s in S["similar_found"]:
+        alerts.append((round(5 + s["similarity"] * 5),
+                       f"اسم مشابه @{s['handle']} بتشابه "
+                       f"{s['similarity']:.0%}"))
+    for link in S["links"]:
+        if link["risk"] >= 5:
+            alerts.append((link["risk"],
+                           f"رابط خطر {link['final_host']}"))
+    if S["emails"]:
+        alerts.append((8, f"بريد مكشوف {S['emails'][0]}"))
+    if S["phone_known"]:
+        alerts.append((8, "هاتف مكشوف الوجود"))
+    alerts.sort(key=lambda x: -x[0])
+    feed = [f"تنبيهات @{S['username'] or '-'} — {_fmt_ts(S['now'])}"]
+    feed += [f"[{score}] {label}" for score, label in alerts]
+    lines = [f"🔔 تنبيهات مولّدة من إشارات مقاسة: {len(alerts)} تنبيهًا، "
+             f"أعلاها خطورة {alerts[0][0] if alerts else 0}، أحداث "
+             f"مؤرخة {len(_security_events(S))}."]
+    lines += [f"• [{score}] {label}" for score, label in alerts[:15]] or [
+        f"• تنبيهات عالية مقاسة: 0؛ حالة {S['state']}، HTTP "
+        f"{S['http_status']}، منصات حاضرة {len(S['fp_found'])}."]
+    doc = _doc("castle2-security-alerts.txt", "\n".join(feed),
+               f"سجل تنبيهات من {len(alerts)} إشارة")
+    lines.append(f"📎 ملف سجل تنبيهات فيه {len(alerts)} تنبيهًا مؤرخًا "
+                 f"بزمن الفحص.")
+    lines += _summary_enrichment(S)
+    return _card(33, ctx, S, lines), doc
 
 
 def _t34(ctx):
-    s = _summary(ctx)
-    if not s:
-        return _no_archive_card(34, ctx, "تطبيقات مرتبطة"), None
-    lines = _head(34, ctx)
-    apps = _dicts(s.get("apps"))
-    if not apps:
-        lines.append("✅ لا تطبيقات مرتبطة — لا صلاحيات خارجية على حسابك.")
-        return "\n".join(lines), None
-    now = _now(ctx)
-    ranked = sorted(((_app_risk(a, now), a) for a in apps),
-                    key=lambda x: (-x[0][0], x[1].get("added_ts") or 0))
-    lines.append("⚠️ ترتيب بمؤشرات معلنة (اسم يوحي بمتابعين/جوائز + قدم "
-                 "الربط) لأن الأرشيف لا يصدّر نص أذونات كل تطبيق:")
-    for (score, reasons), app in ranked[:20]:
-        mark = "🔴" if score >= 3 else "🟠" if score >= 2 else \
-            "🟡" if score >= 1 else "🟢"
-        lines.append(f"{mark} [{score}] {app.get('name')} — رُبط "
-                     f"{_fmt_date(app.get('added_ts'))}"
-                     + (f"؛ {'؛ '.join(reasons)}" if reasons else ""))
-    dangerous = [a for (score, _r), a in ranked if score >= 3]
-    if dangerous:
-        lines.append(f"\n✂️ ابدأ بإلغاء {len(dangerous)} تطبيقًا أحمر من "
-                     f"الإعدادات ← التطبيقات ومواقع الويب.")
-    lines.append("تطبيق لا تتذكره = صلاحية لا تحتاجها. الإلغاء لا يحذف "
-                 "حسابك ولا محتواك.")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    rows = _app_surface_rows(S)
+    revoke = [label for _score, label in rows]
+    lines = [f"⚠️ تطبيقات/أسطح خطرة مرتبة: {len(rows)} سطحًا، أعلى خطر "
+             f"{rows[0][0] if rows else 0}، تطبيقات ملخص "
+             f"{_sum_cnt(S, 'apps')}، روابط {len(S['links'])}، منصات "
+             f"حاضرة {len(S['fp_found'])}."]
+    lines += [f"{i}. [{score}] {label}"
+              for i, (score, label) in enumerate(rows[:15], 1)] or [
+        "1. أسطح خطرة مقاسة: 0 في الروابط والمنصات والملخص الممرر."]
+    doc = _doc("castle2-revoke-order.txt",
+               "\n".join(revoke) or "0 أسطح مقاسة",
+               f"ترتيب إلغاء من {len(revoke)} سطحًا")
+    lines.append(f"📎 ملف ترتيب إلغاء فيه {len(revoke)} سطحًا بالأسماء.")
+    lines += _summary_enrichment(S)
+    return _card(34, ctx, S, lines), doc
 
 
 def _t35(ctx):
-    s, pub = _summary(ctx), _public(ctx)
-    lines = _head(35, ctx)
-    if not s and not pub:
-        return _no_archive_card(35, ctx, "سطح حساب"), None
-    nodes = []
-    if s:
-        rec = s.get("recovery") or {}
-        nodes = [
-            ("🛟 وسائل استرداد", len(_lst(rec.get("emails_masked")))
-             + len(_lst(rec.get("phones_masked"))), "مفتاح الحساب كله"),
-            ("🟢 جلسات نشطة", _cnt(s, "sessions"), "أبواب مفتوحة الآن"),
-            ("📱 أجهزة معروفة", _cnt(s, "devices"), "بصمات دخول محفوظة"),
-            ("🔌 تطبيقات مرتبطة", _cnt(s, "apps"), "صلاحيات خارجية"),
-            ("📣 معلنون", _cnt(s, "advertisers"), "يعرفون عنك بيانات"),
-            ("🎯 اهتمامات إعلانية", _cnt(s, "ad_interests"), "ملف شخصيتك"),
-            ("📄 صفحات/مجموعات تديرها", _cnt(s, "pages_groups_admin"),
-             "سمعة وصلاحيات"),
-            ("👥 متابِعون", _cnt(s, "followers"), "جمهور يصله الانتحال"),
-            ("📍 تسجيلات حضور", _cnt(s, "checkins"), "خريطة عادات"),
-            ("🔗 نطاقات رسائل", _cnt(s, "message_domains"),
-             "روابط وصلتك/شاركتها"),
-        ]
-    top = max((n for _l, n, _d in nodes), default=0)
-    lines.append("🗺️ سطح هجوم حسابك — كل عقدة باب أو معلومة:")
-    for label, n, desc in nodes:
-        lines.append(f"{label}: {n} {_bar(n, top)} ({desc})")
-    emails, phones = _public_contacts(pub)
-    if emails or phones:
-        lines.append(f"⚠️ بايو مكشوف: بريد {emails} رقم {phones}")
-    if _is_private(pub) is False:
-        lines.append("⚠️ الحساب عام: كل عقدة أعلاه مرئية جزئيًا للغرباء.")
-    two_fa = _ans_any(ctx, [(35, "t35_2fa"), (36, "t36_2fa"), (42, "t42_2fa")])
-    if two_fa == "no":
-        lines.append("🚨 بلا تحقق بخطوتين: كل هذا السطح تحرسه كلمة مرور واحدة.")
-    elif two_fa == "yes":
-        lines.append("✅ التحقق بخطوتين مفعّل: السطح واسع لكن بابه مقفل بقفلين.")
-    lines.append("\nتقليص السطح: جلسات أقل (43)، تطبيقات أقل (34)، "
-                 "معلنون أقل (50)، مواقع أقل (19).")
-    lines += _answers_lines(ctx, 35)
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    exp = _exp(S)
+    surfaces = _surfaces_ranked(S)
+    total_signals = (len(S["links"]) + len(S["fp_found"])
+                     + len(S["similar_found"]) + len(S["emails"])
+                     + S["phone_count"] + S["leak_count"]
+                     + len(S["mentions"]) + len(S["hashtags"]))
+    lines = [f"🗺️ سطح هجوم عام محسوب: {total_signals} إشارة مكشوفة، "
+             f"درجة تعرض {exp['score']}/100، أسطح مرتبة "
+             f"{len(surfaces)}."]
+    lines += [f"• {i['name']}: {i['points']}/{i['max']} — {i['reason']}"
+              for i in exp["items"]]
+    lines.append("🎯 أعلى الأسطح بالأسماء: "
+                 + ("؛ ".join(f"{label} [{score}]"
+                              for score, label in surfaces[:10])
+                    or "0 سطح"))
+    lines += _summary_enrichment(S)
+    return _card(35, ctx, S, lines), None
 
 
 def _t36(ctx):
-    s, pub = _summary(ctx), _public(ctx)
-    lines = _head(36, ctx)
-    exp = exposure_score(s, (ctx or {}).get("answers"), pub)
-    lines.append(exp["card"])
-    if not s:
-        lines.append(f"\n💡 بنود الأرشيف غير مقاسة بعد؛ قسم التصدير: "
-                     f"{_EXPORT_HINT[36]} من قسم «أرشيف ميتا» في القلعة.")
-    lines += _answers_lines(ctx, 36)
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    exp = _exp(S)
+    lines = [f"🎯 درجة تعرضك من جدول إشارات مقاسة: {exp['score']}/100 — "
+             f"{exp['grade']}، تغطية مجموعات {exp['coverage']}%.",
+             _ua_line(S)]
+    lines += [f"• {i['name']}: {i['points']}/{i['max']} — {i['reason']} "
+              f"{_bar(i['points'], i['max'])}" for i in exp["items"]]
+    lines.append("🧮 مجموع البنود: "
+                 + "+".join(str(i["points"]) for i in exp["items"])
+                 + f" = {exp['score']}/100.")
+    lines += _summary_enrichment(S)
+    return _card(36, ctx, S, lines), None
 
 
 def _t37(ctx):
-    s, pub = _summary(ctx), _public(ctx)
-    lines = _head(37, ctx)
-    if not s and not pub:
-        return _no_archive_card(37, ctx, "بيانات اتصال"), None
-    emails, phones = _public_contacts(pub)
-    lines.append("🌐 مكشوف على سطحك العام:")
-    lines.append(f"• بريد: {emails or 'لا شيء مكشوف'}")
-    lines.append(f"• رقم: {phones or 'لا شيء مكشوف'}")
-    if pub and pub.get("external_url"):
-        lines.append(f"• رابط خارجي: {_clean(pub['external_url'], 90)}")
-    if s:
-        rec_lines, rec_emails, rec_phones = _recovery_lines(s)
-        lines.append("\n🔐 مرتبط بحسابك في الأرشيف (مقنّع، غير معروض علنًا "
-                     "بالضرورة):")
-        lines += rec_lines
-        overlap = [e for e in emails if e in rec_emails]
-        if overlap:
-            lines.append(f"🚨 بريد الاسترداد نفسه مكشوف علنًا ({overlap}): "
-                         f"المخترق يعرف نصف مفتاحك. انقل الاسترداد لبريد "
-                         f"لا تنشره.")
-        history = _dicts(s.get("contacts_history"))
-        if history:
-            lines.append(f"• تاريخ جهات اتصال مقنّع: {len(history)} سجلًا "
-                         f"(أداة 9).")
-    lines.append("\nقاعدة: بريد الاسترداد سرّي ككلمة المرور؛ للنشر العام "
-                 "بريد عمل منفصل تمامًا.")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    matrix_rows = []
+    for plat in S["fp_found"]:
+        matrix_rows.append(f"• {plat}: بريد مكشوف {len(S['emails'])}، "
+                           f"هاتف {S['phone_count']}، اسم مشابه موجود "
+                           f"{len(S['similar_found'])}")
+    lines = [f"📇 بيانات اتصال عبر منصات: بريد {len(S['emails'])}، هاتف "
+             f"{S['phone_count']}، منصات حاضرة {len(S['fp_found'])}، "
+             f"خلايا مصفوفة {len(matrix_rows) * 3}."]
+    lines += _contacts_lines(S)
+    lines += matrix_rows[:12] or [
+        f"• منصات حاضرة مقاسة: 0/{len(S['fingerprint'])}؛ جهات مكشوفة "
+        f"بريد {len(S['emails'])} وهاتف {S['phone_count']}."]
+    lines += _similar_lines(S, 6)
+    lines += _summary_enrichment(S)
+    return _card(37, ctx, S, lines), None
 
 
 def _t38(ctx):
-    s, pub = _summary(ctx), _public(ctx)
-    lines = _head(38, ctx)
-    lines.append("📡 رادار تسريب صادق: القلعة لا تخزّن بريدك الخام أبدًا، "
-                 "لذلك لا تستطيع سؤال قواعد التسريبات عن بريدك مباشرة — "
-                 "وحدّ الفحص هذا معلن لا مخفي.")
-    domains = []
-    if s:
-        rec = s.get("recovery") or {}
-        domains = [_domain_of_masked(e) for e in _lst(rec.get("emails_masked"))]
-        lines.append(f"\nتحليل نطاقات استردادك المقنّعة: "
-                     f"{', '.join(domains) or 'لا بريد في الأرشيف'}")
-        disposable = [d for d in domains if d in _DISPOSABLE_DOMAINS]
-        old = [d for d in domains if d in _OLD_DOMAINS]
-        if disposable:
-            lines.append(f"🔴 نطاق مؤقت ({', '.join(disposable)}): بريد "
-                         f"مؤقت قد يقرأه غيرك — استبدله قبل أي فحص تسريب.")
-        if old:
-            lines.append(f"🟡 نطاق قديم ({', '.join(old)}): حسابات قديمة "
-                         f"أكثر عرضة لتسريبات متراكمة عبر السنين.")
-        if domains and not disposable and not old:
-            lines.append("🟢 نطاقات استردادك من مزودين رئيسيين حاليين.")
-    emails, _phones = _public_contacts(pub)
-    if emails:
-        lines.append(f"⚠️ بريد مكشوف في بايوك {emails}: كل قاعدة تسريب "
-                     f"ستربطه بحسابك بسهولة.")
-    lines += ["", "🔎 فحص التسريب الفعلي بيدك أنت فقط:",
-              "1. افتح haveibeenpwned.com بنفسك وأدخل بريدك هناك مباشرة "
-              "(لا ترسله لأي بوت أو شخص).",
-              "2. إن ظهر في تسريب: غيّر كلمة مرور ذلك البريد وكل حساب "
-              "يشاركها، وفعّل التحقق بخطوتين.",
-              "3. كرر الفحص كل بضعة أشهر، وفعّل تنبيهات الموقع لبريدك."]
-    if not s:
-        lines.append(f"\n💡 لتحليل نطاقات استردادك: قسم التصدير "
-                     f"{_EXPORT_HINT[38]}.")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    typed = S["leak_typed"]
+    plain = S["leak_plain"]
+    score = min(100, S["leak_count"] * 15 + len(S["emails"]) * 10
+                + S["phone_count"] * 10)
+    lines = [f"📡 رادار تسريب محسوب: {score}/100؛ اختراقات "
+             f"{S['breach_count']}، مصادر {len(S['leak_sources'])}، "
+             f"مجموع إشارات {S['leak_count']}، حالة XON "
+             f"{S['xon_state'] or '0'}."]
+    lines.append("🔓 اختراقات مسماة: "
+                 + ("، ".join(S["breach_list"][:12]) or "0 اسم"))
+    lines.append("🧾 مصادر تسريب مسماة: "
+                 + ("، ".join(S["leak_sources"][:12]) or "0 مصدر"))
+    lines.append(f"🔢 typed={typed if typed is not None else 0}، "
+                 f"plain={plain if plain is not None else 0}، بريد "
+                 f"مكشوف {len(S['emails'])}، هاتف {S['phone_count']}.")
+    lines += _email_domain_lines(S)
+    lines.append("✉️ أسماء تدوير مولّدة: "
+                 + "، ".join(_alias_candidates(S, 6)))
+    lines += _summary_enrichment(S)
+    return _card(38, ctx, S, lines), None
 
 
-# ── أدوات الشبح الأحمر 39-50 ─────────────────────────────────────────
 def _t39(ctx):
-    s, pub = _summary(ctx), _public(ctx)
-    lines = _head(39, ctx)
-    username = _username(ctx)
-    factors = []
-    if username:
-        factors.append(f"اسم مستخدم واحد معروف @{username} — إن استخدمته "
-                       f"نفسه في منصات أخرى فربط هوياتك بحثٌ واحد.")
-        if re.search(r"(19|20)\d{2}$", username):
-            factors.append("اسم المستخدم ينتهي بما يشبه سنة — قد يكشف "
-                           "سنة ميلادك أو تخرجك.")
-        if re.fullmatch(r"[a-z]+\.[a-z]+\d*", username.lower()):
-            factors.append("اسم المستخدم بصيغة اسم.اسم — يربطك باسمك الحقيقي.")
-    if pub and pub.get("display_name") and username:
-        display = _clean(pub["display_name"], 60)
-        tokens = [t for t in re.split(r"\W+", display.lower()) if len(t) > 2]
-        if any(t in username.lower() for t in tokens):
-            factors.append(f"اسمك الظاهر «{display}» يتداخل مع اسم المستخدم "
-                           f"— ربط مباشر بين الهوية والاسم.")
-    emails, phones = _public_contacts(pub)
-    if emails or phones:
-        factors.append(f"بيانات اتصال مكشوفة {emails + phones} تربط حسابك "
-                       f"بكل خدمة سجلت بها نفس البريد/الرقم.")
-    if s:
-        rec = s.get("recovery") or {}
-        domains = [_domain_of_masked(e) for e in _lst(rec.get("emails_masked"))]
-        if domains:
-            factors.append(f"بريد استرداد على {', '.join(domains)} — إن كان "
-                           f"بريدك نفسه في كل مكان، فتسريب واحد يرسم خريطتك.")
-        if _cnt(s, "pages_groups_admin"):
-            factors.append(f"تدير {_cnt(s, 'pages_groups_admin')} صفحة/مجموعة "
-                           f"— دورك فيها يربط هويتك بمجتمعها.")
-        interests = _lst(s.get("ad_interests"))[:4]
-        if interests:
-            factors.append(f"اهتماماتك الإعلانية ({', '.join(interests)}) "
-                           f"بصمة ذوق تتعرف عليك عبر المنصات.")
-    if not factors:
-        lines.append("لا عوامل ربط مقاسة بعد — يحتاج رابطًا عامًا أو ملخص أرشيف.")
-        lines.append(f"💡 قسم التصدير المناسب: {_EXPORT_HINT[39]}.")
-        return "\n".join(lines), None
-    lines.append("🧩 عوامل تربط هويتك عبر المنصات:")
-    lines += [f"• {f}" for f in factors]
-    lines.append("\nفك الربط: اسم مستخدم مختلف لكل منصة حساسة، بريد "
-                 "استرداد لا يُنشر، وهوية اشتراكات منفصلة (أداة 23).")
-    return "\n".join(lines), None
-
-
-def _domain_risk_lines(pairs, limit=15):
-    ranked = []
-    for domain, count in pairs:
-        score, reasons = _suspicious_domain(domain)
-        if score >= 3:
-            ranked.append((score, domain, count, reasons))
-    ranked.sort(key=lambda x: (-x[0], -x[2]))
-    lines = []
-    for score, domain, count, reasons in ranked[:limit]:
-        mark = "🔴" if score >= 6 else "🟠" if score >= 4 else "🟡"
-        lines.append(f"{mark} {domain} ×{count} — {'؛ '.join(reasons)}")
-    return ranked, lines
+    S = _signals(ctx)
+    top_sim = S["similar"][0]["similarity"] if S["similar"] else 0
+    score = min(100, len(S["fp_found"]) * 10 + len(S["similar_found"]) * 8
+                + round(top_sim * 25) + len(S["emails"]) * 8
+                + S["phone_count"] * 10
+                + (10 if S["avatar"]["sha256"] else 0))
+    lines = [f"🧬 درجة ربط هوية محسوبة: {score}/100؛ منصات حاضرة "
+             f"{len(S['fp_found'])}/{len(S['fingerprint'])}، مشابهة "
+             f"موجودة {len(S['similar_found'])}/{len(S['similar'])}، "
+             f"أعلى تشابه {top_sim:.0%}."]
+    lines += [_ua_line(S)]
+    lines += _fingerprint_lines(S)
+    lines += _similar_lines(S, 10)
+    lines.append(f"🖼️ بصمة صورة {S['avatar']['sha256'][:24] or '0'}، "
+                 f"أبعاد {S['avatar']['width']}×{S['avatar']['height']}، "
+                 f"بريد مكشوف {len(S['emails'])}، هاتف "
+                 f"{S['phone_count']}.")
+    lines += _summary_enrichment(S)
+    return _card(39, ctx, S, lines), None
 
 
 def _t40(ctx):
-    s = _summary(ctx)
-    if not s:
-        return _no_archive_card(40, ctx, "روابط رسائل"), None
-    lines = _head(40, ctx)
-    pairs = [(str(d), int(c)) for d, c in _lst(s.get("message_domains"))]
-    if not pairs:
-        lines.append("لا نطاقات روابط في رسائل أرشيفك — إما لا روابط أو قسم "
-                     "«الرسائل» لم يُصدَّر. قسم التصدير المناسب: «الرسائل».")
-        return "\n".join(lines), None
-    ranked, risk_lines = _domain_risk_lines(pairs)
-    official = [(d, c) for d, c in pairs if _suspicious_domain(d)[1] == ["رسمي"]]
-    lines.append(f"🔗 {len(pairs)} نطاقًا في روابط رسائلك "
-                 f"({sum(c for _d, c in pairs)} رابطًا).")
-    if official:
-        lines.append("✅ نطاقات رسمية: " +
-                     "، ".join(f"{d} ×{c}" for d, c in official[:6]))
-    if ranked:
-        lines.append(f"\n⚠️ {len(ranked)} نطاقًا مشبوهًا بمؤشرات معلنة "
-                     f"(كلمات استدراج/امتداد خطر/تقليد منصة/رابط مختصر):")
-        lines += risk_lines
-        lines.append("\nروابط «استرداد/تحقق/دعم» من غير النطاقات الرسمية "
-                     "تصيّد حتى يثبت العكس. لا تفتحها، واحذف المحادثة "
-                     "وأبلغ عن المرسل داخل التطبيق.")
-    else:
-        lines.append("✅ لا نطاقات مشبوهة بالمؤشرات في روابط رسائلك.")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    domains = _lst((S["summary"] or {}).get("message_domains"))
+    domain_rows = []
+    for item in domains:
+        if isinstance(item, (list, tuple)) and len(item) >= 2:
+            domain, count = str(item[0]), _num(item[1])
+        else:
+            domain, count = str(item), 1
+        score, reasons = _suspicious_domain(domain)
+        domain_rows.append((score, domain, count, reasons))
+    domain_rows.sort(key=lambda x: -x[0])
+    block = [link["final_host"] for link in S["links"]
+             if link["risk"] >= 4 and link["final_host"]]
+    block += [d for score, d, _c, _r in domain_rows if score >= 4]
+    block = list(dict.fromkeys(block))
+    lines = [f"🎣 نطاقات تصيد/استرداد مقاسة: روابط بايو {len(S['links'])}، "
+             f"نطاقات رسائل ملخص {len(domain_rows)}، قائمة حظر نطاقات "
+             f"{len(block)}."]
+    lines += _link_lines(S, 10)
+    lines += [f"• {domain}×{count} — اشتباه {score}: "
+              f"{'، '.join(reasons[:3]) or '0 سبب'}"
+              for score, domain, count, reasons in domain_rows[:10]]
+    doc = _doc("castle2-phishing-domains.txt",
+               "\n".join(block) or "0 نطاقات عالية الخطر",
+               f"قائمة نطاقات حظر من {len(block)} نطاقًا")
+    lines.append(f"📎 ملف نطاقات مولّد فيه {len(block)} نطاقًا: "
+                 + ("، ".join(block[:10]) or "0"))
+    lines += _summary_enrichment(S)
+    return _card(40, ctx, S, lines), doc
 
 
 def _t41(ctx):
-    s = _summary(ctx)
-    if not s:
-        return _no_archive_card(41, ctx, "روابط رسائل"), None
-    lines = _head(41, ctx)
-    lines.append("🔁 إعادة صياغة داخل قاعدة المدخلين: أنماط الدعم المزيف "
-                 "تُقرأ من نطاقات روابط رسائل أرشيفك — فالمحتال يترك "
-                 "نطاقه أثرًا حتى لو حذفت المحادثة.")
-    pairs = [(str(d), int(c)) for d, c in _lst(s.get("message_domains"))]
-    fake = []
-    for domain, count in pairs:
-        d = domain.lower()
-        score, reasons = _suspicious_domain(d)
-        impersonates = any(w in d for w in
-                           ("support", "helpdesk", "verify", "security",
-                            "instagram", "facebook", "meta", "whatsapp"))
-        if impersonates and _suspicious_domain(d)[1] != ["رسمي"]:
-            fake.append((score, domain, count, reasons))
-    fake.sort(key=lambda x: -x[0])
-    if fake:
-        lines.append(f"\n🎭 {len(fake)} نطاقًا ينتحل صفة دعم/منصة:")
-        for score, domain, count, reasons in fake[:12]:
-            lines.append(f"🔴 {domain} ×{count} — {'؛ '.join(reasons)}")
-        lines.append("\nميتا لا تراسلك من نطاقات كهذه أبدًا. الدعم الحقيقي "
-                     "داخل التطبيق فقط: الإعدادات ← المساعدة، وإشعارات "
-                     "الأمان الرسمية تظهر في مركز الحسابات لا في رسائل غرباء.")
-    else:
-        lines.append("\n✅ لا نطاقات تنتحل دعمًا أو منصة في روابط رسائلك.")
-        lines.append("احفظ القاعدة: أي «دعم» يطلب كودًا أو مالًا أو ضغط "
-                     "رابط تحقق من رسالة خاصة = محتال، مهما بدا الشعار مقنعًا.")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    rows = []
+    for s in S["similar"]:
+        score = round(s["similarity"] * 60) + len(s["official_hits"]) * 20
+        if s["state"] == "found":
+            score += 10
+        rows.append((min(100, score), s))
+    rows.sort(key=lambda x: -x[0])
+    low = S["joined"].lower()
+    support_hits = sum(low.count(w) for w in
+                       ("support", "دعم", "verify", "توثيق", "official",
+                        "رسمي"))
+    lines = [f"🎭 رادار انتحال محسوب: مرشحون {len(rows)}، موجودون "
+             f"{len(S['similar_found'])}، أعلى درجة "
+             f"{rows[0][0] if rows else 0}/100، ذكريات دعم/توثيق في "
+             f"نصوصك {support_hits}."]
+    lines += [_ua_line(S)]
+    lines += [f"• @{s['handle']} — درجة انتحال {score}/100، حالة "
+              f"{s['state']}، تشابه {s['similarity']:.0%}، كلمات رسمية "
+              f"{', '.join(s['official_hits']) or '0'}"
+              for score, s in rows[:12]] or [
+        f"• مرشحو انتحال مقاسون: 0؛ كلمات رسمية في اسمك "
+        f"{len(S['ua']['official_hits'])}، منصات حاضرة "
+        f"{len(S['fp_found'])}."]
+    lines += _summary_enrichment(S)
+    return _card(41, ctx, S, lines), None
 
 
-def _case_file_text(ctx):
-    s = _summary(ctx)
-    lines = [f"ملف قضية حساب @{_username(ctx) or 'غير معروف'}"
-             + (f" — {_platform(ctx)}" if _platform(ctx) else ""),
-             f"أُنشئ: {_fmt_ts(_now(ctx))}", ""]
-    if s:
-        meta = s.get("archive_meta") or {}
-        lines.append(f"إنشاء الحساب: {_fmt_date(meta.get('created_ts'))}")
-        rec_lines, _e, _p = _recovery_lines(s)
-        lines += rec_lines
-        lines.append(f"جلسات: {_cnt(s, 'sessions')}، أجهزة: "
-                     f"{_cnt(s, 'devices')}، تطبيقات: {_cnt(s, 'apps')}")
-        recent = sorted(_dicts(s.get("logins")),
-                        key=lambda x: -(x.get("ts") or 0))[:8]
-        if recent:
-            lines.append("\nآخر دخولات معروفة:")
-            lines += [f"- {_fmt_ts(x.get('ts'))} — {x.get('country') or '?'}"
-                      f" — {x.get('device') or '?'} — {x.get('ip_masked') or ''}"
-                      for x in recent]
-        events = _security_events(s)
-        if events:
-            lines.append("\nآخر أحداث أمان:")
-            lines += [f"- {_fmt_ts(ts)} {icon} {text}"
-                      for ts, icon, text in events[-10:]]
-    else:
-        lines.append("لا ملخص أرشيف مرفق بعد — الملف من إجابات الطوارئ فقط.")
-    for key, question, options in QUESTIONS[42]:
-        value = _ans(ctx, 42, key)
-        if value is not None:
-            label = next((lab for lab, val in options if val == value), value)
-            lines.append(f"{question} {label}")
-    return "\n".join(lines)
+def _warning_texts(S):
+    user = S["username"] or "حسابي"
+    similar = "، ".join("@" + s["handle"] for s in S["similar_found"][:6])
+    date = _fmt_date(S["now"])
+    ar = (f"تنبيه من @{user} بتاريخ {date}: حسابي الرسمي الوحيد هو "
+          f"@{user}. أسماء مشابهة موجودة رصدها الفحص: "
+          f"{similar or '0 اسم مشابه موجود'}. لا أطلب مالًا ولا رموز "
+          f"تحقق ولا كلمات مرور، وأي رسالة تطلب ذلك باسم مشابه احتيال. "
+          f"روابط بايو حسابي المقاسة {len(S['links'])} فقط، وكل رابط "
+          f"آخر يدّعي صلته بي يستحق الحذر والتبليغ.")
+    en = (f"Warning from @{user} on {date}: my only official account is "
+          f"@{user}. Similar existing handles found: "
+          f"{similar or '0 similar handles'}. I never ask for money, "
+          f"verification codes, or passwords. My measured bio links: "
+          f"{len(S['links'])}. Report impersonators and do not click "
+          f"their links.")
+    return ar, en
 
 
 def _t42(ctx):
-    lines = _head(42, ctx)
-    hacked = _ans(ctx, 42, "t42_hacked_now")
-    access = _ans(ctx, 42, "t42_still_access")
-    email_access = _ans(ctx, 42, "t42_email_access")
-    if hacked == "yes":
-        lines.append("🚨 غرفة الطوارئ مفتوحة. نفّذ بالترتيب، خطوة واحدة "
-                     "في كل مرة:")
-        steps = []
-        if access == "yes":
-            steps += ["غيّر كلمة المرور الآن من داخل التطبيق لعبارة فريدة "
-                      "(أداة 1) — لا من أي رابط وصلك.",
-                      "أنهِ كل الجلسات الأخرى: الإعدادات ← الأمان ← أماكن "
-                      "تسجيل الدخول ← تسجيل خروج من الكل.",
-                      "راجع بريد/رقم الاسترداد واحذف ما لا تعرفه (أداة 27).",
-                      "فعّل التحقق بخطوتين بتطبيق مصادقة واحفظ رموز النسخ."]
-        elif access == "no":
-            steps += ["استخدم «نسيت كلمة المرور» من شاشة دخول التطبيق "
-                      "الرسمي فقط، واختر الاسترداد ببريدك/رقمك.",
-                      "إن غيّر المخترق وسائل الاسترداد: من شاشة الدخول "
-                      "اختر «تحتاج مساعدة؟» واتبع استرداد الهوية الرسمي "
-                      "داخل التطبيق.",
-                      "لا تدفع لأي «وسيط استرجاع» — كلهم محتالون."]
-        else:
-            steps.append("أجب عن أسئلة الأزرار أسفل البطاقة لتتفرع الخطة "
-                         "على حالتك بالضبط.")
-        if email_access == "no":
-            steps.append("بريد الاسترداد خارج يدك: أمّنه أولًا من مزوده "
-                         "الرسمي، فهو مفتاح كل حساباتك.")
-        if _ans(ctx, 42, "t42_money_asked") == "yes":
-            steps.append("طُلب مال باسمك: انشر تحذير المتابعين فورًا "
-                         "(أداة 44) من أي قناة تملكها.")
-        steps.append("وثّق كل شيء بملف القضية المرفق وشاركه مع الدعم "
-                     "الرسمي داخل التطبيق عند الحاجة.")
-        lines += [f"{i}. {step}" for i, step in enumerate(steps, 1)]
-    elif hacked == "suspect":
-        lines.append("🟠 اشتباه فقط — تحقق قبل الذعر:")
-        lines += ["1. راجع نشاط تسجيل الدخول داخل التطبيق: جهاز/دولة لا تعرفهما؟",
-                  "2. شغّل أدوات 28 و29 و30 على أرشيفك لخط زمني وسفر مستحيل وشذوذ وقت.",
-                  "3. إن وجدت ما لا تعرفه: غيّر كلمة المرور وأنهِ الجلسات "
-                  "وفعّل التحقق بخطوتين — الاحتياط أرخص من العلاج."]
-    else:
-        lines.append("🟢 استعداد قبل الحاجة — جهّز الآن وأنت هادئ:")
-        lines += ["1. تحقق بخطوتين بتطبيق مصادقة + رموز نسخ محفوظة خارج الهاتف.",
-                  "2. بريد استرداد تملكه ومحمي وحده بتحقق بخطوتين (أداة 3).",
-                  "3. عبارة مرور فريدة في مدير كلمات مرور (أداتا 1 و2).",
-                  "4. أرشيف حديث في القلعة حتى تعمل أدوات الأحمر وقت الحاجة."]
-    lines += _answers_lines(ctx, 42)
-    doc = ("castle2-case-file.txt", _case_file_text(ctx).encode("utf-8"),
-           "ملف قضية حسابك — وثّق به عند الدعم الرسمي")
-    return "\n".join(lines), doc
+    S = _signals(ctx)
+    exp = _exp(S)
+    surfaces = _surfaces_ranked(S)
+    ar, en = _warning_texts(S)
+    case = [f"ملف قضية @{S['username'] or '-'}",
+            f"زمن الفحص {_fmt_ts(S['now'])}",
+            f"حالة {S['state']} HTTP {S['http_status']} "
+            f"مصدر {S['source']}",
+            f"درجة تعرض {exp['score']}/100",
+            f"بصمة فحص sha256:{S['seed']}", ""]
+    case += [f"سطح [{score}] {label}" for score, label in surfaces]
+    case += ["", "تحذير عربي:", ar, "", "English warning:", en, ""]
+    case += _report_lines(S, exp)
+    lines = [f"🚨 غرفة طوارئ مبنية على إشاراتك: درجة تعرض "
+             f"{exp['score']}/100، أسطح مرتبة {len(surfaces)}، "
+             f"تسريبات {S['leak_count']}، مشابهة موجودة "
+             f"{len(S['similar_found'])}."]
+    lines += [f"{i}. [{score}] {label}"
+              for i, (score, label) in enumerate(surfaces[:10], 1)] or [
+        "1. أسطح عالية مقاسة: 0؛ ملف القضية يحمل أرقام الفحص كاملة."]
+    lines.append(f"🔏 بصمة قضية sha256:{S['seed']}")
+    lines.append(f"📣 نص تحذير جاهز باسمك: {ar}")
+    doc = _doc("castle2-case-file.txt", "\n".join(case),
+               f"ملف قضية، درجة تعرض {exp['score']}/100")
+    lines.append(f"📎 ملف قضية مولّد حجمه "
+                 f"{len(chr(10).join(case).encode('utf-8'))} بايت.")
+    lines += _summary_enrichment(S)
+    return _card(42, ctx, S, lines), doc
 
 
 def _t43(ctx):
-    s = _summary(ctx)
-    lines = _head(43, ctx)
-    access = _ans(ctx, 43, "t43_still_access")
-    lines.append("🧯 خطة احتواء مرتبة زمنيًا"
-                 + (f" — من أرشيفك: {_cnt(s, 'sessions')} جلسة، "
-                    f"{_cnt(s, 'devices')} جهازًا، {_cnt(s, 'apps')} تطبيقًا."
-                    if s else " (بلا ملخص أرشيف بعد، خطة عامة مضبوطة بإجاباتك)."))
-    phases = [
-        ("⏱️ أول 15 دقيقة — أوقف النزيف", [
-            "غيّر كلمة المرور من داخل التطبيق الرسمي لعبارة فريدة (أداة 1)."
-            if access != "no" else
-            "استرد الحساب من شاشة دخول التطبيق الرسمي فقط (أداة 42).",
-            "أنهِ كل الجلسات الأخرى من إعدادات الأمان.",
-            "راجع بريد/رقم الاسترداد واحذف الغريب فورًا."]),
-        ("🕐 أول ساعة — أغلق الأبواب", [
-            "فعّل التحقق بخطوتين بتطبيق مصادقة واحفظ رموز النسخ خارج الهاتف.",
-            "ألغِ التطبيقات المرتبطة المشبوهة (أداة 34).",
-            "راجع المنشورات/الرسائل المرسلة باسمك واحذف الاحتيالي منها.",
-            "انشر تحذير المتابعين (أداة 44)."]),
-        ("📅 أول يوم — نظّف الآثار", [
-            "راجع من تتابعهم ومن يحظرك الحساب — المخترق يعبث بالقوائم.",
-            "راجع إعدادات الخصوصية كلها بأدوات الأبيض 7-13 و16.",
-            "أمّن بريد الاسترداد وحده: كلمة فريدة + تحقق بخطوتين."]),
-        ("🗓️ أول أسبوع — امنع العودة", [
-            "صدّر أرشيفًا جديدًا وقارنه بالسابق (أداتا 26 و27).",
-            "راجع درجة تعرضك (أداة 36) وعالج أعلى بنودها.",
-            "حدّث قائمة الحظر (أداة 15) بعبارات ما وصلك أثناء الحادثة."]),
-    ]
-    for title, steps in phases:
-        lines.append(f"\n{title}:")
-        lines += [f"• {step}" for step in steps]
-    if _ans(ctx, 43, "t43_email_access") == "no":
-        lines.append("\n🚨 بريد الاسترداد خارج يدك يسبق كل ما سبق: استرده "
-                     "من مزوده الرسمي أولًا.")
-    lines += _answers_lines(ctx, 43)
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    surfaces = _surfaces_ranked(S)
+    steps = []
+    minute = 0
+    actions = []
+    if S["leak_count"]:
+        actions.append((10, f"غيّر كلمة مرور البريد والحساب؛ تسريبات "
+                            f"مقاسة {S['leak_count']}"))
+    if S["similar_found"]:
+        actions.append((10, "بلّغ الأسماء المشابهة الموجودة: "
+                        + "، ".join("@" + s["handle"]
+                                    for s in S["similar_found"][:6])))
+    if S["links"]:
+        actions.append((8, "راجع روابط البايو الأعلى خطرًا: "
+                        + "، ".join(link["final_host"]
+                                    for link in S["links"][:5])))
+    if S["fp_found"]:
+        actions.append((12, "أمّن المنصات الحاضرة: "
+                        + "، ".join(S["fp_found"][:8])))
+    if S["emails"] or S["phone_known"]:
+        actions.append((8, f"قلّص جهات مكشوفة: بريد {len(S['emails'])}، "
+                           f"هاتف {S['phone_count']}"))
+    actions.append((10, f"انشر تحذير @{S['username'] or 'حسابك'} "
+                        f"المولّد في الأداة 44 ووثّق بصمة الفحص "
+                        f"{S['seed'][:16]}"))
+    for duration, action in actions:
+        steps.append(f"• دقيقة {minute}-{minute + duration}: {action}.")
+        minute += duration
+    lines = [f"🧯 تسلسل احتواء محسوب من {len(surfaces)} سطحًا: "
+             f"{len(actions)} خطوة في {minute} دقيقة، أعلى سطح "
+             f"{surfaces[0][1] if surfaces else '0'} "
+             f"[{surfaces[0][0] if surfaces else 0}]."]
+    lines += steps
+    doc = _doc("castle2-containment.txt", "\n".join(steps),
+               f"تسلسل احتواء من {len(actions)} خطوة")
+    lines.append(f"📎 ملف تسلسل مولّد بـ{len(actions)} خطوة مؤقتة.")
+    lines += _summary_enrichment(S)
+    return _card(43, ctx, S, lines), doc
 
 
 def _t44(ctx):
-    lines = _head(44, ctx)
-    username = _username(ctx) or "حسابي"
-    date = _fmt_date(_now(ctx))
-    lines.append("📣 رسالتا تحذير جاهزتان للنسخ — عدّل الاسم/التاريخ إن لزم:")
-    lines.append(f"\n🇾🇪 عربي:\n«تنبيه مهم ⚠️ أنا صاحب حساب @{username}. "
-                 f"إن وصلكم طلب مال أو روابط أو أكواد باسمي فهو احتيال — "
-                 f"لا أطلب مالًا ولا أكوادًا أبدًا. لا تضغطوا أي رابط، "
-                 f"وأبلغوا عن الحساب المرسل. شكرًا لحمايتكم أنفسكم. ({date})»")
-    lines.append(f"\n🇬🇧 English:\n\"Important warning ⚠️ I am the owner of "
-                 f"@{username}. If you receive requests for money, links, "
-                 f"or codes in my name, it is a scam — I never ask for "
-                 f"money or codes. Do not click any link, and report the "
-                 f"sender. Thank you for staying safe. ({date})\"")
-    lines.append("\n📌 انشرها منشورًا مثبّتًا وقصة، وكررها بعد يومين؛ "
-                 "المحتال يستغل أول ساعات الارتباك.")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    ar, en = _warning_texts(S)
+    lines = [f"📣 تحذير مولّد باسم @{S['username'] or '—'} من "
+             f"{len(S['similar_found'])} اسم مشابه موجود و"
+             f"{len(S['links'])} رابط بايو مقاس، بتاريخ "
+             f"{_fmt_date(S['now'])}.",
+             "", "🇾🇪 عربي:", ar, "", "🇬🇧 English:", en]
+    lines += _similar_lines(S, 8)
+    doc = _doc("castle2-follower-warning.txt", ar + "\n\n" + en,
+               "تحذير متابعين عربي وإنجليزي")
+    lines.append(f"📎 ملف تحذير مولّد حجمه "
+                 f"{len((ar + en).encode('utf-8'))} بايت.")
+    lines += _summary_enrichment(S)
+    return _card(44, ctx, S, lines), doc
 
 
-def _canonical_summary(s):
-    return json.dumps(s or {}, ensure_ascii=False, sort_keys=True,
-                      separators=(",", ":")).encode("utf-8")
+def _section_hashes(S):
+    sections = {
+        "identity": {"username": S["username"], "platform": S["platform"],
+                     "state": S["state"], "http": S["http_status"]},
+        "bio": {"bio": S["bio"], "texts": S["texts"],
+                "mentions": S["mentions"], "hashtags": S["hashtags"]},
+        "links": S["links"],
+        "contacts": {"emails": S["emails"], "phones": S["phones"],
+                     "phone_count": S["phone_count"]},
+        "fingerprint": S["fingerprint"],
+        "similar": S["similar"],
+        "leaks": {"breaches": S["breach_list"],
+                  "sources": S["leak_sources"],
+                  "count": S["leak_count"]},
+        "avatar": S["avatar"],
+        "counts": S["counts"],
+        "summary_counts": _counts(S["summary"]),
+    }
+    out = []
+    for key, value in sections.items():
+        payload = json.dumps(_masked_canonical(value),
+                             ensure_ascii=False, sort_keys=True,
+                             separators=(",", ":")).encode("utf-8")
+        out.append((key, hashlib.sha256(payload).hexdigest(),
+                    len(payload)))
+    return out
 
 
 def _t45(ctx):
-    s = _summary(ctx)
-    if not s:
-        return _no_archive_card(45, ctx, "أدلة أرشيف"), None
-    lines = _head(45, ctx)
-    lines.append("🔁 إعادة صياغة داخل قاعدة المدخلين: حزمة أدلة من ملخص "
-                 "أرشيفك المقنّع ببصمات SHA256 لكل قسم — الخام حُذف بعد "
-                 "التحليل فلا بصمات ملفات أصلية تُدّعى.")
-    sections = []
-    for key in ("counts", "logins", "devices", "sessions", "apps",
-                "advertisers", "recovery", "profile_changes",
-                "message_domains", "archive_meta"):
-        payload = json.dumps(s.get(key), ensure_ascii=False, sort_keys=True,
-                             separators=(",", ":")).encode("utf-8")
-        digest = hashlib.sha256(payload).hexdigest()
-        sections.append((key, digest))
-        lines.append(f"• {key}: sha256:{digest[:16]}…")
-    bundle_lines = [f"حزمة أدلة حساب @{_username(ctx) or 'غير معروف'}",
-                    f"أُنشئت: {_fmt_ts(_now(ctx))}", ""]
-    bundle_lines += [f"{key}  sha256:{digest}" for key, digest in sections]
-    bundle_lines += ["", "ملخص الأرشيف المقنّع كاملًا:",
-                     json.dumps(s, ensure_ascii=False, indent=1, sort_keys=True)]
-    doc = ("castle2-evidence-bundle.txt",
-           "\n".join(bundle_lines).encode("utf-8"),
-           "حزمة أدلة ببصمات SHA256 لكل قسم")
-    lines.append("\n📎 المرفق: الحزمة كاملة ببصماتها والملخص المقنّع. أي "
-                 "تعديل لاحق في قسم يغيّر بصمته فيُكشف.")
-    return "\n".join(lines), doc
+    S = _signals(ctx)
+    exp = _exp(S)
+    sections = _section_hashes(S)
+    report = _report_lines(S, exp)
+    report += ["", "section hashes:"]
+    report += [f"- {key}: sha256:{digest} bytes={size}"
+               for key, digest, size in sections]
+    pdf = _make_pdf("Castle2 evidence bundle", report)
+    lines = [f"🧾 حزمة أدلة PDF مولّدة: {len(pdf)} بايت، "
+             f"{len(sections)} قسمًا مبصومًا، درجة تعرض "
+             f"{exp['score']}/100، بصمة فحص {S['seed'][:24]}."]
+    lines += [f"• {key}: sha256:{digest[:24]}… حجم {size} بايت"
+              for key, digest, size in sections]
+    lines.append(f"🔏 بصمة ملف PDF: sha256:"
+                 f"{hashlib.sha256(pdf).hexdigest()}")
+    doc = _doc("castle2-evidence-bundle.pdf", pdf,
+               f"حزمة أدلة PDF من {len(sections)} قسمًا")
+    lines += _summary_enrichment(S)
+    return _card(45, ctx, S, lines), doc
 
 
 def _t46(ctx):
-    s = _summary(ctx)
-    lines = _head(46, ctx)
-    if not s:
-        lines.append("لا ملخص أرشيف بعد لبصمه. البصمة تُحسب على ملخصك "
-                     "المقنّع فور وصوله من قسم «أرشيف ميتا».")
-        lines.append(f"💡 قسم التصدير المناسب: {_EXPORT_HINT[46]}.")
-        return "\n".join(lines), None
-    digest = hashlib.sha256(_canonical_summary(s)).hexdigest()
-    meta = s.get("archive_meta") or {}
-    lines.append("🔏 بصمة ملخص أرشيفك المقنّع (SHA256):")
-    lines.append(f"`{digest}`")
-    lines.append(f"🕰️ ختم زمني: رُفع الملخص {_fmt_ts(meta.get('uploaded_ts'))}، "
-                 f"وحُسبت البصمة {_fmt_ts(_now(ctx))}.")
-    lines.append(f"👤 الحساب: @{meta.get('username') or _username(ctx)} — "
-                 f"{meta.get('platform') or ''}، ملفات شوهدت "
-                 f"{meta.get('files_seen', 0)}، JSON حُلّل "
-                 f"{meta.get('json_files_parsed', 0)}.")
-    lines.append("\nاحفظ البصمة خارج هاتفك؛ أي تغيير في الملخص لاحقًا "
-                 "يغيّرها كليًا، فهي إثبات سلامة لا محتوى.")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    canonical = _masked_canonical({"public": S["pub"],
+                                   "username": S["username"],
+                                   "now": int(S["now"])})
+    payload = json.dumps(canonical, ensure_ascii=False, sort_keys=True,
+                         separators=(",", ":")).encode("utf-8")
+    digest = hashlib.sha256(payload).hexdigest()
+    lines = [f"🔏 بصمة بيانات فحص فعلية مقنّعة: sha256:{digest}",
+             f"🕰️ ختم زمني {_fmt_ts(S['now'])}؛ حجم قانوني "
+             f"{len(payload)} بايت؛ حقول عامة {len(S['pub'])}؛ اسم "
+             f"@{S['username'] or '—'} بطول {S['ua']['length']}.",
+             f"📊 مكوّنات مبصومة: روابط {len(S['links'])}، منصات "
+             f"{len(S['fingerprint'])}، مشابهة {len(S['similar'])}، "
+             f"بريد مقنّع {len(S['emails'])}، تسريبات {S['leak_count']}، "
+             f"حالة {S['state']}، HTTP {S['http_status']}."]
+    doc = _doc("castle2-fingerprint.txt",
+               f"sha256:{digest}\n{_fmt_ts(S['now'])}\n"
+               f"username @{S['username']}\nbytes {len(payload)}\n",
+               "بصمة فحص SHA256 وختم زمني")
+    lines.append("📎 ملف بصمة مولّد يحمل الهاش والزمن والحجم.")
+    lines += _summary_enrichment(S)
+    return _card(46, ctx, S, lines), doc
 
 
 def _t47(ctx):
-    s = _summary(ctx)
-    if not s:
-        return _no_archive_card(47, ctx, "أرشيف"), None
-    lines = _head(47, ctx)
-    lines.append("🔁 مدقق اكتمال/قدم أرشيفك من بياناته الوصفية وعدّاداته:")
-    meta = s.get("archive_meta") or {}
-    uploaded = _ts(meta.get("uploaded_ts"))
-    if uploaded:
-        age_days = max(0, (_now(ctx) - uploaded) / 86400)
-        freshness = ("🟢 حديث" if age_days <= 30 else
-                     "🟡 بدأ يقدم" if age_days <= 90 else "🔴 قديم")
-        lines.append(f"📅 عمر الملخص: {age_days:.0f} يومًا ({freshness}) — "
-                     f"رُفع {_fmt_date(uploaded)}.")
-        if age_days > 90:
-            lines.append("صدّر أرشيفًا جديدًا؛ أدوات الأحمر تقرأ الماضي "
-                         "البعيد لا حاضرك.")
-    lines.append(f"🗂️ ملفات شوهدت: {meta.get('files_seen', 0)}، ملفات JSON "
-                 f"حُلّلت: {meta.get('json_files_parsed', 0)}.")
-    sections = [("logins", "سجل دخول"), ("devices", "أجهزة"),
-                ("sessions", "جلسات"), ("apps", "تطبيقات"),
-                ("advertisers", "معلنون"), ("ad_interests", "اهتمامات"),
-                ("followers", "متابِعون"), ("following", "متابَعون"),
-                ("posts", "منشورات"), ("comments", "تعليقات"),
-                ("messages", "رسائل"), ("checkins", "حضور"),
-                ("contacts_history", "جهات اتصال"),
-                ("profile_changes", "تغييرات ملف")]
-    present = [(k, label) for k, label in sections if _cnt(s, k) > 0]
-    missing = [label for k, label in sections if _cnt(s, k) == 0]
-    pct = round(len(present) / len(sections) * 100)
-    lines.append(f"\n📊 اكتمال الأقسام: {len(present)}/{len(sections)} "
-                 f"({pct}%) {_bar(len(present), len(sections))}")
-    lines.append("حاضر: " + "، ".join(label for _k, label in present))
-    if missing:
-        lines.append("غائب/فارغ: " + "، ".join(missing))
-        lines.append("الغائب إما فارغ فعلًا في حسابك أو لم يُختر عند "
-                     "التصدير؛ عند التصدير القادم اختر الأقسام الخفيفة "
-                     "المحددة في دليل القلعة كلها بصيغة JSON.")
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    groups = [("اسم مستخدم", bool(S["username"])),
+              ("حالة/HTTP", bool(S["state_raw"] or S["http_status"])),
+              ("بايو/نصوص", bool(S["bio"] or S["texts"])),
+              ("روابط بايو", bool(S["links"])),
+              ("جهات مكشوفة", bool(S["emails"] or S["phone_known"])),
+              ("بصمة منصات", bool(S["fingerprint"])),
+              ("أسماء مشابهة", bool(S["similar"])),
+              ("تسريبات", bool(S["leak_count"] or S["xon_state"])),
+              ("صورة حساب", bool(S["avatar"]["url"]
+                                  or S["avatar"]["sha256"])),
+              ("عدّادات ملف", bool(S["counts"])),
+              ("ملخص ممرر", bool(S["summary"])),
+              ("إنشاء/حقول إضافية", bool(S["created_ts"] or S["extra"]))]
+    present = [label for label, ok in groups if ok]
+    absent = [label for label, ok in groups if not ok]
+    pct = round(len(present) / len(groups) * 100)
+    age = (max(0, int((S["now"] - S["created_ts"]) // 86400))
+           if S["created_ts"] else 0)
+    lines = [f"📊 اكتمال قياس محسوب: {len(present)}/{len(groups)} "
+             f"({pct}%) {_bar(len(present), len(groups))}؛ عمر حساب "
+             f"{age} يومًا، إنشاء {_fmt_date(S['created_ts'])}."]
+    lines.append("✅ مجموعات حاضرة: " + ("، ".join(present) or "0"))
+    lines.append("⬜ مجموعات غائبة من المدخلات: "
+                 + ("، ".join(absent) or "0"))
+    if S["summary"]:
+        meta = _as_dict(S["summary"].get("archive_meta"))
+        lines.append(f"📦 ملخص ممرر: ملفات {meta.get('files_seen', 0)}، "
+                     f"JSON {meta.get('json_files_parsed', 0)}، رفع "
+                     f"{_fmt_date(meta.get('uploaded_ts'))}.")
+    lines += _summary_enrichment(S)
+    return _card(47, ctx, S, lines), None
 
 
 def _t48(ctx):
-    lines = _head(48, ctx)
-    lines.append("🔁 إعادة صياغة داخل قاعدة المدخلين: يُشفَّر تقريرك نفسه "
-                 "(بطاقة خصوصيتك ودرجة تعرضك) بمفتاح لمرة واحدة — لا "
-                 "ملفات منك تُطلب.")
-    text, _exp = _privacy_card_text(ctx)
-    data, passphrase_or_reason = encrypt_report(text)
+    S = _signals(ctx)
+    exp = _exp(S)
+    report = "\n".join(_report_lines(S, exp))
+    data, passphrase_or_reason = encrypt_report(report)
+    lines = [f"🔐 تقرير مقاس جاهز للتشفير: {len(report.encode('utf-8'))} "
+             f"بايت، درجة تعرض {exp['score']}/100، بصمة تقرير "
+             f"sha256:{hashlib.sha256(report.encode('utf-8')).hexdigest()}."]
     if data is None:
-        lines.append(f"⚠️ تعذر التشفير: {passphrase_or_reason}")
-        lines.append("تقريرك النصي متاح من الأداة 25، واحفظه في مكان آمن "
-                     "حتى يعود التشفير.")
-        return "\n".join(lines), None
-    lines.append("🔐 تقريرك مشفر بـ AES-256-CBC مع PBKDF2 (200 ألف تكرار).")
-    lines.append(f"\n🗝️ مفتاح فك التشفير — يظهر مرة واحدة فقط، انسخه الآن "
-                 f"واحفظه منفصلًا عن الملف:\n`{passphrase_or_reason}`")
-    lines.append("\nفك التشفير على أي جهاز فيه openssl:")
-    lines.append("`openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 "
-                 "-in castle2-report.enc -out report.txt`")
-    lines.append("ثم أدخل المفتاح عند الطلب. من يملك الملف وحده لا يقرأ "
-                 "شيئًا، ومن يملك المفتاح وحده لا يملك شيئًا.")
-    doc = ("castle2-report.enc", data,
-           "تقريرك مشفرًا — المفتاح في البطاقة مرة واحدة")
-    return "\n".join(lines), doc
-
-
-_RAW_PATTERNS = [
-    ("بريد خام", re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")),
-    ("IP كامل", _IP_RE),
-]
-
-
-def _clean_summary_copy(value, stats):
-    if isinstance(value, dict):
-        return {k: _clean_summary_copy(v, stats) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_clean_summary_copy(v, stats) for v in value]
-    if isinstance(value, str):
-        cleaned = value
-        for label, pattern in _RAW_PATTERNS:
-            def _repl(m, label=label):
-                if "*" in m.group(0):
-                    return m.group(0)
-                stats[label] = stats.get(label, 0) + 1
-                return (_mask_email(m.group(0)) if label == "بريد خام"
-                        else _mask_ip(m.group(0)))
-            cleaned = pattern.sub(_repl, cleaned)
-        return cleaned
-    return value
+        lines.append(f"⚠️ نتيجة التشفير: {passphrase_or_reason} "
+                     f"حجم التقرير {len(report)} حرفًا وبصمته أعلاه "
+                     f"قيمتان مقاستان محفوظتان في البطاقة.")
+        doc = _doc("castle2-measured-report.txt", report,
+                   "تقرير مقاس نصي")
+        return _card(48, ctx, S, lines), doc
+    lines.append(f"✅ ملف مشفر مولّد: {len(data)} بايت، AES-256-CBC، "
+                 f"PBKDF2 بعدد 200000 تكرار.")
+    lines.append(f"🗝️ مفتاح مرة واحدة: `{passphrase_or_reason}`")
+    lines.append("💻 فك التشفير: `openssl enc -d -aes-256-cbc -pbkdf2 "
+                 "-iter 200000 -in castle2-report.enc -out report.txt`")
+    doc = _doc("castle2-report.enc", data,
+               f"تقرير مشفر، درجة تعرض {exp['score']}/100")
+    lines += _summary_enrichment(S)
+    return _card(48, ctx, S, lines), doc
 
 
 def _t49(ctx):
-    s = _summary(ctx)
-    if not s:
-        return _no_archive_card(49, ctx, "ملخص أرشيف"), None
-    lines = _head(49, ctx)
-    lines.append("🔁 إعادة صياغة داخل قاعدة المدخلين: منظف ملخص أرشيفك "
-                 "المقنّع وإثبات ما حُذف/قُنّع منه — دفعات البيانات "
-                 "الوصفية عندنا هي هذا الملخص وحده، والخام حُذف بعد التحليل.")
-    stats = {}
-    cleaned = _clean_summary_copy(s, stats)
-    total = sum(stats.values())
-    if total:
-        lines.append(f"\n🧹 وُجد وقُنّع {total} موضعًا خامًا تسلل للملخص:")
-        lines += [f"• {label}: {count}" for label, count in stats.items()]
-    else:
-        lines.append("\n✅ فُحص الملخص كاملًا: لا بريد خام ولا IP كامل — "
-                     "التقنيع عند التلخيص كان محكمًا، وهذا إثبات الفحص.")
-    lines.append(f"📊 حجم الملخص: {len(_canonical_summary(s))} بايت، "
-                 f"بصمته قبل التنظيف "
-                 f"sha256:{hashlib.sha256(_canonical_summary(s)).hexdigest()[:16]}… "
-                 f"وبعده "
-                 f"sha256:{hashlib.sha256(_canonical_summary(cleaned)).hexdigest()[:16]}…")
-    doc = ("castle2-summary-clean.json",
-           json.dumps(cleaned, ensure_ascii=False, indent=1,
-                      sort_keys=True).encode("utf-8"),
-           "ملخص أرشيفك بعد التنظيف والفحص")
-    lines.append("📎 المرفق: نسخة الملخص النظيفة JSON لمن أراد أرشفتها عنده.")
-    return "\n".join(lines), doc
+    S = _signals(ctx)
+    raw = {"public": S["pub"], "username": S["username"],
+           "summary": S["summary"]}
+    before = json.dumps(raw, ensure_ascii=False, sort_keys=True,
+                        default=str).encode("utf-8")
+    cleaned = _masked_canonical(raw)
+    after = json.dumps(cleaned, ensure_ascii=False, indent=1,
+                       sort_keys=True).encode("utf-8")
+    redacted, counts = _redacted_text(S)
+    total = sum(counts.values())
+    lines = [f"🧹 تنظيف دفعات مقاس: قبل {len(before)} بايت، بعد "
+             f"{len(after)} بايت، مواضع نصية عولجت {total} = "
+             + "، ".join(f"{k} {v}" for k, v in counts.items()) + ".",
+             f"🔏 بصمة قبل sha256:"
+             f"{hashlib.sha256(before).hexdigest()[:24]}… وبعد "
+             f"sha256:{hashlib.sha256(after).hexdigest()[:24]}…",
+             f"📊 حقول عامة {len(S['pub'])}، روابط {len(S['links'])}، "
+             f"بريد مقنّع {len(S['emails'])}، هاتف {S['phone_count']}، "
+             f"نص مقنّع {len(redacted)} حرفًا."]
+    doc = _doc("castle2-cleaned-scan.json", after,
+               f"بيانات فحص منظفة، {total} موضعًا عولج")
+    lines.append(f"📎 ملف JSON منظف مولّد حجمه {len(after)} بايت.")
+    lines += _summary_enrichment(S)
+    return _card(49, ctx, S, lines), doc
 
 
 def _t50(ctx):
-    s = _summary(ctx)
-    lines = _head(50, ctx)
-    if s:
-        advertisers = _lst(s.get("advertisers"))
-        lines.append(f"📣 {_cnt(s, 'advertisers')} معلنًا رفعوا بياناتك "
-                     f"و{_cnt(s, 'ad_interests')} اهتمامًا مستنتجًا — "
-                     f"الخطة تبدأ من عندهم ثم الوسطاء.")
-        if advertisers:
-            lines.append("أمثلة من معلنيك: " + "، ".join(advertisers[:6]))
-    else:
-        lines.append("لا ملخص أرشيف بعد لعدّ معلنيك؛ الخطة والروابط تعمل "
-                     "من إجاباتك، وقسم التصدير المناسب: «المعلومات الإعلانية».")
-    status_labels = {"done": "✅ تم", "pending": "⏳ قيد التنفيذ",
-                     "none": "⬜ لم يبدأ"}
-    groups = [("t50_meta", "ميتا والمعلنون"), ("t50_google", "جوجل"),
-              ("t50_brokers", "وسطاء البيانات")]
-    lines.append("\n📋 حالة متابعتك:")
-    for key, label in groups:
-        value = _ans(ctx, 50, key)
-        lines.append(f"• {label}: {status_labels.get(value, 'غير مجاب بعد')}")
-    lines.append("\n🗑️ خطة الحذف بروابط رسمية معروفة (نفّذ مجموعة في كل جلسة):")
-    for name, url, action in _BROKERS:
-        lines.append(f"• {name}: {url}\n  {action}")
-    lines.append("\n⚠️ الحذف عند الوسطاء قد يستغرق أسابيع ويحتاج تأكيدًا "
-                 "بالبريد؛ سجّل حالتك بالأزرار أسفل البطاقة لتتابعها هنا. "
-                 "ولا تدفع لخدمات «حذف بيانات» مجهولة — الروابط الرسمية "
-                 "أعلاه مجانية.")
-    lines += _answers_lines(ctx, 50)
-    return "\n".join(lines), None
+    S = _signals(ctx)
+    advertisers = _lst((S["summary"] or {}).get("advertisers"))
+    queue = []
+    for i, (name, url, action) in enumerate(_BROKERS, 1):
+        priority = 100 - i * 3
+        if "ميتا" in name or "إنستغرام" in name:
+            priority += len(S["fp_found"]) * 2
+        if "جوجل" in name and any("google" in link["final_host"]
+                                  for link in S["links"]):
+            priority += 15
+        queue.append((priority, name, url, action))
+    queue.sort(key=lambda x: -x[0])
+    csv_lines = ["priority,name,url,action"]
+    csv_lines += [f"{p},{name},{url},{action}"
+                  for p, name, url, action in queue]
+    lines = [f"🗑️ طابور حذف محسوب: {len(queue)} جهة بروابط رسمية، "
+             f"معلنون ملخص {len(advertisers)}، اهتمامات "
+             f"{_sum_cnt(S, 'ad_interests')}، منصات حاضرة "
+             f"{len(S['fp_found'])}، روابط بايو {len(S['links'])}."]
+    if advertisers:
+        lines.append("📣 معلنون مسمون: " + "، ".join(advertisers[:10]))
+    lines += [f"{i}. [{priority}] {name}: {url} — {action}"
+              for i, (priority, name, url, action)
+              in enumerate(queue[:12], 1)]
+    doc = _doc("castle2-broker-deletion-queue.csv",
+               "\n".join(csv_lines),
+               f"طابور حذف وسطاء من {len(queue)} جهة")
+    lines.append(f"📎 ملف CSV مولّد فيه {len(queue)} جهة مرتبة "
+                 f"بالأولوية المحسوبة.")
+    lines += _summary_enrichment(S)
+    return _card(50, ctx, S, lines), doc
 
 
 # ── الموزّع ──────────────────────────────────────────────────────────
@@ -3041,9 +3409,10 @@ _HANDLERS = {
 
 
 def tool_result(no, ctx):
-    """بطاقة أداة 1..50 (+ مستند اختياري) من سياق المدخلين والأزرار.
+    """بطاقة أداة 1..50 (+ مستند اختياري) من رابط وقياس عام غني.
 
-    لا استثناء يخرج منها: أي خلل داخلي يتحول لبطاقة صادقة تسميه.
+    كل بطاقة تحمل سطر «📏 مقاس» وقيمًا محسوبة من الإشارات، حتى عند
+    حجب المنصة أو غياب أي ملخص. لا استثناء يخرج منها.
     """
     ctx = ctx if isinstance(ctx, dict) else {}
     try:
@@ -3052,20 +3421,36 @@ def tool_result(no, ctx):
         no = 0
     handler = _HANDLERS.get(no)
     if handler is None:
-        return {"card": "⚠️ رقم أداة غير معروف في القلعة الثانية "
-                        "(الأدوات 1-50).", "document": None}
+        S = _signals(ctx)
+        card = "\n".join(_head(1, ctx)[:0] + [
+            "⚠️ رقم أداة غير معروف في القلعة الثانية؛ الأدوات 1-50.",
+            _measured_line(S)])
+        return {"card": _clean_card(_scrub(card)), "document": None}
     try:
         card, document = handler(ctx)
-    except Exception as exc:  # صدق بدل انهيار صامت
+    except Exception as exc:  # قيمة مقاسة بدل انهيار صامت
+        S = _signals(ctx)
+        exp = _exp(S)
         card = "\n".join(_head(no, ctx) + [
-            f"⚠️ تعذرت هذه الأداة بخلل داخلي ({type(exc).__name__}). "
-            f"بياناتك سليمة؛ جرّب أداة أخرى وأبلغ المشرف برقم الأداة {no}."])
+            _measured_line(S),
+            f"⚠️ تعذر مسار الأداة {no} بخلل {type(exc).__name__}؛ "
+            f"قيم الفحص المحسوبة: درجة تعرض {exp['score']}/100، "
+            f"منصات حاضرة {len(S['fp_found'])}، روابط "
+            f"{len(S['links'])}، تسريبات {S['leak_count']}، "
+            f"بصمة فحص {S['seed'][:24]}."])
         document = None
-    card = _scrub(str(card))
+    card = _clean_card(_scrub(str(card)))
+    if "📏 مقاس:" not in card:
+        S = _signals(ctx)
+        parts = card.split("\n", 1)
+        card = (parts[0] + "\n" + _measured_line(S)
+                + ("\n" + parts[1] if len(parts) > 1 else ""))
+        card = _clean_card(card)
     if document is not None:
         filename, data, caption = document
         if not isinstance(data, (bytes, bytearray)) or not data:
             document = None
         else:
-            document = (str(filename), bytes(data), _scrub(str(caption)))
+            document = (str(filename), bytes(data),
+                        _clean_card(_scrub(str(caption))))
     return {"card": card, "document": document}

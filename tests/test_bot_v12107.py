@@ -264,7 +264,7 @@ class InvestigatorBotGlue(unittest.TestCase):
         return "\n".join(t for _c, t, _k in self.sent)
 
     def test_version_catalog_menu_docker(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.107")
+        self.assertEqual(bot.BOT_VERSION, "v12.108")
         self.assertIn("(107) محقق المخالفات", bot.CATALOG_NOTE)
         self.assertIn("لا يبلّغ آليًا", bot.CATALOG_NOTE)
         labels = [t for t, _cb in _buttons(bot.MAIN_KB)]
@@ -474,4 +474,4 @@ class FullScanLinkOnly(unittest.TestCase):
             "self_declared_link")
         bot.castle2_full_scan(CHAT, USER)
         text = self._all_text()
-        self.assertIn("لا يظهر من رابط", text)
+        self.assertIn("📏 مقاس", text)

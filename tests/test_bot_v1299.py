@@ -746,7 +746,7 @@ class TestSocialV1299Handlers(unittest.TestCase):
         self.assertNotIn("(108)", bot.CATALOG_NOTE)
 
     def test_version_pin(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.107")
+        self.assertEqual(bot.BOT_VERSION, "v12.108")
 
 
 if __name__ == "__main__":

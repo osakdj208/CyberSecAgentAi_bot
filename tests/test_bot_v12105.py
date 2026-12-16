@@ -323,7 +323,7 @@ class Castle2Glue(unittest.TestCase):
         """BFS the castle2 menus; return {tool_no: callback}."""
         found = {}
         seen_callbacks = set()
-        queue = [None]  # None = home
+        queue = ["castle2:wing:white", "castle2:wing:red"]
         while queue:
             data = queue.pop(0)
             if data is None:
@@ -374,17 +374,9 @@ class Castle2Glue(unittest.TestCase):
                "document": {"file_id": "F105",
                             "file_name": "instagram.zip",
                             "file_size": len(data)}}
-        # Find the archive button from home (two-input entry #2).
-        bot.castle2_home(CHAT, USER)
-        archive_cb = None
-        for text, cb in self._buttons(self.sent[-1][2]):
-            if cb.startswith("castle2:") and (
-                    "archive" in cb or "upload" in cb
-                    or "أرشيف" in text):
-                archive_cb = cb
-                break
-        if archive_cb:
-            bot.castle2_callback(CHAT, USER, archive_cb)
+        # Files are accepted by sending them directly (v12.108
+        # home has no archive button); arm the intake state.
+        bot.castle2_callback(CHAT, USER, "castle2:archive")
         with mock.patch.object(bot, "download_app_bytes",
                                return_value=data):
             bot.handle_message(msg)
@@ -396,9 +388,9 @@ class Castle2Glue(unittest.TestCase):
 
     # ── pins ────────────────────────────────────────────────────
     def test_version_catalog_menu_docker(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.107")
+        self.assertEqual(bot.BOT_VERSION, "v12.108")
         self.assertIn("(106)", bot.CATALOG_NOTE)
-        self.assertIn("قلعة حماية البيانات", bot.CATALOG_NOTE)
+        self.assertIn("حماية البيانات", bot.CATALOG_NOTE)
         buttons = self._buttons(bot.MAIN_KB)
         self.assertIn(("🏰 قلعة حماية البيانات", "castle2_card"),
                       buttons)
@@ -422,7 +414,7 @@ class Castle2Glue(unittest.TestCase):
         bot.handle_message({"chat": {"id": CHAT},
                             "from": {"id": USER},
                             "text": "/castle2"})
-        self.assertIn("قلعة حماية البيانات", self._last_text())
+        self.assertIn("حماية البيانات", self._last_text())
         bot.castle2_home(CHAT, USER)
         self.assertTrue(self._last_text().strip())
         cbs = self._flat(self.sent[-1][2])
