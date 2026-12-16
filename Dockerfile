@@ -1,8 +1,9 @@
 FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates GOMEMLIMIT=300MiB
-# ffmpeg: media section (v12.103) merge/MP3/compress. yt-dlp+deno
+# ffmpeg: media section merge/MP3/compress + castle covers/audio.
+# tesseract (ara+eng): castle screenshot OCR (v12.104). yt-dlp+deno
 # arrive via requirements.txt (pinned yt-dlp[default,deno,curl-cffi]).
-RUN apt-get update && apt-get install -y --no-install-recommends nmap ca-certificates curl unzip ffmpeg && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends nmap ca-certificates curl unzip ffmpeg tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng && rm -rf /var/lib/apt/lists/*
 # Nuclei (detection-only vulnerability scanner) - pinned release binary.
 ARG NUCLEI_VERSION=3.3.0
 RUN curl -sfL "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_amd64.zip" -o /tmp/nuclei.zip \
@@ -28,7 +29,7 @@ RUN chmod -R a+rX /opt/nuclei-templates 2>/dev/null || true
 WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY main.py bot.py tgdeep.py downloader.py start.sh ./
+COPY main.py bot.py tgdeep.py downloader.py castle_archive.py castle_public.py castle_media.py castle_core.py start.sh ./
 COPY assets ./assets
 RUN chmod +x start.sh && useradd --create-home --uid 10001 runner
 USER runner

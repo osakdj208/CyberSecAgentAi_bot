@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.103"
+BOT_VERSION = "v12.104"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -2368,6 +2368,18 @@ CATALOG_NOTE = (
     "إيقاف DOWNLOAD_ENABLED. لا حسابات خاصة ولا تسجيل دخول ولا "
     "كوكيز ولا كلمات مرور أبدًا — ما تطلبه المنصة خلف جدار الدخول "
     "يُعلن بصدق ولا يُجلب. "
+    "(105) قلعة هاريس الرقمية /castle (50 أداة إنستغرام/فيسبوك "
+    "للمالك المصرح فقط): تسجيل حساب بإثبات ملكية دون كلمة مرور "
+    "(رمز بايو مؤقت/أرشيف رسمي/تصريح وموافقة الأدمن)، أرشيف "
+    "ميتا محلل في الذاكرة ويُحذف فورًا (خط زمني، دخول شاذ، "
+    "أجهزة، جلسات، تطبيقات، معلنون، اهتمامات، فروق متابعين)، "
+    "خصوصية وموقع (GPS منزوع، تعليقات قديمة، نطاقات مشاركة)، "
+    "بايو واسم علامة ورادار تغيير، محتوى (حرارة نشر، هاشتاغات، "
+    "تقويم، مواصفات وسائط، أغلفة، تفريغ صادق)، وحماية (درجة "
+    "حصانة /100، رادار تسريب، خطة إلغاء، نسخة احتياطية، تقرير "
+    "PDF، مقارنة، لوحة حسابي). مفتاح إيقاف CASTLE_ENABLED. "
+    "لا كلمة مرور ولا كوكيز ولا كود تحقق أبدًا، والأدوات "
+    "الحساسة لحساب صاحبها المسجل وحده. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2597,6 +2609,26 @@ _PG_DDL = (
            cache_key TEXT PRIMARY KEY, file_id TEXT,
            kind TEXT, title TEXT,
            created_ts DOUBLE PRECISION)""",
+    """CREATE TABLE IF NOT EXISTS castle_accounts(
+           id TEXT PRIMARY KEY, user_id BIGINT, platform TEXT,
+           username TEXT, proof_method TEXT, status TEXT,
+           created_ts DOUBLE PRECISION,
+           verified_ts DOUBLE PRECISION)""",
+    """CREATE TABLE IF NOT EXISTS castle_pending(
+           id TEXT PRIMARY KEY, user_id BIGINT, platform TEXT,
+           username TEXT, declaration TEXT,
+           ts DOUBLE PRECISION, status TEXT)""",
+    """CREATE TABLE IF NOT EXISTS castle_checks(
+           id TEXT PRIMARY KEY, user_id BIGINT,
+           account_id TEXT, score INTEGER, detail TEXT,
+           ts DOUBLE PRECISION)""",
+    """CREATE TABLE IF NOT EXISTS castle_snapshots(
+           id TEXT PRIMARY KEY, account_id TEXT, kind TEXT,
+           hash TEXT, summary TEXT, ts DOUBLE PRECISION)""",
+    """CREATE TABLE IF NOT EXISTS castle_alerts(
+           id TEXT PRIMARY KEY, user_id BIGINT,
+           account_id TEXT, kind TEXT, detail TEXT,
+           ts DOUBLE PRECISION, seen INTEGER DEFAULT 0)""",
     """CREATE TABLE IF NOT EXISTS bot_meta(
            key TEXT PRIMARY KEY, value TEXT)""",
     "INSERT INTO bot_meta (key, value) VALUES ('schema_version', '"
@@ -3027,6 +3059,35 @@ def _db_sqlite():
         """CREATE TABLE IF NOT EXISTS media_cache(
                cache_key TEXT PRIMARY KEY, file_id TEXT,
                kind TEXT, title TEXT, created_ts REAL)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS castle_accounts(
+               id TEXT PRIMARY KEY, user_id INTEGER, platform TEXT,
+               username TEXT, proof_method TEXT, status TEXT,
+               created_ts REAL, verified_ts REAL)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS castle_pending(
+               id TEXT PRIMARY KEY, user_id INTEGER, platform TEXT,
+               username TEXT, declaration TEXT,
+               ts REAL, status TEXT)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS castle_checks(
+               id TEXT PRIMARY KEY, user_id INTEGER,
+               account_id TEXT, score INTEGER, detail TEXT,
+               ts REAL)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS castle_snapshots(
+               id TEXT PRIMARY KEY, account_id TEXT, kind TEXT,
+               hash TEXT, summary TEXT, ts REAL)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS castle_alerts(
+               id TEXT PRIMARY KEY, user_id INTEGER,
+               account_id TEXT, kind TEXT, detail TEXT,
+               ts REAL, seen INTEGER DEFAULT 0)"""
     )
     _migrate_training_progress(conn)
     return conn
@@ -4209,6 +4270,7 @@ MAIN_KB = kb([
      ("🔐 مقيّم قوة كلمات المرور", "pwcheck_card")],
     [("🔗 فحص حساب تواصل", "social_card")],
     [("📥 مصنع الوسائط (تنزيل)", "download_card")],
+    [("🏰 قلعة هاريس الرقمية", "castle_card")],
     [("👻 عائلة الظل والشبح", "ghost_family")],
     [("🔴 الشبح الأحمر", "redghost_family")],
     [("🖤 الشبح الأسود", "blackghost_family")],
@@ -4607,6 +4669,1249 @@ def _dl_download_job(chat_id, session, option, key):
              MAIN_KB)
     finally:
         _dl.cleanup_workdir(workdir)
+
+
+
+# ---------------------------------------------------------------- castle
+# 🏰 قلعة هاريس الرقمية (bot v12.104): 50 owner-only Instagram/Facebook
+# tools in ONE section (/castle + menu button). Heavy lifting lives in
+# castle_archive.py / castle_public.py / castle_media.py / castle_core.py;
+# this glue only routes menus, states, callbacks, the ownership gate and
+# masked persistence. Ownership is proven WITHOUT any password/cookie/
+# verification code: (a) a temporary code the owner puts in their own
+# public bio, measured publicly; (b) their official Meta archive whose
+# username matches; (c) written declaration + admin approval in-bot.
+# Sensitive tools run only for an account registered to the same
+# telegram user_id. Archive facts live in memory for the session only;
+# the DB stores masked summaries/scores/snapshot hashes, never raw
+# archive content or message bodies. Kill switch: CASTLE_ENABLED=0.
+try:
+    import castle_archive as _ca
+    import castle_public as _cp
+    import castle_media as _cm
+    import castle_core as _cc
+except Exception:  # section unavailable, bot unaffected
+    _ca = _cp = _cm = _cc = None
+
+_CASTLE_FACTS = {}          # user_id -> {facts, account_id, ts}
+_CASTLE_FACTS_TTL = 7200
+_CASTLE_GROUPS = [
+    "🗂️ أرشيف ميتا (1–10)",
+    "🕵️ الخصوصية والموقع (11–20)",
+    "🌐 الحساب العام والبايو (21–30)",
+    "🎬 المحتوى وصنّاعه (31–40)",
+    "🛡️ الحماية والتقارير (41–50)",
+]
+# (number, name, input kind) — input: archive/text/image/video/shot/account
+_CASTLE_TOOLS = [
+    (1, "الخط الزمني الكامل للحساب", "archive"),
+    (2, "كاشف تسجيلات الدخول الشاذة", "archive"),
+    (3, "بصمة الأجهزة وآخر ظهور", "archive"),
+    (4, "جرد الجلسات النشطة والقديمة", "archive"),
+    (5, "التطبيقات والمواقع المرتبطة", "archive"),
+    (6, "المعلنون الذين رفعوا بياناتك", "archive"),
+    (7, "اهتماماتك الإعلانية عند ميتا", "archive"),
+    (8, "من لا يردّ المتابعة والعكس", "archive"),
+    (9, "طلبات معلّقة وقائمة المحظورين", "archive"),
+    (10, "صفحات ومجموعات أنت أدمن فيها", "archive"),
+    (11, "أماكن تسجيل الوصول والمواقع", "archive"),
+    (12, "كاشف GPS في صورك + نسخة نظيفة", "image"),
+    (13, "بحث في تعليقاتك القديمة", "archive_query"),
+    (14, "سمعة النطاقات التي شاركتها", "archive"),
+    (15, "إحصاء المحادثات (أعداد فقط)", "archive"),
+    (16, "تحليل سجل البحث", "archive"),
+    (17, "منشورات موسومة بأشخاص/أماكن", "archive"),
+    (18, "صور وُسمت فيها", "archive"),
+    (19, "فهرس القصص والهايلايت", "archive"),
+    (20, "بريدك وأرقامك التاريخية", "archive"),
+    (21, "محلّل البايو الرقمي", "text"),
+    (22, "مولّد بايو عربي/إنجليزي", "text"),
+    (23, "خريطة حجز اسم علامتك", "text"),
+    (24, "مدقّق صورة البروفايل", "image"),
+    (25, "حزمة مقاسات الصورة", "image"),
+    (26, "سلسلة تحويل روابط البايو", "text"),
+    (27, "كاشف جهات مكشوفة في نصك", "text"),
+    (28, "منشنات وهاشتاغات منشوراتك", "archive_or_text"),
+    (29, "فهرس منشوراتك العامة", "archive_or_text"),
+    (30, "رادار تغيير الاسم/الصورة/البايو", "account"),
+    (31, "خريطة حرارة النشر", "archive"),
+    (32, "هاشتاغاتك الأقوى تاريخيًا", "archive"),
+    (33, "كاشف الهاشتاغات المحظورة/المكررة", "text"),
+    (34, "مولّد هاشتاغات من كابشن", "text"),
+    (35, "محلّل لقطة Insights", "shot"),
+    (36, "تقويم محتوى 30 يومًا", "archive"),
+    (37, "مدقّق مواصفات فيديو قبل النشر", "video"),
+    (38, "مدقّق صورة قبل النشر", "image"),
+    (39, "صيّاد أفضل غلاف (9 لقطات)", "video"),
+    (40, "تفريغ صوت الفيديو نصًا", "video"),
+    (41, "درجة حصانة الحساب /100", "archive"),
+    (42, "مدقّق إعدادات الخصوصية (لقطة)", "shot"),
+    (43, "محلّل إشعار تسجيل دخول (لقطة)", "shot"),
+    (44, "جرد وسائل الاسترداد", "archive"),
+    (45, "رادار تسريب بريد الحساب", "text"),
+    (46, "خطة إلغاء الجلسات والتطبيقات", "archive"),
+    (47, "نسخة احتياطية لمحتواك", "archive"),
+    (48, "تقرير PDF الشامل", "archive"),
+    (49, "مقارنة قبل/بعد الإصلاح", "account"),
+    (50, "لوحة «حسابي»", "account"),
+]
+_CASTLE_SENSITIVE = frozenset(
+    list(range(1, 21)) + [28, 29, 30, 31, 32, 36, 41, 44, 45, 46,
+                          47, 48, 49, 50]) - {12}
+_CASTLE_PROMPTS = {
+    13: "🔎 أرسل كلمة أو رابطًا أبحث عنه في تعليقاتك القديمة داخل "
+        "الأرشيف (بعد رفع الأرشيف إن لم ترفعه بعد).",
+    21: "✍️ أرسل نص البايو الحالي كما هو، وسأحلّله رقميًا.",
+    22: "✍️ أرسل: الاسم | المهنة | المدينة | الهدف\n"
+        "مثال: محمد | مدرب أمن سيبراني | عدن | تعليم الطلاب",
+    23: "🏷️ أرسل اسم المستخدم/العلامة (بدون @) لقياس وجوده على "
+        "المنصات المقاسة علنًا.",
+    26: "🔗 أرسل رابط البايو (المختصر أو الكامل) لفكّ سلسلة "
+        "تحويلاته حتى الوجهة الأخيرة.",
+    27: "🕵️ أرسل نص البايو أو الكابشن، وسأكشف البريد/الرقم/"
+        "واتساب المكشوف فيه مقنّعًا.",
+    28: "🏷️ أرسل كابشنات منشوراتك (كل كابشن في فقرة)، أو ارفع "
+        "الأرشيف من القلعة أولًا ثم عد لهذه الأداة.",
+    29: "🗂️ أرسل روابط منشوراتك العامة (رابط في كل سطر)، أو ارفع "
+        "الأرشيف أولًا ثم عد لهذه الأداة.",
+    33: "🏷️ أرسل الهاشتاغات (بمسافات أو أسطر) لفحص المحظور/"
+        "المكرر/الميت منها.",
+    34: "✍️ أرسل الكابشن، وسأولّد هاشتاغات مصنّفة من كلماته.",
+    45: "📧 أرسل بريد حسابك نفسه لفحص ظهوره في التسريبات "
+        "(XposedOrNot). البريد يُفحص ولا يُخزَّن خامًا أبدًا.",
+}
+_CASTLE_ARCHIVE_GUIDE = (
+    "🗂️ أرسل ملف أرشيفك الرسمي كمستند: ZIP «تنزيل معلوماتك» من "
+    "إنستغرام/فيسبوك، أو ملفات JSON مختارة منه إن كان أكبر من "
+    "20MB (حدّ تيليجرام لتنزيل ملفات البوتات).\n"
+    "عند التصدير اختر صيغة JSON، وأقسام: معلومات الحساب، "
+    "تسجيلات الدخول والأجهزة، المتابَعون/المتابِعون، المنشورات، "
+    "التعليقات، الإعلانات، التطبيقات المرتبطة — كلما زادت الأقسام "
+    "زادت الأدوات التي تجد بياناتها.\n"
+    "الملف يُحلَّل في الذاكرة ويُحذف فورًا، ولا يُخزَّن خامًا، "
+    "ولا أطلب كلمة مرور أو كوكيز أبدًا.")
+
+
+def _castle_enabled():
+    return os.environ.get("CASTLE_ENABLED", "1").strip() != "0"
+
+
+def _castle_unavailable():
+    if _ca is None or _cp is None or _cm is None or _cc is None:
+        return ("🏰 قسم القلعة غير متاح في هذه النسخة (وحدة "
+                "مفقودة) — بقية الأدوات تعمل طبيعيًا.")
+    if not _castle_enabled():
+        return ("🏰 قسم القلعة موقوف حاليًا بمفتاح الإيقاف "
+                "(CASTLE_ENABLED=0) — بقية الأدوات تعمل طبيعيًا.")
+    return None
+
+
+def _castle_kb(rows):
+    rows = list(rows) + [[("🏰 القلعة", "castle:home"),
+                          ("🏠 القائمة", "main_menu")]]
+    return kb(rows)
+
+
+def castle_accounts(user_id):
+    try:
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT * FROM castle_accounts WHERE user_id=?"
+                " AND status='verified' ORDER BY created_ts",
+                (user_id,)).fetchall()
+        return [dict(r) for r in rows]
+    except Exception:
+        return []
+
+
+def castle_register_account(user_id, platform, username, method):
+    username = (username or "").strip().lstrip("@").lower()
+    if not username:
+        return None
+    for acc in castle_accounts(user_id):
+        if acc["platform"] == platform and \
+                acc["username"].lower() == username:
+            return acc
+    acc_id = uuid.uuid4().hex[:16]
+    now = time.time()
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO castle_accounts"
+            " (id, user_id, platform, username, proof_method,"
+            "  status, created_ts, verified_ts)"
+            " VALUES (?,?,?,?,?,'verified',?,?)",
+            (acc_id, user_id, platform, username, method, now, now))
+    return {"id": acc_id, "user_id": user_id, "platform": platform,
+            "username": username, "proof_method": method,
+            "status": "verified", "created_ts": now,
+            "verified_ts": now}
+
+
+def _castle_platform_ar(platform):
+    return {"instagram": "إنستغرام",
+            "facebook": "فيسبوك"}.get(platform, platform or "ميتا")
+
+
+def castle_home(chat_id, user_id):
+    unavailable = _castle_unavailable()
+    if unavailable:
+        send(chat_id, unavailable, MAIN_KB)
+        return
+    STATE.pop(chat_id, None)
+    accounts = castle_accounts(user_id)
+    lines = ["🏰 قلعة هاريس الرقمية — 50 أداة لإنستغرام وفيسبوك، "
+             "لحسابك أنت فقط وبتصريح ملكيتك."]
+    if accounts:
+        lines.append("حساباتك المسجلة:")
+        for acc in accounts:
+            lines.append(
+                f"• {_castle_platform_ar(acc['platform'])}: "
+                f"@{acc['username']} (إثبات: {acc['proof_method']})")
+    else:
+        lines.append(
+            "لم تسجّل حسابك بعد. الأدوات الحساسة (الأرشيف/الجلسات/"
+            "التقارير) لا تعمل إلا بعد إثبات ملكية دون كلمة مرور: "
+            "رمز مؤقت في البايو، أو أرشيفك الرسمي، أو تصريح "
+            "وموافقة الأدمن.")
+    lines.append("اختر مجموعة، أو سجّل حسابك، أو ارفع أرشيفك:")
+    rows = [[("🔐 تسجيل حسابي (إثبات ملكية)", "castle:register")],
+            [("🗂️ رفع أرشيف ميتا", "castle:archive")]]
+    for i, name in enumerate(_CASTLE_GROUPS):
+        rows.append([(name, f"castle:group:{i}")])
+    rows.append([("📊 لوحة حسابي (50)", "castle:tool:50")])
+    send(chat_id, "\n".join(lines), _castle_kb(rows))
+
+
+def _castle_group_card(chat_id, user_id, idx):
+    if idx < 0 or idx >= len(_CASTLE_GROUPS):
+        castle_home(chat_id, user_id)
+        return
+    tools = [t for t in _CASTLE_TOOLS
+             if idx * 10 < t[0] <= idx * 10 + 10]
+    rows = []
+    for i in range(0, len(tools), 2):
+        row = [(f"{n}. {name}", f"castle:tool:{n}")
+               for n, name, _k in tools[i:i + 2]]
+        rows.append(row)
+    send(chat_id, f"🏰 {_CASTLE_GROUPS[idx]}\nاختر أداة:",
+         _castle_kb(rows))
+
+
+def _castle_facts(user_id):
+    sess = _CASTLE_FACTS.get(user_id)
+    if not sess:
+        return None
+    if time.time() - sess["ts"] > _CASTLE_FACTS_TTL:
+        _CASTLE_FACTS.pop(user_id, None)
+        return None
+    return sess
+
+
+def _castle_require_account(chat_id, user_id, tool_no):
+    if tool_no in _CASTLE_SENSITIVE and \
+            not castle_accounts(user_id):
+        send(chat_id,
+             "🔐 هذه أداة حساسة تعمل لحساب المالك المسجل فقط. "
+             "سجّل حسابك أولًا بإثبات ملكية دون كلمة مرور "
+             "(رمز بايو مؤقت / أرشيفك الرسمي / تصريح وموافقة "
+             "الأدمن)، ثم عد للأداة.",
+             _castle_kb([[("🔐 تسجيل حسابي", "castle:register")]]))
+        return False
+    return True
+
+
+def castle_tool_start(chat_id, user_id, tool_no):
+    unavailable = _castle_unavailable()
+    if unavailable:
+        send(chat_id, unavailable, MAIN_KB)
+        return
+    tool = next((t for t in _CASTLE_TOOLS if t[0] == tool_no), None)
+    if tool is None:
+        castle_home(chat_id, user_id)
+        return
+    if not _castle_require_account(chat_id, user_id, tool_no):
+        return
+    kind = tool[2]
+    if kind == "account":
+        castle_run_tool(chat_id, user_id, tool_no)
+        return
+    if kind in ("archive", "archive_query", "archive_or_text"):
+        sess = _castle_facts(user_id)
+        if sess and kind != "archive_query":
+            castle_run_tool(chat_id, user_id, tool_no)
+            return
+        if sess and kind == "archive_query":
+            STATE[chat_id] = {"step": "castle_await_text",
+                              "tool": tool_no}
+            send(chat_id, _CASTLE_PROMPTS[tool_no],
+                 _castle_kb([]))
+            return
+        if kind == "archive_or_text":
+            STATE[chat_id] = {"step": "castle_await_text",
+                              "tool": tool_no}
+            send(chat_id, _CASTLE_PROMPTS[tool_no], _castle_kb([]))
+            return
+        STATE[chat_id] = {"step": "castle_await_archive",
+                          "tool": tool_no}
+        send(chat_id, f"🏰 أداة {tool_no}: {tool[1]}\n"
+                      + _CASTLE_ARCHIVE_GUIDE, _castle_kb([]))
+        return
+    if kind == "text":
+        STATE[chat_id] = {"step": "castle_await_text",
+                          "tool": tool_no}
+        send(chat_id, _CASTLE_PROMPTS.get(
+            tool_no, "أرسل المدخل:"), _castle_kb([]))
+        return
+    # image / video / shot
+    STATE[chat_id] = {"step": "castle_await_file", "tool": tool_no}
+    what = {"image": "صورة (كمستند للحفاظ على بياناتها الأصلية "
+                     "إن أمكن، أو كصورة)",
+            "video": "ملف فيديو كمستند (حتى 20MB)",
+            "shot": "لقطة شاشة (صورة أو مستند)"}[kind]
+    send(chat_id, f"🏰 أداة {tool_no}: {tool[1]}\nأرسل {what}.",
+         _castle_kb([]))
+
+
+def castle_register_start(chat_id, user_id):
+    send(chat_id,
+         "🔐 تسجيل حسابك في القلعة — إثبات ملكية دون كلمة مرور "
+         "أو كوكيز أو كود تحقق أبدًا.\nاختر المنصة:",
+         _castle_kb([[("📸 إنستغرام", "castle:reg:instagram"),
+                      ("👥 فيسبوك", "castle:reg:facebook")]]))
+
+
+def _castle_parse_username(platform, text):
+    raw = (text or "").strip()
+    parsed = _cp.parse_profile_url(raw) if _cp else None
+    if parsed and parsed.get("platform") == platform:
+        return parsed.get("username") or parsed.get("handle")
+    cand = raw.lstrip("@").split()[0] if raw.split() else ""
+    cand = cand.strip("/").lower()
+    if re.fullmatch(r"[a-z0-9._-]{1,64}", cand):
+        return cand
+    return None
+
+
+def _castle_bio_verify(chat_id, user_id, platform, username, code):
+    """Measure the public profile; code in public texts = proof."""
+    parsed = social_parse(
+        f"https://www.{'instagram' if platform == 'instagram' else 'facebook'}"
+        f".com/{username}")
+    if not parsed:
+        return False, "تعذّر تحليل رابط الحساب."
+    try:
+        identity = social_identity(parsed)
+    except Exception:
+        return False, "تعذّر القياس العام الآن."
+    texts = list(identity.get("texts") or [])
+    if identity.get("name"):
+        texts.append(identity["name"])
+    profile = identity.get("profile") or {}
+    if profile.get("bio"):
+        texts.append(profile["bio"])
+    joined = "\n".join(str(t) for t in texts)
+    if _cp.code_in_text(code, joined):
+        return True, ""
+    if identity.get("state") == "unknown":
+        return False, ("المنصة لم تُجب القياس العام من عنوان "
+                       "الخادم (جدار دخول/حظر) — لم أستطع رؤية "
+                       "البايو، وهذا لا يعني أن الرمز غير موجود.")
+    return False, ("لم يظهر الرمز في النصوص العامة المقاسة بعد — "
+                   "تأكد أنه في البايو/الوصف العام ثم أعد المحاولة.")
+
+
+def castle_archive_intake(chat_id, user_id, msg, state):
+    doc = msg.get("document")
+    if not doc:
+        send(chat_id, "❌ أرسل ملف الأرشيف كمستند (ZIP أو JSON)، "
+                      "أو /castle للإلغاء.", _castle_kb([]))
+        return
+    if (doc.get("file_size") or 0) > 20 * 1024 * 1024:
+        send(chat_id,
+             "❌ الملف أكبر من 20MB (حدّ تيليجرام لتنزيل ملفات "
+             "البوتات). عند التصدير اختر أقسامًا أقل أو ملفات "
+             "JSON مختارة من داخل الأرشيف، ثم أعد الإرسال.",
+             _castle_kb([]))
+        return
+    try:
+        data = download_app_bytes(doc["file_id"])
+    except Exception as exc:
+        send(chat_id, f"❌ تعذّر تنزيل الملف: {exc} أعد الإرسال.",
+             _castle_kb([]))
+        return
+    send(chat_id, "🏰 جارٍ تحليل الأرشيف في الذاكرة…")
+    try:
+        facts = _ca.load_archive(data, doc.get("file_name") or "")
+    except Exception as exc:
+        send(chat_id, f"❌ تعذّر تحليل الأرشيف: {exc}\n"
+                      "تأكد أنه ZIP/JSON من «تنزيل معلوماتك» "
+                      "بصيغة JSON، ثم أعد الإرسال.", _castle_kb([]))
+        return
+    finally:
+        data = None
+    arch_user = (_ca.archive_username(facts) or "").lower()
+    platform = facts.get("platform") or "meta"
+    if platform not in ("instagram", "facebook"):
+        platform = state.get("platform") or "instagram"
+    accounts = castle_accounts(user_id)
+    matched = None
+    if arch_user:
+        for acc in accounts:
+            if acc["username"].lower() == arch_user:
+                matched = acc
+                break
+        if accounts and not matched:
+            send(chat_id,
+                 f"🔐 هذا الأرشيف يخص @{arch_user}، وهو غير حسابك "
+                 "المسجل. القلعة تحلّل أرشيف المالك نفسه فقط — "
+                 "إن كان حسابك أيضًا سجّله أولًا بإثبات ملكية.",
+                 _castle_kb([[("🔐 تسجيل حسابي",
+                               "castle:register")]]))
+            return
+        if not matched:
+            matched = castle_register_account(
+                user_id, platform, arch_user, "archive")
+            send(chat_id,
+                 f"✅ ثبتت ملكيتك بالأرشيف الرسمي: "
+                 f"{_castle_platform_ar(platform)} @{arch_user} "
+                 "سُجّل في قلعتك.")
+    else:
+        if not accounts:
+            send(chat_id,
+                 "🔐 لم أجد اسم مستخدم داخل هذا الأرشيف لأثبت "
+                 "ملكيته. سجّل حسابك أولًا برمز البايو أو "
+                 "بتصريح وموافقة الأدمن، ثم ارفع الأرشيف.",
+                 _castle_kb([[("🔐 تسجيل حسابي",
+                               "castle:register")]]))
+            return
+        matched = accounts[0]
+        send(chat_id,
+             "ℹ️ الأرشيف بلا اسم مستخدم مقروء — حلّلته على "
+             f"حسابك المسجل @{matched['username']} بتصريحك، "
+             "ولم يُخزَّن منه شيء خام.")
+    _CASTLE_FACTS[user_id] = {
+        "facts": facts,
+        "account_id": matched["id"] if matched else None,
+        "ts": time.time()}
+    STATE.pop(chat_id, None)
+    counts = _ca.summary_counts(facts)
+    summary = "، ".join(f"{k}: {v}" for k, v in
+                         list(counts.items())[:12])
+    send_long(chat_id,
+              "🏰 حُلّل الأرشيف في الذاكرة وحُذف الملف فورًا. "
+              f"ما وُجد: {summary}\n"
+              "الآن اختر أي أداة أرشيف من المجموعات وستعمل "
+              "على هذه الجلسة (ساعتين) دون إعادة رفع.",
+              _castle_kb([]))
+    tool_no = state.get("tool")
+    if tool_no:
+        castle_run_tool(chat_id, user_id, int(tool_no))
+
+
+def _castle_send_photo(chat_id, data, caption=None):
+    boundary = "HarisCastle" + uuid.uuid4().hex
+    chunks = []
+
+    def field(name, value):
+        chunks.append(
+            f"--{boundary}\r\nContent-Disposition: form-data; "
+            f"name=\"{name}\"\r\n\r\n{value}\r\n".encode())
+
+    field("chat_id", str(chat_id))
+    if caption:
+        field("caption", caption[:1000])
+    chunks.append(
+        f"--{boundary}\r\nContent-Disposition: form-data; "
+        f"name=\"photo\"; filename=\"castle.jpg\"\r\n"
+        "Content-Type: image/jpeg\r\n\r\n".encode())
+    chunks.append(data)
+    chunks.append(f"\r\n--{boundary}--\r\n".encode())
+    req = urllib.request.Request(
+        f"https://api.telegram.org/bot{TOKEN}/sendPhoto",
+        data=b"".join(chunks), method="POST",
+        headers={"Content-Type":
+                 f"multipart/form-data; boundary={boundary}"})
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+
+def _castle_card(chat_id, text):
+    send_long(chat_id, text, _castle_kb([]))
+
+
+def _castle_brand_measurer(platform, username):
+    url = social_profile_url(platform, username) \
+        if platform in _SOCIAL_HOSTS.values() else None
+    if not url:
+        # build canonical-ish URL for platforms social_parse knows
+        hosts = {"instagram": "instagram.com",
+                 "facebook": "facebook.com", "x": "x.com",
+                 "tiktok": "tiktok.com", "youtube": "youtube.com",
+                 "github": "github.com", "telegram": "t.me",
+                 "twitch": "twitch.tv", "snapchat": "snapchat.com",
+                 "pinterest": "pinterest.com", "reddit": "reddit.com",
+                 "linkedin": "linkedin.com", "threads": "threads.net",
+                 "medium": "medium.com", "vimeo": "vimeo.com",
+                 "vk": "vk.com", "tumblr": "tumblr.com",
+                 "patreon": "patreon.com", "quora": "quora.com",
+                 "bluesky": "bsky.app", "steam": "steamcommunity.com",
+                 "roblox": "roblox.com", "discord": "discord.gg"}
+        host = hosts.get(platform)
+        if not host:
+            return "unknown"
+        prefix = "@" if platform in ("tiktok", "youtube",
+                                     "threads", "medium") else ""
+        url = f"https://{host}/{prefix}{username}"
+    parsed = social_parse(url)
+    if not parsed:
+        return "unknown"
+    try:
+        state = social_identity(parsed).get("state")
+    except Exception:
+        return "unknown"
+    return {"found": "taken", "not_found": "free"}.get(
+        state, "unknown")
+
+
+def _castle_store_check(user_id, account_id, score_obj):
+    try:
+        with db() as conn:
+            conn.execute(
+                "INSERT INTO castle_checks"
+                " (id, user_id, account_id, score, detail, ts)"
+                " VALUES (?,?,?,?,?,?)",
+                (uuid.uuid4().hex[:16], user_id, account_id,
+                 score_obj.get("score"),
+                 json.dumps(score_obj, ensure_ascii=False,
+                            default=str)[:20000],
+                 time.time()))
+    except Exception as exc:
+        print("castle check store error:", type(exc).__name__)
+
+
+def _castle_last_checks(user_id, limit=2):
+    try:
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT * FROM castle_checks WHERE user_id=?"
+                " ORDER BY ts DESC LIMIT ?", (user_id, limit)
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["detail_obj"] = json.loads(d.get("detail") or "{}")
+            except Exception:
+                d["detail_obj"] = {}
+            out.append(d)
+        return out
+    except Exception:
+        return []
+
+
+def castle_run_tool(chat_id, user_id, tool_no, text="",
+                    file_bytes=None, filename=""):
+    """Execute one castle tool from its declared input. Every tool
+    produces a real result from that input or declares why it cannot."""
+    unavailable = _castle_unavailable()
+    if unavailable:
+        send(chat_id, unavailable, MAIN_KB)
+        return
+    if not _castle_require_account(chat_id, user_id, tool_no):
+        return
+    sess = _castle_facts(user_id)
+    facts = sess["facts"] if sess else None
+    accounts = castle_accounts(user_id)
+    account = accounts[0] if accounts else None
+    try:
+        # ---- archive tools 1-11, 13-20
+        if tool_no in _ca.TOOLS:
+            if facts is None:
+                STATE[chat_id] = {"step": "castle_await_archive",
+                                  "tool": tool_no}
+                send(chat_id, _CASTLE_ARCHIVE_GUIDE, _castle_kb([]))
+                return
+            card = _ca.tool_card(facts, tool_no, query=text or "")
+            if tool_no == 14:
+                card += _castle_domain_reputation(facts)
+            _castle_card(chat_id, card)
+            return
+        # ---- media tools
+        if tool_no == 12:
+            rep = _cm.exif_report(file_bytes)
+            _castle_card(chat_id, rep["card"])
+            try:
+                clean = _cm.strip_exif(file_bytes)
+                send_document(chat_id, "castle-clean.jpg", clean,
+                              caption="🧼 نسخة منزوعة بيانات EXIF")
+            except Exception:
+                pass
+            return
+        if tool_no == 24:
+            rep = _cm.profile_photo_check(file_bytes)
+            _castle_card(chat_id, rep["card"])
+            try:
+                _castle_send_photo(
+                    chat_id, _cm.circular_preview(file_bytes),
+                    "⭕ معاينة القص الدائري كما يراها الناس")
+            except Exception:
+                pass
+            return
+        if tool_no == 25:
+            pack = _cm.size_pack(file_bytes)
+            import io as _io
+            buf = _io.BytesIO()
+            import zipfile as _zf
+            with _zf.ZipFile(buf, "w", _zf.ZIP_DEFLATED) as z:
+                for name, data in pack.items():
+                    z.writestr(f"{name}.jpg", data)
+            send_document(chat_id, "castle-size-pack.zip",
+                          buf.getvalue(),
+                          caption="📐 حزمة مقاسات إنستغرام/فيسبوك/"
+                                  "ستوري بقص مركزي")
+            _castle_card(chat_id,
+                         "📐 أُرسلت الحزمة: " +
+                         "، ".join(pack.keys()))
+            return
+        if tool_no in (35, 42, 43):
+            ocr_text = text or _cm.ocr_image(file_bytes)
+            if not ocr_text:
+                STATE[chat_id] = {"step": "castle_await_text",
+                                  "tool": tool_no}
+                send(chat_id,
+                     "📸 تعذّرت قراءة اللقطة آليًا على الخادم "
+                     "(محرك OCR غير متاح أو النص غير واضح). "
+                     "الصق نص اللقطة هنا وسأحلّله فورًا — "
+                     "بديل حقيقي لا واجهة.", _castle_kb([]))
+                return
+            fn = {35: _cm.insights_from_ocr,
+                  42: _cm.privacy_settings_from_ocr,
+                  43: _cm.login_alert_from_ocr}[tool_no]
+            _castle_card(chat_id, fn(ocr_text)["card"])
+            return
+        if tool_no == 38:
+            _castle_card(chat_id,
+                         _cm.image_spec_check(file_bytes)["card"])
+            return
+        if tool_no in (37, 39, 40):
+            _castle_video_tool(chat_id, user_id, tool_no,
+                               file_bytes, filename)
+            return
+        # ---- public/text tools
+        if tool_no == 21:
+            _castle_card(chat_id, _cp.bio_card(text))
+            return
+        if tool_no == 22:
+            parts = [p.strip() for p in
+                     re.split(r"[|،\n]", text or "") if p.strip()]
+            while len(parts) < 4:
+                parts.append("")
+            bios = _cp.generate_bios(parts[0], parts[1],
+                                     parts[2], parts[3])
+            _castle_card(chat_id, _cp.bios_card(bios))
+            return
+        if tool_no == 23:
+            username = (text or "").strip().lstrip("@").split()[0] \
+                if (text or "").split() else ""
+            send(chat_id, "🏷️ جارٍ قياس الاسم على المنصات "
+                          "المقاسة علنًا…")
+            result = _cp.brand_map(username, _castle_brand_measurer)
+            _castle_card(chat_id, _cp.brand_card(result))
+            return
+        if tool_no == 26:
+            url = (text or "").strip().split()[0] \
+                if (text or "").split() else ""
+            result = _cp.redirect_chain(url)
+            _castle_card(chat_id, _cp.redirect_card(result))
+            return
+        if tool_no == 27:
+            _castle_card(chat_id,
+                         _cp.contacts_card(
+                             _cp.exposed_contacts(text)))
+            return
+        if tool_no == 28:
+            captions = []
+            if facts and facts.get("posts"):
+                captions = [p.get("caption") or ""
+                            for p in facts["posts"]]
+            if text:
+                captions = [c for c in
+                            re.split(r"\n\s*\n", text) if c.strip()]
+            if not captions:
+                STATE[chat_id] = {"step": "castle_await_text",
+                                  "tool": 28}
+                send(chat_id, _CASTLE_PROMPTS[28], _castle_kb([]))
+                return
+            _castle_card(chat_id, _cp.mentions_hashtags_card(
+                _cp.mentions_hashtags(captions)))
+            return
+        if tool_no == 29:
+            posts = []
+            if facts and facts.get("posts"):
+                posts = facts["posts"]
+            elif text:
+                posts = [{"url": line.strip(), "caption": ""}
+                         for line in text.splitlines()
+                         if line.strip().startswith("http")]
+            if not posts:
+                STATE[chat_id] = {"step": "castle_await_text",
+                                  "tool": 29}
+                send(chat_id, _CASTLE_PROMPTS[29], _castle_kb([]))
+                return
+            _castle_card(chat_id, _cp.posts_index(posts))
+            return
+        if tool_no == 30:
+            _castle_radar(chat_id, user_id, account)
+            return
+        if tool_no == 33:
+            _castle_card(chat_id, _cp.hashtag_check_card(
+                _cp.hashtag_check(text)))
+            return
+        if tool_no == 34:
+            _castle_card(chat_id, _cp.generate_hashtags_card(
+                _cp.generate_hashtags(text)))
+            return
+        # ---- archive-derived core tools
+        if tool_no in (31, 32, 36, 41, 44, 46, 47, 48):
+            if facts is None:
+                STATE[chat_id] = {"step": "castle_await_archive",
+                                  "tool": tool_no}
+                send(chat_id, _CASTLE_ARCHIVE_GUIDE, _castle_kb([]))
+                return
+            if tool_no == 31:
+                _castle_card(chat_id, _cc.heatmap(
+                    facts.get("posts") or [],
+                    tz_offset_hours=3)["card"])
+            elif tool_no == 32:
+                _castle_card(chat_id, _cc.hashtag_history(
+                    facts.get("posts") or [])["card"])
+            elif tool_no == 36:
+                _castle_card(chat_id, _cc.content_calendar(
+                    facts, tz_offset_hours=3)["card"])
+            elif tool_no == 41:
+                score = _cc.fortress_score(facts)
+                _castle_store_check(
+                    user_id, account["id"] if account else None,
+                    score)
+                _castle_card(chat_id, score["card"])
+            elif tool_no == 44:
+                _castle_card(chat_id,
+                             _cc.recovery_inventory(facts)["card"])
+            elif tool_no == 46:
+                _castle_card(chat_id,
+                             _cc.revoke_plan(facts)["card"])
+            elif tool_no == 47:
+                send_document(chat_id, "castle-backup.zip",
+                              _cc.backup_bundle(facts),
+                              caption="🗂️ نسخة احتياطية: فهرس "
+                                      "وكابشنات وروابط — بلا "
+                                      "محتوى رسائل")
+                _castle_card(chat_id, "✅ أُرسلت النسخة الاحتياطية.")
+            elif tool_no == 48:
+                score = _cc.fortress_score(facts)
+                _castle_store_check(
+                    user_id, account["id"] if account else None,
+                    score)
+                sections = [
+                    ("درجة الحصانة", score["card"]),
+                    ("الخط الزمني", _ca.tool_card(facts, 1)),
+                    ("الجلسات", _ca.tool_card(facts, 4)),
+                    ("التطبيقات المرتبطة",
+                     _ca.tool_card(facts, 5)),
+                    ("خطة الإلغاء", _cc.revoke_plan(facts)["card"]),
+                ]
+                pdf = _cc.pdf_report(facts, score, sections)
+                if pdf:
+                    send_document(chat_id, "castle-report.pdf", pdf,
+                                  caption="🏰 تقرير قلعة هاريس "
+                                          "الرقمية الشامل")
+                    _castle_card(chat_id, score["card"])
+                else:
+                    bundle = "\n\n".join(
+                        f"## {t}\n{b}" for t, b in sections)
+                    send_document(
+                        chat_id, "castle-report.txt",
+                        bundle.encode("utf-8"),
+                        caption="🏰 التقرير الشامل نصيًا "
+                                "(تعذّر PDF على الخادم)")
+                    _castle_card(chat_id, score["card"])
+            return
+        if tool_no == 45:
+            email = (text or "").strip().split()[0] \
+                if (text or "").split() else ""
+            if "@" not in email:
+                STATE[chat_id] = {"step": "castle_await_text",
+                                  "tool": 45}
+                send(chat_id, _CASTLE_PROMPTS[45], _castle_kb([]))
+                return
+            result = social_xon_check(email)
+            masked = social_mask_email(email)
+            card = _cc.leak_radar_card(masked, result, time.time())
+            try:
+                with db() as conn:
+                    conn.execute(
+                        "INSERT INTO castle_alerts"
+                        " (id, user_id, account_id, kind, detail,"
+                        "  ts, seen) VALUES (?,?,?,?,?,?,0)",
+                        (uuid.uuid4().hex[:16], user_id,
+                         account["id"] if account else None,
+                         "leak_check",
+                         json.dumps({"email_masked": masked,
+                                     "state": result.get("state"),
+                                     "count": result.get("count")},
+                                    ensure_ascii=False),
+                         time.time()))
+            except Exception:
+                pass
+            _castle_card(chat_id, card)
+            return
+        if tool_no == 49:
+            checks = _castle_last_checks(user_id, 2)
+            if len(checks) < 2:
+                _castle_card(
+                    chat_id,
+                    "📈 المقارنة تحتاج فحصي درجة حصانة على الأقل "
+                    f"(عندك {len(checks)}). شغّل أداة 41 الآن، "
+                    "أصلح ما فيها، ثم أعدها بعد أيام وقارن.")
+                return
+            new, old = checks[0]["detail_obj"], checks[1]["detail_obj"]
+            _castle_card(chat_id,
+                         _cc.compare_scores(old, new)["card"])
+            return
+        if tool_no == 50:
+            checks = _castle_last_checks(user_id, 1)
+            latest = checks[0]["detail_obj"] if checks else None
+            alerts = []
+            try:
+                with db() as conn:
+                    rows = conn.execute(
+                        "SELECT * FROM castle_alerts"
+                        " WHERE user_id=? ORDER BY ts DESC LIMIT 5",
+                        (user_id,)).fetchall()
+                alerts = [dict(r) for r in rows]
+            except Exception:
+                alerts = []
+            _castle_card(chat_id, _cc.dashboard_card(
+                account or {}, latest, alerts))
+            return
+        _castle_card(chat_id, "❌ أداة غير معروفة في القلعة.")
+    except Exception as exc:
+        print("castle tool error:", tool_no, type(exc).__name__, exc)
+        send(chat_id,
+             f"❌ تعذّر إتمام أداة {tool_no} الآن "
+             f"({type(exc).__name__}) — بقية القلعة والبوت تعمل. "
+             "أعد المحاولة أو جرّب مدخلًا آخر.", _castle_kb([]))
+
+
+def _castle_domain_reputation(facts):
+    domains = facts.get("shared_domains") or {}
+    try:
+        items = domains.most_common(5) \
+            if hasattr(domains, "most_common") \
+            else list(domains.items())[:5]
+    except Exception:
+        items = []
+    if not items:
+        return ""
+    lines = ["\n🔎 فحص سمعة سريع لأكثر النطاقات مشاركة "
+             "(سلسلة تحويل + وجهة):"]
+    for domain, count in items:
+        try:
+            res = _cp.redirect_chain(f"https://{domain}")
+            final = res.get("final_url") or domain
+            hops = len(res.get("hops") or [])
+            lines.append(f"• {domain} (×{count}): "
+                         f"{hops} تحويلات، الوجهة {final}")
+        except Exception:
+            lines.append(f"• {domain} (×{count}): تعذّر الفحص "
+                         "الآن — جرّبه بأداة 26 أو /link")
+    return "\n".join(lines)
+
+
+def _castle_radar(chat_id, user_id, account):
+    if not account:
+        send(chat_id, "🔐 سجّل حسابك أولًا ليعمل الرادار عليه.",
+             _castle_kb([[("🔐 تسجيل حسابي", "castle:register")]]))
+        return
+    parsed = social_parse(
+        f"https://www.{account['platform']}.com/"
+        f"{account['username']}")
+    identity = {}
+    if parsed:
+        try:
+            identity = social_identity(parsed)
+        except Exception:
+            identity = {}
+    if identity.get("state") == "unknown" or not identity:
+        _castle_card(
+            chat_id,
+            "📡 رادار التغيير: المنصة لم تُجب القياس العام من "
+            "عنوان الخادم الآن (جدار دخول/حظر)، فلا لقطة جديدة "
+            "ولا حكم. الإيقاع المعلن: فحص عند طلبك هذه الأداة، "
+            "وتنبيه عند أي فرق مقاس — لا مراقبة لحظية على "
+            "الخطة المجانية.")
+        return
+    profile = identity.get("profile") or {}
+    snap = _cp.profile_snapshot(
+        username=account["username"],
+        display_name=identity.get("name") or "",
+        bio=profile.get("bio") or
+        "\n".join(identity.get("texts") or []),
+        platform=account["platform"])
+    old = None
+    try:
+        with db() as conn:
+            row = conn.execute(
+                "SELECT * FROM castle_snapshots"
+                " WHERE account_id=? ORDER BY ts DESC LIMIT 1",
+                (account["id"],)).fetchone()
+        if row:
+            old = json.loads(dict(row).get("summary") or "{}")
+    except Exception:
+        old = None
+    diff = _cp.snapshot_diff(old, snap) if old else None
+    try:
+        with db() as conn:
+            conn.execute(
+                "INSERT INTO castle_snapshots"
+                " (id, account_id, kind, hash, summary, ts)"
+                " VALUES (?,?,?,?,?,?)",
+                (uuid.uuid4().hex[:16], account["id"], "profile",
+                 snap.get("fingerprint") or
+                 hashlib.sha256(json.dumps(
+                     snap, sort_keys=True,
+                     default=str).encode()).hexdigest(),
+                 json.dumps(snap, ensure_ascii=False,
+                            default=str)[:5000],
+                 time.time()))
+    except Exception:
+        pass
+    if diff is None:
+        _castle_card(
+            chat_id,
+            "📡 رادار التغيير: حُفظت لقطة الأساس الأولى لحسابك "
+            f"@{account['username']} (بصمات فقط). شغّل الأداة "
+            "لاحقًا وسيظهر أي تغيير في الاسم/البايو/الصورة "
+            "المقاسة علنًا. الإيقاع: عند الطلب، لا لحظي.")
+    else:
+        _castle_card(chat_id, _cp.snapshot_card(diff))
+
+
+def _castle_video_tool(chat_id, user_id, tool_no, file_bytes,
+                       filename):
+    import tempfile as _tf
+    suffix = os.path.splitext(filename or "video.mp4")[1] or ".mp4"
+    workdir = _tf.mkdtemp(prefix="castle-")
+    path = os.path.join(workdir, "input" + suffix)
+    try:
+        with open(path, "wb") as fh:
+            fh.write(file_bytes or b"")
+        if tool_no == 37:
+            _castle_card(chat_id,
+                         _cm.video_spec_check(path)["card"])
+        elif tool_no == 39:
+            covers = _cm.best_covers(path, count=9)
+            for i, cover in enumerate(covers[:3], 1):
+                try:
+                    _castle_send_photo(
+                        chat_id, cover["jpeg_bytes"],
+                        f"🖼️ غلاف مرشح {i} عند "
+                        f"{cover.get('ts', 0):.1f}ث — درجة "
+                        f"{cover.get('score', 0):.2f}")
+                except Exception:
+                    send_document(
+                        chat_id, f"castle-cover-{i}.jpg",
+                        cover["jpeg_bytes"])
+            _castle_card(
+                chat_id,
+                f"🖼️ حُلّلت 9 لقطات ورُتّبت بالحدة والإضاءة — "
+                f"أرسلت أفضل {min(3, len(covers))}. الدرجات: " +
+                "، ".join(f"{c.get('score', 0):.2f}"
+                           for c in covers))
+        elif tool_no == 40:
+            result = _cm.transcribe(path, workdir)
+            _castle_card(chat_id, result["card"])
+            audio_path = result.get("audio_path")
+            if audio_path and os.path.exists(audio_path):
+                with open(audio_path, "rb") as fh:
+                    send_document(chat_id, "castle-audio.wav",
+                                  fh.read(),
+                                  caption="🎵 الصوت المستخرج "
+                                          "16kHz")
+            srt = result.get("srt_template") or ""
+            if srt:
+                send_document(chat_id, "castle-captions.srt",
+                              srt.encode("utf-8"),
+                              caption="📝 قالب ترجمة SRT بمقاطع "
+                                      "الكلام المكتشفة")
+    finally:
+        import shutil as _sh
+        _sh.rmtree(workdir, ignore_errors=True)
+
+
+def castle_message_step(msg, chat_id, user_id, state, text):
+    step = state.get("step")
+    if step == "castle_await_archive":
+        castle_archive_intake(chat_id, user_id, msg, state)
+        return
+    if step == "castle_await_username":
+        platform = state.get("platform") or "instagram"
+        username = _castle_parse_username(platform, text)
+        if not username:
+            send(chat_id,
+                 "❌ لم أفهم اسم المستخدم — أرسله وحده مثل "
+                 "haris.test أو رابط حسابك العام.",
+                 _castle_kb([]))
+            return
+        code = _cp.bio_code()
+        STATE[chat_id] = {"step": "castle_bio_code",
+                          "platform": platform,
+                          "username": username, "code": code}
+        send(chat_id,
+             f"🔐 حسابك: {_castle_platform_ar(platform)} "
+             f"@{username}\n"
+             f"ضع هذا الرمز المؤقت في بايو/وصف حسابك العام:\n"
+             f"`{code}`\n"
+             "ثم اضغط «وضعت الرمز — تحقق». بعد النجاح احذفه "
+             "فورًا. لا ترسل كلمة مرور أبدًا.\n"
+             "إن كان حسابك خاصًا أو تعذّر القياس العام: اختر "
+             "الإثبات بالأرشيف أو التصريح وموافقة الأدمن.",
+             _castle_kb([
+                 [("✅ وضعت الرمز — تحقق", "castle:verify_bio")],
+                 [("🗂️ الإثبات بأرشيفي الرسمي",
+                   "castle:proof_archive")],
+                 [("✍️ تصريح وموافقة الأدمن",
+                   "castle:proof_declare")]]))
+        return
+    if step == "castle_await_declaration":
+        declaration = (text or "").strip()
+        if len(declaration) < 10:
+            send(chat_id,
+                 "✍️ اكتب تصريحًا واضحًا: «أنا مالك حساب "
+                 "@... على إنستغرام/فيسبوك وأطلب تسجيله في "
+                 "القلعة لاستعمالي الشخصي».", _castle_kb([]))
+            return
+        pend_id = uuid.uuid4().hex[:16]
+        try:
+            with db() as conn:
+                conn.execute(
+                    "INSERT INTO castle_pending"
+                    " (id, user_id, platform, username,"
+                    "  declaration, ts, status)"
+                    " VALUES (?,?,?,?,?,?,'pending')",
+                    (pend_id, user_id, state.get("platform"),
+                     state.get("username"), declaration[:1000],
+                     time.time()))
+        except Exception as exc:
+            send(chat_id, f"❌ تعذّر حفظ الطلب: {exc}",
+                 _castle_kb([]))
+            return
+        STATE.pop(chat_id, None)
+        send(chat_id,
+             "✅ أُرسل تصريحك إلى الأدمن محمد للموافقة. سيصلك "
+             "إشعار عند القرار، وحتى ذلك الحين الأدوات الحساسة "
+             "مقفلة لحسابك.", _castle_kb([]))
+        if ADMIN_ID:
+            try:
+                send(ADMIN_ID,
+                     "🏰 طلب تسجيل حساب في القلعة:\n"
+                     f"المستخدم: {user_id}\n"
+                     f"المنصة: {_castle_platform_ar(state.get('platform'))}\n"
+                     f"الحساب: @{state.get('username')}\n"
+                     f"التصريح: {declaration[:500]}",
+                     kb([[("✅ موافقة", f"castle:approve:{pend_id}"),
+                          ("❌ رفض", f"castle:reject:{pend_id}")]]))
+            except Exception:
+                pass
+        return
+    if step == "castle_await_text":
+        tool_no = int(state.get("tool") or 0)
+        STATE.pop(chat_id, None)
+        castle_run_tool(chat_id, user_id, tool_no, text=text)
+        return
+    if step == "castle_await_file":
+        tool_no = int(state.get("tool") or 0)
+        doc = msg.get("document")
+        photo = msg.get("photo")
+        file_id = None
+        filename = ""
+        size = 0
+        if doc:
+            file_id = doc["file_id"]
+            filename = doc.get("file_name") or ""
+            size = doc.get("file_size") or 0
+        elif photo:
+            file_id = photo[-1]["file_id"]
+            filename = "photo.jpg"
+            size = photo[-1].get("file_size") or 0
+        if not file_id:
+            send(chat_id,
+                 "❌ أرسل الملف/الصورة نفسها، أو /castle للإلغاء.",
+                 _castle_kb([]))
+            return
+        if size > 20 * 1024 * 1024:
+            send(chat_id,
+                 "❌ الملف أكبر من 20MB (حدّ تيليجرام لتنزيل "
+                 "ملفات البوتات) — أرسل نسخة أصغر.",
+                 _castle_kb([]))
+            return
+        try:
+            data = download_app_bytes(file_id)
+        except Exception as exc:
+            send(chat_id, f"❌ تعذّر تنزيل الملف: {exc}",
+                 _castle_kb([]))
+            return
+        STATE.pop(chat_id, None)
+        send(chat_id, "🏰 جارٍ التحليل محليًا…")
+        castle_run_tool(chat_id, user_id, tool_no,
+                        file_bytes=data, filename=filename)
+        return
+    STATE.pop(chat_id, None)
+    castle_home(chat_id, user_id)
+
+
+def castle_callback(chat_id, user_id, data):
+    """castle:* callbacks — returns True when handled."""
+    if not data.startswith("castle:"):
+        return False
+    unavailable = _castle_unavailable()
+    if unavailable and not data.startswith(
+            ("castle:approve:", "castle:reject:")):
+        send(chat_id, unavailable, MAIN_KB)
+        return True
+    parts = data.split(":")
+    action = parts[1] if len(parts) > 1 else "home"
+    if action == "home":
+        castle_home(chat_id, user_id)
+    elif action == "group" and len(parts) > 2:
+        _castle_group_card(chat_id, user_id, int(parts[2]))
+    elif action == "tool" and len(parts) > 2:
+        castle_tool_start(chat_id, user_id, int(parts[2]))
+    elif action == "register":
+        castle_register_start(chat_id, user_id)
+    elif action == "reg" and len(parts) > 2:
+        platform = parts[2]
+        STATE[chat_id] = {"step": "castle_await_username",
+                          "platform": platform}
+        send(chat_id,
+             f"🔐 أرسل اسم مستخدم حسابك على "
+             f"{_castle_platform_ar(platform)} (أو رابط حسابك "
+             "العام):", _castle_kb([]))
+    elif action == "verify_bio":
+        state = STATE.get(chat_id) or {}
+        if state.get("step") != "castle_bio_code":
+            send(chat_id, "⌛ انتهت خطوة التسجيل — ابدأ من جديد.",
+                 _castle_kb([[("🔐 تسجيل حسابي",
+                               "castle:register")]]))
+            return True
+        send(chat_id, "🔎 جارٍ قياس حسابك العام والبحث عن الرمز…")
+        ok, reason = _castle_bio_verify(
+            chat_id, user_id, state["platform"],
+            state["username"], state["code"])
+        if ok:
+            castle_register_account(
+                user_id, state["platform"], state["username"],
+                "bio_code")
+            STATE.pop(chat_id, None)
+            send(chat_id,
+                 f"✅ ثبتت ملكيتك برمز البايو: "
+                 f"@{state['username']} سُجّل في قلعتك. "
+                 "احذف الرمز من البايو الآن.",
+                 _castle_kb([]))
+        else:
+            send(chat_id,
+                 f"❌ لم يثبت بعد: {reason}\n"
+                 "يمكنك إعادة المحاولة بعد وضع الرمز، أو "
+                 "الإثبات بالأرشيف، أو التصريح وموافقة الأدمن.",
+                 _castle_kb([
+                     [("🔁 تحقق من جديد", "castle:verify_bio")],
+                     [("🗂️ الإثبات بالأرشيف",
+                       "castle:proof_archive")],
+                     [("✍️ تصريح وموافقة الأدمن",
+                       "castle:proof_declare")]]))
+    elif action == "proof_archive":
+        state = STATE.get(chat_id) or {}
+        STATE[chat_id] = {"step": "castle_await_archive",
+                          "tool": 0,
+                          "platform": state.get("platform")}
+        send(chat_id, _CASTLE_ARCHIVE_GUIDE, _castle_kb([]))
+    elif action == "proof_declare":
+        state = STATE.get(chat_id) or {}
+        if not state.get("username"):
+            castle_register_start(chat_id, user_id)
+            return True
+        STATE[chat_id] = {
+            "step": "castle_await_declaration",
+            "platform": state.get("platform"),
+            "username": state.get("username")}
+        send(chat_id,
+             "✍️ اكتب تصريحك بصيغة واضحة، مثال:\n"
+             f"«أنا مالك حساب @{state.get('username')} على "
+             f"{_castle_platform_ar(state.get('platform'))} "
+             "وأطلب تسجيله في القلعة لاستعمالي الشخصي»",
+             _castle_kb([]))
+    elif action == "archive":
+        if not castle_accounts(user_id):
+            # archive itself can prove ownership
+            STATE[chat_id] = {"step": "castle_await_archive",
+                              "tool": 0}
+        else:
+            STATE[chat_id] = {"step": "castle_await_archive",
+                              "tool": 0}
+        send(chat_id, _CASTLE_ARCHIVE_GUIDE, _castle_kb([]))
+    elif action in ("approve", "reject") and len(parts) > 2:
+        if not ADMIN_ID or user_id != ADMIN_ID:
+            send(chat_id, "🔐 قرار الموافقة للأدمن وحده.", MAIN_KB)
+            return True
+        pend_id = parts[2]
+        row = None
+        try:
+            with db() as conn:
+                r = conn.execute(
+                    "SELECT * FROM castle_pending WHERE id=?"
+                    " AND status='pending'", (pend_id,)).fetchone()
+                row = dict(r) if r else None
+                if row:
+                    conn.execute(
+                        "UPDATE castle_pending SET status=?"
+                        " WHERE id=?",
+                        ("approved" if action == "approve"
+                         else "rejected", pend_id))
+        except Exception:
+            row = None
+        if not row:
+            send(chat_id, "⌛ الطلب غير موجود أو حُسم سابقًا.",
+                 MAIN_KB)
+            return True
+        if action == "approve":
+            castle_register_account(
+                row["user_id"], row["platform"], row["username"],
+                "admin_approved")
+            send(chat_id,
+                 f"✅ وافقتَ: @{row['username']} سُجّل لصاحبه.",
+                 MAIN_KB)
+            try:
+                send(row["user_id"],
+                     "🏰 وافق الأدمن محمد على تسجيل حسابك "
+                     f"@{row['username']} في القلعة — الأدوات "
+                     "الحساسة مفتوحة لك الآن على حسابك.",
+                     _castle_kb([]))
+            except Exception:
+                pass
+        else:
+            send(chat_id, f"❌ رفضتَ طلب @{row['username']}.",
+                 MAIN_KB)
+            try:
+                send(row["user_id"],
+                     "🏰 لم يوافق الأدمن على تسجيل الحساب "
+                     f"@{row['username']} — جرّب إثبات رمز "
+                     "البايو أو الأرشيف الرسمي.",
+                     _castle_kb([]))
+            except Exception:
+                pass
+    else:
+        castle_home(chat_id, user_id)
+    return True
 
 
 # ---------------------------------------------------------------- training
@@ -63170,6 +64475,9 @@ def handle_message(msg):
         else:
             download_home(chat_id)
         return
+    if text.startswith("/castle"):
+        castle_home(chat_id, user.get("id"))
+        return
     if text.startswith("/training"):
         send(chat_id, training_home_text(user.get("id")), training_kb())
         return
@@ -65405,6 +66713,10 @@ def handle_message(msg):
         except Exception as exc:
             card = f"❌ تعذّر إكمال التدقيق: {exc}"
         send_long(chat_id, card, MAIN_KB)
+        return
+    if state and str(state.get("step", "")).startswith("castle_"):
+        castle_message_step(msg, chat_id, user.get("id"),
+                            state, text)
         return
     if state and state["step"] == "dl_await_url":
         download_start(chat_id, user.get("id"), text)
@@ -67992,6 +69304,10 @@ def handle_callback(cb):
         show_my_requests(chat_id, user.get("id"))
     elif data == "download_card":
         download_home(chat_id)
+    elif data == "castle_card":
+        castle_home(chat_id, user.get("id"))
+    elif data.startswith("castle:"):
+        castle_callback(chat_id, user.get("id"), data)
     elif data.startswith("dl:"):
         download_callback(chat_id, user.get("id"), data)
     elif data == "catalog":
