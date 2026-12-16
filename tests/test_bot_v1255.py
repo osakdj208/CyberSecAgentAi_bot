@@ -217,7 +217,7 @@ class TestFixraceHandlers(unittest.TestCase):
                          "fixrace_await_domain")
 
     def test_version_pin(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.104")
+        self.assertEqual(bot.BOT_VERSION, "v12.105")
 
 
 if __name__ == "__main__":

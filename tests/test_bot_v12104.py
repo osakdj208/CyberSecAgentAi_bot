@@ -92,7 +92,7 @@ class CastleGlue(unittest.TestCase):
                 for b in row]
 
     def test_version_catalog_menu(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.104")
+        self.assertEqual(bot.BOT_VERSION, "v12.105")
         self.assertIn("(105) قلعة هاريس الرقمية", bot.CATALOG_NOTE)
         self.assertIn("castle_card", self._flat(bot.MAIN_KB))
         self.assertEqual(len(bot._CASTLE_TOOLS), 50)
@@ -126,24 +126,23 @@ class CastleGlue(unittest.TestCase):
         self.assertIn("أداة حساسة", self.sent[-1][1])
         self.assertNotIn(CHAT, bot.STATE)
 
-    def test_bio_code_registration(self):
+    def test_mine_button_registration_no_bio_code(self):
+        # v12.105 simplification: link/@name + «✅ هذا حسابي»
+        # registers instantly; no bio code is ever required.
         bot.castle_callback(CHAT, USER, "castle:reg:instagram")
         bot.castle_message_step(
             {"chat": {"id": CHAT}}, CHAT, USER,
-            bot.STATE[CHAT], "haris.test")
+            bot.STATE[CHAT], "@haris.test")
         state = bot.STATE[CHAT]
-        self.assertEqual(state["step"], "castle_bio_code")
-        code = state["code"]
-        identity = {"state": "found", "name": "Haris",
-                    "texts": [f"مدرب أمن {code}"],
-                    "profile": {"bio": f"مدرب أمن {code}"}}
-        with mock.patch.object(bot, "social_identity",
-                               return_value=identity):
-            bot.castle_callback(CHAT, USER, "castle:verify_bio")
+        self.assertEqual(state["step"], "castle_confirm_mine")
+        self.assertIn("هذا حسابي", self.sent[-1][1])
+        self.assertNotIn("رمز", self.sent[-1][1].split("هذا حسابي")[0][-40:])
+        bot.castle_callback(CHAT, USER, "castle:mine")
         accounts = bot.castle_accounts(USER)
         self.assertEqual(len(accounts), 1)
         self.assertEqual(accounts[0]["username"], "haris.test")
-        self.assertEqual(accounts[0]["proof_method"], "bio_code")
+        self.assertEqual(accounts[0]["proof_method"],
+                         "self_declared_link")
 
     def test_bio_code_unknown_declares_honestly(self):
         bot.STATE[CHAT] = {"step": "castle_bio_code",

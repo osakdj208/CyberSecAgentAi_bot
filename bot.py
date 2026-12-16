@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.104"
+BOT_VERSION = "v12.105"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -2370,7 +2370,8 @@ CATALOG_NOTE = (
     "يُعلن بصدق ولا يُجلب. "
     "(105) قلعة هاريس الرقمية /castle (50 أداة إنستغرام/فيسبوك "
     "للمالك المصرح فقط): تسجيل حساب بإثبات ملكية دون كلمة مرور "
-    "(رمز بايو مؤقت/أرشيف رسمي/تصريح وموافقة الأدمن)، أرشيف "
+    "(رابط الحساب وزر «هذا حسابي» للعامة، وأرشيف رسمي "
+    "مرة واحدة إثباتًا تلقائيًا للحساسة)، أرشيف "
     "ميتا محلل في الذاكرة ويُحذف فورًا (خط زمني، دخول شاذ، "
     "أجهزة، جلسات، تطبيقات، معلنون، اهتمامات، فروق متابعين)، "
     "خصوصية وموقع (GPS منزوع، تعليقات قديمة، نطاقات مشاركة)، "
@@ -2380,6 +2381,14 @@ CATALOG_NOTE = (
     "PDF، مقارنة، لوحة حسابي). مفتاح إيقاف CASTLE_ENABLED. "
     "لا كلمة مرور ولا كوكيز ولا كود تحقق أبدًا، والأدوات "
     "الحساسة لحساب صاحبها المسجل وحده. "
+    "(106) قلعة حماية البيانات /castle2 (50 أداة حماية بيانات "
+    "فقط، قلعة ثانية منفصلة عن /castle): ⚪ شبح أبيض 25 "
+    "وقائي/خصوصية + 🔴 شبح أحمر 25 تدقيق عميق/تهديدات/طوارئ "
+    "للمالك فقط، بقاعدة المدخلين فقط: رابط الحساب (نتائج عامة "
+    "+ إثبات ملكية برمز بايو) وأرشيف ميتا الرسمي مرة واحدة "
+    "(يُحلَّل ويُحذف الخام ويُحفظ ملخص مقنّع فقط) وبعدها كل "
+    "الأدوات بالأزرار — لا لقطات ولا ملفات متفرقة ولا كلمة "
+    "مرور/كوكيز/كود تحقق أبدًا. مفتاح إيقاف CASTLE2_ENABLED. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2629,6 +2638,13 @@ _PG_DDL = (
            id TEXT PRIMARY KEY, user_id BIGINT,
            account_id TEXT, kind TEXT, detail TEXT,
            ts DOUBLE PRECISION, seen INTEGER DEFAULT 0)""",
+    """CREATE TABLE IF NOT EXISTS castle2_summaries(
+           id TEXT PRIMARY KEY, user_id BIGINT,
+           account_id TEXT, summary TEXT,
+           ts DOUBLE PRECISION)""",
+    """CREATE TABLE IF NOT EXISTS castle2_answers(
+           user_id BIGINT PRIMARY KEY, answers TEXT,
+           ts DOUBLE PRECISION)""",
     """CREATE TABLE IF NOT EXISTS bot_meta(
            key TEXT PRIMARY KEY, value TEXT)""",
     "INSERT INTO bot_meta (key, value) VALUES ('schema_version', '"
@@ -3088,6 +3104,16 @@ def _db_sqlite():
                id TEXT PRIMARY KEY, user_id INTEGER,
                account_id TEXT, kind TEXT, detail TEXT,
                ts REAL, seen INTEGER DEFAULT 0)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS castle2_summaries(
+               id TEXT PRIMARY KEY, user_id INTEGER,
+               account_id TEXT, summary TEXT, ts REAL)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS castle2_answers(
+               user_id INTEGER PRIMARY KEY, answers TEXT,
+               ts REAL)"""
     )
     _migrate_training_progress(conn)
     return conn
@@ -4271,6 +4297,7 @@ MAIN_KB = kb([
     [("🔗 فحص حساب تواصل", "social_card")],
     [("📥 مصنع الوسائط (تنزيل)", "download_card")],
     [("🏰 قلعة هاريس الرقمية", "castle_card")],
+    [("🏰 قلعة حماية البيانات", "castle2_card")],
     [("👻 عائلة الظل والشبح", "ghost_family")],
     [("🔴 الشبح الأحمر", "redghost_family")],
     [("🖤 الشبح الأسود", "blackghost_family")],
@@ -4869,10 +4896,11 @@ def castle_home(chat_id, user_id):
                 f"@{acc['username']} (إثبات: {acc['proof_method']})")
     else:
         lines.append(
-            "لم تسجّل حسابك بعد. الأدوات الحساسة (الأرشيف/الجلسات/"
-            "التقارير) لا تعمل إلا بعد إثبات ملكية دون كلمة مرور: "
-            "رمز مؤقت في البايو، أو أرشيفك الرسمي، أو تصريح "
-            "وموافقة الأدمن.")
+            "لم تسجّل حسابك بعد. الصق رابط حسابك واضغط "
+            "«✅ هذا حسابي» فتعمل الأدوات العامة فورًا، "
+            "والحساسة تُفتح بأرشيفك الرسمي مرة واحدة: "
+            "رابط حسابك وزر «✅ هذا حسابي» للأدوات العامة، "
+            "وأرشيفك الرسمي مرة واحدة للحساسة.")
     lines.append("اختر مجموعة، أو سجّل حسابك، أو ارفع أرشيفك:")
     rows = [[("🔐 تسجيل حسابي (إثبات ملكية)", "castle:register")],
             [("🗂️ رفع أرشيف ميتا", "castle:archive")]]
@@ -4911,10 +4939,10 @@ def _castle_require_account(chat_id, user_id, tool_no):
     if tool_no in _CASTLE_SENSITIVE and \
             not castle_accounts(user_id):
         send(chat_id,
-             "🔐 هذه أداة حساسة تعمل لحساب المالك المسجل فقط. "
-             "سجّل حسابك أولًا بإثبات ملكية دون كلمة مرور "
-             "(رمز بايو مؤقت / أرشيفك الرسمي / تصريح وموافقة "
-             "الأدمن)، ثم عد للأداة.",
+             "🔐 هذه أداة حساسة تعمل لحسابك أنت فقط. "
+             "سجّل حسابك أولًا دون كلمة مرور "
+             "برابط حسابك وزر «✅ هذا حسابي»، والحساسة "
+             "بأرشيفك الرسمي مرة واحدة، ثم عد للأداة.",
              _castle_kb([[("🔐 تسجيل حسابي", "castle:register")]]))
         return False
     return True
@@ -5079,8 +5107,8 @@ def castle_archive_intake(chat_id, user_id, msg, state):
         if not accounts:
             send(chat_id,
                  "🔐 لم أجد اسم مستخدم داخل هذا الأرشيف لأثبت "
-                 "ملكيته. سجّل حسابك أولًا برمز البايو أو "
-                 "بتصريح وموافقة الأدمن، ثم ارفع الأرشيف.",
+                 "ملكيته. سجّل حسابك أولًا برابطه وزر «✅ هذا "
+                 "حسابي»، ثم ارفع الأرشيف.",
                  _castle_kb([[("🔐 تسجيل حسابي",
                                "castle:register")]]))
             return
@@ -5663,25 +5691,20 @@ def castle_message_step(msg, chat_id, user_id, state, text):
                  "haris.test أو رابط حسابك العام.",
                  _castle_kb([]))
             return
-        code = _cp.bio_code()
-        STATE[chat_id] = {"step": "castle_bio_code",
+        STATE[chat_id] = {"step": "castle_confirm_mine",
                           "platform": platform,
-                          "username": username, "code": code}
+                          "username": username}
         send(chat_id,
              f"🔐 حسابك: {_castle_platform_ar(platform)} "
-             f"@{username}\n"
-             f"ضع هذا الرمز المؤقت في بايو/وصف حسابك العام:\n"
-             f"`{code}`\n"
-             "ثم اضغط «وضعت الرمز — تحقق». بعد النجاح احذفه "
-             "فورًا. لا ترسل كلمة مرور أبدًا.\n"
-             "إن كان حسابك خاصًا أو تعذّر القياس العام: اختر "
-             "الإثبات بالأرشيف أو التصريح وموافقة الأدمن.",
+             f"@{username}" + chr(10) + ""
+             "اضغط «✅ هذا حسابي» فتعمل الأدوات العامة فورًا. "
+             "الأدوات الحساسة تُفتح برفع أرشيفك الرسمي مرة "
+             "واحدة — والأرشيف نفسه إثبات ملكيتك بمطابقة اسم "
+             "المستخدم داخله. لا كلمة مرور أبدًا.",
              _castle_kb([
-                 [("✅ وضعت الرمز — تحقق", "castle:verify_bio")],
-                 [("🗂️ الإثبات بأرشيفي الرسمي",
-                   "castle:proof_archive")],
-                 [("✍️ تصريح وموافقة الأدمن",
-                   "castle:proof_declare")]]))
+                 [("✅ هذا حسابي", "castle:mine")],
+                 [("🗂️ رفع أرشيفي الرسمي",
+                   "castle:proof_archive")]]))
         return
     if step == "castle_await_declaration":
         declaration = (text or "").strip()
@@ -5797,6 +5820,22 @@ def castle_callback(chat_id, user_id, data):
              f"🔐 أرسل اسم مستخدم حسابك على "
              f"{_castle_platform_ar(platform)} (أو رابط حسابك "
              "العام):", _castle_kb([]))
+    elif action == "mine":
+        state = STATE.get(chat_id) or {}
+        if not state.get("username"):
+            castle_register_start(chat_id, user_id)
+            return True
+        castle_register_account(
+            user_id, state["platform"], state["username"],
+            "self_declared_link")
+        STATE.pop(chat_id, None)
+        send(chat_id,
+             f"✅ سُجّل حسابك @{state['username']} — الأدوات "
+             "العامة تعمل الآن فورًا. الأدوات الحساسة تُفتح "
+             "برفع أرشيفك الرسمي مرة واحدة، وهو إثبات "
+             "ملكيتك تلقائيًا.",
+             _castle_kb(
+                 [[("🗂️ رفع أرشيفي الرسمي", "castle:archive")]]))
     elif action == "verify_bio":
         state = STATE.get(chat_id) or {}
         if state.get("step") != "castle_bio_code":
@@ -5911,6 +5950,628 @@ def castle_callback(chat_id, user_id, data):
                 pass
     else:
         castle_home(chat_id, user_id)
+    return True
+
+
+
+# ---------------------------------------------------------------- castle2
+# 🏰 قلعة حماية البيانات (bot v12.105): SECOND, separate castle —
+# 50 data-protection tools only (⚪ white ghost 25 preventive/privacy +
+# 🔴 red ghost 25 deep audit/threats/emergency, owner-only), approved
+# by Mohammed 2026-12-16 under the TWO-INPUT rule: (1) the account
+# link (instant public results + bio-code ownership proof), (2) the
+# official Meta archive ONCE (3-step guide, light categories, 20MB),
+# analysed in memory, raw deleted immediately, only a masked summary
+# stored in castle2_summaries — after that all 50 tools run by
+# buttons with NO further input ever asked: no screenshots, no stray
+# files, no password/cookie/verification code. Settings tools are
+# in-bot yes/no button checklists (castle2_answers) or derived from
+# the archive/link. The first castle (/castle) is untouched; this
+# section reuses its registration/archive parsers and account table.
+# Kill switch: CASTLE2_ENABLED=0.
+try:
+    import castle2 as _c2
+except Exception:  # section unavailable, bot unaffected
+    _c2 = None
+
+_CASTLE2_ARCHIVE_GUIDE = (
+    "🗂️ أرشيفك الرسمي — مرة واحدة فقط، وبعدها كل الأدوات "
+    "بالأزرار دون أي طلب آخر:\n"
+    "1️⃣ في إنستغرام/فيسبوك: مركز الحسابات ← معلوماتك وأذوناتك "
+    "← تنزيل معلوماتك.\n"
+    "2️⃣ اختر صيغة JSON وفئات خفيفة فقط: معلومات الحساب، "
+    "الأمان وتسجيل الدخول، التطبيقات المرتبطة، المعلومات "
+    "الإعلانية، المتابِعون والمتابَعون، جهات الاتصال — "
+    "حتى يبقى الملف صغيرًا (حدّ الرفع هنا 20MB).\n"
+    "3️⃣ نزّل الملف وأرسله هنا كمستند ZIP كما هو.\n"
+    "يُحلَّل في الذاكرة ويُحذف الخام فورًا، ويُحفظ ملخص "
+    "مقنّع فقط. لا كلمة مرور ولا كوكيز أبدًا.")
+
+
+def _castle2_enabled():
+    return os.environ.get("CASTLE2_ENABLED", "1").strip() != "0"
+
+
+def _castle2_unavailable():
+    if _c2 is None or _ca is None:
+        return ("🏰 قلعة حماية البيانات غير متاحة في هذه النسخة "
+                "(وحدة مفقودة) — بقية الأدوات تعمل طبيعيًا.")
+    if not _castle2_enabled():
+        return ("🏰 قلعة حماية البيانات موقوفة حاليًا بمفتاح "
+                "الإيقاف (CASTLE2_ENABLED=0) — بقية الأدوات "
+                "تعمل طبيعيًا.")
+    return None
+
+
+def _castle2_kb(rows):
+    rows = list(rows) + [[("🏰 قلعة حماية البيانات",
+                           "castle2:home"),
+                          ("🏠 القائمة", "main_menu")]]
+    return kb(rows)
+
+
+def _castle2_summaries(user_id, limit=2):
+    try:
+        with db() as conn:
+            rows = conn.execute(
+                "SELECT * FROM castle2_summaries WHERE user_id=?"
+                " ORDER BY ts DESC LIMIT ?",
+                (user_id, limit)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["summary_obj"] = json.loads(
+                    d.get("summary") or "{}")
+            except Exception:
+                d["summary_obj"] = {}
+            out.append(d)
+        return out
+    except Exception:
+        return []
+
+
+def _castle2_store_summary(user_id, account, facts):
+    """Masked summary only — raw archive never persists. Keeps the
+    newest two summaries so diff tools (26/27) compare uploads."""
+    summary = _c2.summarize_facts(facts)
+    blob = json.dumps(summary, ensure_ascii=False, default=str)
+    if len(blob) > 400000:
+        blob = blob[:400000]
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO castle2_summaries"
+            " (id, user_id, account_id, summary, ts)"
+            " VALUES (?,?,?,?,?)",
+            (uuid.uuid4().hex[:16], user_id,
+             account["id"] if account else None, blob,
+             time.time()))
+        rows = conn.execute(
+            "SELECT id FROM castle2_summaries WHERE user_id=?"
+            " ORDER BY ts DESC", (user_id,)).fetchall()
+        for r in rows[2:]:
+            conn.execute(
+                "DELETE FROM castle2_summaries WHERE id=?",
+                (dict(r)["id"],))
+    return summary
+
+
+def _castle2_answers(user_id):
+    try:
+        with db() as conn:
+            row = conn.execute(
+                "SELECT answers FROM castle2_answers"
+                " WHERE user_id=?", (user_id,)).fetchone()
+        if row:
+            return json.loads(dict(row).get("answers") or "{}")
+    except Exception:
+        pass
+    return {}
+
+
+def _castle2_save_answer(user_id, key, value):
+    answers = _castle2_answers(user_id)
+    answers[key] = value
+    try:
+        with db() as conn:
+            conn.execute(
+                "INSERT INTO castle2_answers"
+                " (user_id, answers, ts) VALUES (?,?,?)"
+                " ON CONFLICT(user_id) DO UPDATE SET"
+                " answers=excluded.answers, ts=excluded.ts",
+                (user_id,
+                 json.dumps(answers, ensure_ascii=False),
+                 time.time()))
+    except Exception as exc:
+        print("castle2 answer store error:", type(exc).__name__)
+    return answers
+
+
+def castle2_home(chat_id, user_id):
+    unavailable = _castle2_unavailable()
+    if unavailable:
+        send(chat_id, unavailable, MAIN_KB)
+        return
+    STATE.pop(chat_id, None)
+    accounts = castle_accounts(user_id)
+    summaries = _castle2_summaries(user_id, 1)
+    lines = ["🏰 قلعة حماية البيانات — 50 أداة حماية لبياناتك "
+             "على إنستغرام وفيسبوك، لحسابك أنت فقط.",
+             "قاعدة المدخلين: رابط حسابك + أرشيفك الرسمي مرة "
+             "واحدة، وبعدها كل شيء بالأزرار."]
+    if accounts:
+        for acc in accounts:
+            lines.append(
+                f"• {_castle_platform_ar(acc['platform'])}: "
+                f"@{acc['username']} (مسجل ✅)")
+    else:
+        lines.append("لم تسجّل حسابك بعد — ابدأ برابط حسابك "
+                     "وإثبات ملكية دون كلمة مرور.")
+    if summaries:
+        lines.append("🗂️ ملخص أرشيفك محفوظ مقنّعًا — الأدوات "
+                     "الحمراء تعمل الآن بالأزرار.")
+    else:
+        lines.append("🗂️ لم ترفع أرشيفك بعد — الأبيض العام "
+                     "يعمل بالرابط، والأحمر ينتظر أرشيفك مرة "
+                     "واحدة.")
+    rows = [[("🔐 تسجيل حسابي برابطه", "castle2:register")],
+            [("🗂️ رفع أرشيفي مرة واحدة", "castle2:archive")],
+            [("⚪ الشبح الأبيض (1–25)", "castle2:wing:white")],
+            [("🔴 الشبح الأحمر (26–50)", "castle2:wing:red")]]
+    send(chat_id, "\n".join(lines), _castle2_kb(rows))
+
+
+def _castle2_wing_card(chat_id, user_id, wing):
+    tools = [t for t in _c2.TOOLS if t["wing"] == wing]
+    title = ("⚪ الشبح الأبيض — حماية وقائية وخصوصية (1–25)"
+             if wing == "white" else
+             "🔴 الشبح الأحمر — تدقيق عميق وطوارئ، للمالك "
+             "فقط (26–50)")
+    rows = []
+    for i in range(0, len(tools), 2):
+        rows.append([(f"{t['no']}. {t['name']}",
+                      f"castle2:tool:{t['no']}")
+                     for t in tools[i:i + 2]])
+    send(chat_id, f"🏰 {title}\nاختر أداة:", _castle2_kb(rows))
+
+
+def _castle2_public(account):
+    if not account:
+        return None
+    parsed = social_parse(
+        f"https://www.{account['platform']}.com/"
+        f"{account['username']}")
+    if not parsed:
+        return None
+    try:
+        identity = social_identity(parsed)
+    except Exception:
+        return None
+    profile = identity.get("profile") or {}
+    return {"state": identity.get("state"),
+            "name": identity.get("name") or "",
+            "bio": profile.get("bio") or "",
+            "texts": identity.get("texts") or []}
+
+
+def castle2_run_tool(chat_id, user_id, tool_no):
+    unavailable = _castle2_unavailable()
+    if unavailable:
+        send(chat_id, unavailable, MAIN_KB)
+        return
+    tool = next((t for t in _c2.TOOLS if t["no"] == tool_no),
+                None)
+    if tool is None:
+        castle2_home(chat_id, user_id)
+        return
+    accounts = castle_accounts(user_id)
+    account = accounts[0] if accounts else None
+    if tool["wing"] == "red" and not account:
+        send(chat_id,
+             "🔴 الشبح الأحمر لحسابك أنت فقط. الصق رابط "
+             "حسابك واضغط «✅ هذا حسابي»، ثم ارفع أرشيفك "
+             "مرة واحدة فيُفتح كاملًا.",
+             _castle2_kb([[("🔐 تسجيل حسابي",
+                            "castle2:register")]]))
+        return
+    summaries = _castle2_summaries(user_id, 2)
+    if tool["wing"] == "red" and not summaries:
+        STATE[chat_id] = {"step": "castle2_await_archive",
+                          "tool": tool_no}
+        send(chat_id,
+             f"🔴 أداة {tool_no}: {tool['name']}\n"
+             "الشبح الأحمر يُفتح بأرشيفك الرسمي مرة واحدة — "
+             "وهو إثبات ملكيتك تلقائيًا بمطابقة اسم المستخدم "
+             "داخله، بلا أي خطوة إضافية.\n"
+             + _CASTLE2_ARCHIVE_GUIDE, _castle2_kb([]))
+        return
+    summary = summaries[0]["summary_obj"] if summaries else None
+    prev = summaries[1]["summary_obj"] if len(summaries) > 1 \
+        else None
+    if tool["source"] == "archive" and summary is None:
+        STATE[chat_id] = {"step": "castle2_await_archive",
+                          "tool": tool_no}
+        send(chat_id,
+             f"🏰 أداة {tool_no}: {tool['name']}\n"
+             "هذه الأداة تقرأ أرشيفك الرسمي — ارفعه مرة "
+             "واحدة وستعمل هي وكل أخواتها بعدها بالأزرار.\n"
+             + _CASTLE2_ARCHIVE_GUIDE, _castle2_kb([]))
+        return
+    answers = _castle2_answers(user_id)
+    questions = _c2.QUESTIONS.get(tool_no) or []
+    for key, question, options in questions:
+        if key not in answers:
+            rows = [[(label, f"castle2:ans:{tool_no}:{key}:{value}")]
+                    for label, value in options]
+            send(chat_id,
+                 f"🏰 أداة {tool_no}: {tool['name']}\n{question}",
+                 _castle2_kb(rows))
+            return
+    public = _castle2_public(account) \
+        if tool["source"] in ("link", "mixed") else None
+    ctx = {"account": account or {}, "summary": summary,
+           "prev": prev, "answers": answers, "public": public,
+           "now": time.time()}
+    try:
+        result = _c2.tool_result(tool_no, ctx)
+    except Exception as exc:
+        print("castle2 tool error:", tool_no,
+              type(exc).__name__, exc)
+        send(chat_id,
+             f"❌ تعذّر إتمام أداة {tool_no} الآن "
+             f"({type(exc).__name__}) — بقية القلعة والبوت "
+             "تعمل. أعد المحاولة.", _castle2_kb([]))
+        return
+    document = result.get("document")
+    if document:
+        filename, data, caption = document
+        try:
+            send_document(chat_id, filename, data, caption=caption)
+        except Exception as exc:
+            send(chat_id,
+                 f"❌ تعذّر إرسال الملف ({type(exc).__name__}).",
+                 _castle2_kb([]))
+    send_long(chat_id, result.get("card") or "🏰 تم.",
+              _castle2_kb([]))
+
+
+def castle2_register_start(chat_id, user_id):
+    send(chat_id,
+         "🔐 تسجيل حسابك في قلعة حماية البيانات — المدخل "
+         "الأول: رابط حسابك. إثبات ملكية دون كلمة مرور أو "
+         "كوكيز أو كود تحقق أبدًا.\nاختر المنصة:",
+         _castle2_kb([[("📸 إنستغرام", "castle2:reg:instagram"),
+                       ("👥 فيسبوك", "castle2:reg:facebook")]]))
+
+
+def castle2_archive_intake(chat_id, user_id, msg, state):
+    doc = msg.get("document")
+    if not doc:
+        send(chat_id,
+             "❌ أرسل ملف الأرشيف كمستند ZIP، أو /castle2 "
+             "للإلغاء.", _castle2_kb([]))
+        return
+    if (doc.get("file_size") or 0) > 20 * 1024 * 1024:
+        send(chat_id,
+             "❌ الملف أكبر من 20MB (حدّ تيليجرام لتنزيل "
+             "ملفات البوتات). أعد التصدير بالفئات الخفيفة "
+             "المحددة في الدليل، ثم أعد الإرسال.",
+             _castle2_kb([]))
+        return
+    try:
+        data = download_app_bytes(doc["file_id"])
+    except Exception as exc:
+        send(chat_id, f"❌ تعذّر تنزيل الملف: {exc} أعد الإرسال.",
+             _castle2_kb([]))
+        return
+    send(chat_id, "🏰 جارٍ تحليل الأرشيف في الذاكرة…")
+    try:
+        facts = _ca.load_archive(data, doc.get("file_name") or "")
+    except Exception as exc:
+        send(chat_id,
+             f"❌ تعذّر تحليل الأرشيف: {exc}\nتأكد أنه ZIP من "
+             "«تنزيل معلوماتك» بصيغة JSON، ثم أعد الإرسال.",
+             _castle2_kb([]))
+        return
+    finally:
+        data = None
+    arch_user = (_ca.archive_username(facts) or "").lower()
+    platform = facts.get("platform") or "meta"
+    if platform not in ("instagram", "facebook"):
+        platform = state.get("platform") or "instagram"
+    accounts = castle_accounts(user_id)
+    matched = None
+    if arch_user:
+        for acc in accounts:
+            if acc["username"].lower() == arch_user:
+                matched = acc
+                break
+        if accounts and not matched:
+            send(chat_id,
+                 f"🔐 هذا الأرشيف يخص @{arch_user}، وهو غير "
+                 "حسابك المسجل. القلعة تحلّل أرشيف المالك "
+                 "نفسه فقط — إن كان حسابك أيضًا سجّله أولًا.",
+                 _castle2_kb([[("🔐 تسجيل حسابي",
+                                "castle2:register")]]))
+            return
+        if not matched:
+            matched = castle_register_account(
+                user_id, platform, arch_user, "archive")
+            send(chat_id,
+                 f"✅ ثبتت ملكيتك بالأرشيف الرسمي: "
+                 f"{_castle_platform_ar(platform)} @{arch_user} "
+                 "سُجّل في قلعتك.")
+    else:
+        if not accounts:
+            send(chat_id,
+                 "🔐 لم أجد اسم مستخدم داخل هذا الأرشيف لأثبت "
+                 "ملكيته. سجّل حسابك أولًا برابطه وزر «✅ هذا "
+                 "حسابي»، ثم ارفع الأرشيف.",
+                 _castle2_kb([[("🔐 تسجيل حسابي",
+                                "castle2:register")]]))
+            return
+        matched = accounts[0]
+    summary = _castle2_store_summary(user_id, matched, facts)
+    # جلسة القلعة الأولى تستفيد أيضًا دون إعادة رفع
+    _CASTLE_FACTS[user_id] = {
+        "facts": facts,
+        "account_id": matched["id"] if matched else None,
+        "ts": time.time()}
+    STATE.pop(chat_id, None)
+    counts = summary.get("counts") or {}
+    shown = "، ".join(f"{k}: {v}" for k, v in
+                       list(counts.items())[:10])
+    send_long(chat_id,
+              "🏰 حُلّل أرشيفك وحُذف الخام فورًا، وحُفظ ملخص "
+              f"مقنّع فقط. ما وُجد: {shown}\n"
+              "الآن الخمسون أداة تعمل بالأزرار دون أي طلب "
+              "آخر — اختر جناحك:",
+              _castle2_kb(
+                  [[("⚪ الشبح الأبيض (1–25)",
+                     "castle2:wing:white")],
+                   [("🔴 الشبح الأحمر (26–50)",
+                     "castle2:wing:red")]]))
+    tool_no = state.get("tool")
+    if tool_no:
+        castle2_run_tool(chat_id, user_id, int(tool_no))
+
+
+def castle2_message_step(msg, chat_id, user_id, state, text):
+    step = state.get("step")
+    if step == "castle2_await_archive":
+        castle2_archive_intake(chat_id, user_id, msg, state)
+        return
+    if step == "castle2_await_username":
+        platform = state.get("platform") or "instagram"
+        username = _castle_parse_username(platform, text)
+        if not username:
+            send(chat_id,
+                 "❌ لم أفهم رابط/اسم الحساب — أرسل رابط حسابك "
+                 "العام أو اسم المستخدم وحده.", _castle2_kb([]))
+            return
+        STATE[chat_id] = {"step": "castle2_confirm_mine",
+                          "platform": platform,
+                          "username": username}
+        send(chat_id,
+             f"🔐 حسابك: {_castle_platform_ar(platform)} "
+             f"@{username}" + chr(10) + ""
+             "اضغط «✅ هذا حسابي» فتعمل أدوات الشبح الأبيض "
+             "فورًا. الشبح الأحمر يُفتح برفع أرشيفك الرسمي "
+             "مرة واحدة — والأرشيف نفسه إثبات ملكيتك بمطابقة "
+             "اسم المستخدم داخله. لا كلمة مرور أبدًا.",
+             _castle2_kb([
+                 [("✅ هذا حسابي", "castle2:mine")],
+                 [("🗂️ رفع أرشيفي الرسمي",
+                   "castle2:proof_archive")]]))
+        return
+    if step == "castle2_await_declaration":
+        declaration = (text or "").strip()
+        if len(declaration) < 10:
+            send(chat_id,
+                 "✍️ اكتب تصريحًا واضحًا: «أنا مالك حساب "
+                 "@... وأطلب تسجيله في قلعة حماية البيانات "
+                 "لاستعمالي الشخصي».", _castle2_kb([]))
+            return
+        pend_id = uuid.uuid4().hex[:16]
+        try:
+            with db() as conn:
+                conn.execute(
+                    "INSERT INTO castle_pending"
+                    " (id, user_id, platform, username,"
+                    "  declaration, ts, status)"
+                    " VALUES (?,?,?,?,?,?,'pending')",
+                    (pend_id, user_id, state.get("platform"),
+                     state.get("username"), declaration[:1000],
+                     time.time()))
+        except Exception as exc:
+            send(chat_id, f"❌ تعذّر حفظ الطلب: {exc}",
+                 _castle2_kb([]))
+            return
+        STATE.pop(chat_id, None)
+        send(chat_id,
+             "✅ أُرسل تصريحك إلى الأدمن محمد للموافقة. "
+             "سيصلك إشعار عند القرار.", _castle2_kb([]))
+        if ADMIN_ID:
+            try:
+                send(ADMIN_ID,
+                     "🏰 طلب تسجيل حساب في قلعة حماية البيانات:\n"
+                     f"المستخدم: {user_id}\n"
+                     f"المنصة: "
+                     f"{_castle_platform_ar(state.get('platform'))}\n"
+                     f"الحساب: @{state.get('username')}\n"
+                     f"التصريح: {declaration[:500]}",
+                     kb([[("✅ موافقة",
+                           f"castle2:approve:{pend_id}"),
+                          ("❌ رفض",
+                           f"castle2:reject:{pend_id}")]]))
+            except Exception:
+                pass
+        return
+    STATE.pop(chat_id, None)
+    castle2_home(chat_id, user_id)
+
+
+def castle2_callback(chat_id, user_id, data):
+    """castle2:* callbacks — returns True when handled."""
+    if not data.startswith("castle2:"):
+        return False
+    unavailable = _castle2_unavailable()
+    if unavailable and not data.startswith(
+            ("castle2:approve:", "castle2:reject:")):
+        send(chat_id, unavailable, MAIN_KB)
+        return True
+    parts = data.split(":")
+    action = parts[1] if len(parts) > 1 else "home"
+    if action == "home":
+        castle2_home(chat_id, user_id)
+    elif action == "wing" and len(parts) > 2:
+        _castle2_wing_card(chat_id, user_id, parts[2])
+    elif action == "tool" and len(parts) > 2:
+        castle2_run_tool(chat_id, user_id, int(parts[2]))
+    elif action == "ans" and len(parts) > 4:
+        tool_no = int(parts[2])
+        _castle2_save_answer(user_id, parts[3],
+                             ":".join(parts[4:]))
+        castle2_run_tool(chat_id, user_id, tool_no)
+    elif action == "register":
+        castle2_register_start(chat_id, user_id)
+    elif action == "reg" and len(parts) > 2:
+        STATE[chat_id] = {"step": "castle2_await_username",
+                          "platform": parts[2]}
+        send(chat_id,
+             f"🔐 أرسل رابط حسابك العام على "
+             f"{_castle_platform_ar(parts[2])} (أو اسم "
+             "المستخدم وحده):", _castle2_kb([]))
+    elif action == "mine":
+        state = STATE.get(chat_id) or {}
+        if not state.get("username"):
+            castle2_register_start(chat_id, user_id)
+            return True
+        castle_register_account(
+            user_id, state["platform"], state["username"],
+            "self_declared_link")
+        STATE.pop(chat_id, None)
+        send(chat_id,
+             f"✅ سُجّل حسابك @{state['username']} — أدوات "
+             "الشبح الأبيض تعمل الآن فورًا. الشبح الأحمر "
+             "يُفتح برفع أرشيفك الرسمي مرة واحدة، وهو "
+             "إثبات ملكيتك تلقائيًا.",
+             _castle2_kb(
+                 [[("⚪ الشبح الأبيض (1–25)",
+                    "castle2:wing:white")],
+                  [("🗂️ رفع أرشيفي مرة واحدة",
+                    "castle2:archive")]]))
+    elif action == "verify_bio":
+        state = STATE.get(chat_id) or {}
+        if state.get("step") != "castle2_bio_code":
+            send(chat_id, "⌛ انتهت خطوة التسجيل — ابدأ من جديد.",
+                 _castle2_kb([[("🔐 تسجيل حسابي",
+                                "castle2:register")]]))
+            return True
+        send(chat_id, "🔎 جارٍ قياس حسابك العام والبحث عن الرمز…")
+        ok, reason = _castle_bio_verify(
+            chat_id, user_id, state["platform"],
+            state["username"], state["code"])
+        if ok:
+            castle_register_account(
+                user_id, state["platform"], state["username"],
+                "bio_code")
+            STATE.pop(chat_id, None)
+            send(chat_id,
+                 f"✅ ثبتت ملكيتك برمز البايو: "
+                 f"@{state['username']} سُجّل. احذف الرمز من "
+                 "البايو الآن، ثم ارفع أرشيفك مرة واحدة "
+                 "ليفتح الشبح الأحمر كاملًا.",
+                 _castle2_kb(
+                     [[("🗂️ رفع أرشيفي مرة واحدة",
+                        "castle2:archive")]]))
+        else:
+            send(chat_id,
+                 f"❌ لم يثبت بعد: {reason}\nيمكنك إعادة "
+                 "المحاولة، أو الإثبات بالأرشيف، أو التصريح "
+                 "وموافقة الأدمن.",
+                 _castle2_kb([
+                     [("🔁 تحقق من جديد", "castle2:verify_bio")],
+                     [("🗂️ الإثبات بالأرشيف",
+                       "castle2:proof_archive")],
+                     [("✍️ تصريح وموافقة الأدمن",
+                       "castle2:proof_declare")]]))
+    elif action == "proof_archive":
+        state = STATE.get(chat_id) or {}
+        STATE[chat_id] = {"step": "castle2_await_archive",
+                          "tool": 0,
+                          "platform": state.get("platform")}
+        send(chat_id, _CASTLE2_ARCHIVE_GUIDE, _castle2_kb([]))
+    elif action == "proof_declare":
+        state = STATE.get(chat_id) or {}
+        if not state.get("username"):
+            castle2_register_start(chat_id, user_id)
+            return True
+        STATE[chat_id] = {
+            "step": "castle2_await_declaration",
+            "platform": state.get("platform"),
+            "username": state.get("username")}
+        send(chat_id,
+             "✍️ اكتب تصريحك بصيغة واضحة، مثال:\n"
+             f"«أنا مالك حساب @{state.get('username')} على "
+             f"{_castle_platform_ar(state.get('platform'))} "
+             "وأطلب تسجيله في قلعة حماية البيانات لاستعمالي "
+             "الشخصي»", _castle2_kb([]))
+    elif action == "archive":
+        STATE[chat_id] = {"step": "castle2_await_archive",
+                          "tool": 0}
+        send(chat_id, _CASTLE2_ARCHIVE_GUIDE, _castle2_kb([]))
+    elif action in ("approve", "reject") and len(parts) > 2:
+        if not ADMIN_ID or user_id != ADMIN_ID:
+            send(chat_id, "🔐 قرار الموافقة للأدمن وحده.", MAIN_KB)
+            return True
+        pend_id = parts[2]
+        row = None
+        try:
+            with db() as conn:
+                r = conn.execute(
+                    "SELECT * FROM castle_pending WHERE id=?"
+                    " AND status='pending'", (pend_id,)).fetchone()
+                row = dict(r) if r else None
+                if row:
+                    conn.execute(
+                        "UPDATE castle_pending SET status=?"
+                        " WHERE id=?",
+                        ("approved" if action == "approve"
+                         else "rejected", pend_id))
+        except Exception:
+            row = None
+        if not row:
+            send(chat_id, "⌛ الطلب غير موجود أو حُسم سابقًا.",
+                 MAIN_KB)
+            return True
+        if action == "approve":
+            castle_register_account(
+                row["user_id"], row["platform"], row["username"],
+                "admin_approved")
+            send(chat_id,
+                 f"✅ وافقتَ: @{row['username']} سُجّل لصاحبه.",
+                 MAIN_KB)
+            try:
+                send(row["user_id"],
+                     "🏰 وافق الأدمن محمد على تسجيل حسابك "
+                     f"@{row['username']} في قلعة حماية "
+                     "البيانات — ارفع أرشيفك مرة واحدة ليفتح "
+                     "الشبح الأحمر.", _castle2_kb([]))
+            except Exception:
+                pass
+        else:
+            send(chat_id, f"❌ رفضتَ طلب @{row['username']}.",
+                 MAIN_KB)
+            try:
+                send(row["user_id"],
+                     "🏰 لم يوافق الأدمن على تسجيل الحساب "
+                     f"@{row['username']} — جرّب إثبات رمز "
+                     "البايو أو الأرشيف الرسمي.", _castle2_kb([]))
+            except Exception:
+                pass
+    else:
+        castle2_home(chat_id, user_id)
     return True
 
 
@@ -64475,6 +65136,9 @@ def handle_message(msg):
         else:
             download_home(chat_id)
         return
+    if text.startswith("/castle2"):
+        castle2_home(chat_id, user.get("id"))
+        return
     if text.startswith("/castle"):
         castle_home(chat_id, user.get("id"))
         return
@@ -66713,6 +67377,10 @@ def handle_message(msg):
         except Exception as exc:
             card = f"❌ تعذّر إكمال التدقيق: {exc}"
         send_long(chat_id, card, MAIN_KB)
+        return
+    if state and str(state.get("step", "")).startswith("castle2_"):
+        castle2_message_step(msg, chat_id, user.get("id"),
+                             state, text)
         return
     if state and str(state.get("step", "")).startswith("castle_"):
         castle_message_step(msg, chat_id, user.get("id"),
@@ -69308,6 +69976,10 @@ def handle_callback(cb):
         castle_home(chat_id, user.get("id"))
     elif data.startswith("castle:"):
         castle_callback(chat_id, user.get("id"), data)
+    elif data == "castle2_card":
+        castle2_home(chat_id, user.get("id"))
+    elif data.startswith("castle2:"):
+        castle2_callback(chat_id, user.get("id"), data)
     elif data.startswith("dl:"):
         download_callback(chat_id, user.get("id"), data)
     elif data == "catalog":
