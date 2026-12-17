@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Tests for bot v12.110 — «🌐 مرصد الحساب العام» /observatory.
+"""Tests for bot v12.111 — «🌐 مرصد الحساب العام» /observatory.
 
 Separate 60-of-60 section beside the castles (50+50) and the
 investigator (10): menu button + command, kill switch, one
@@ -61,7 +61,7 @@ class ObservatoryWiring(unittest.TestCase):
                                   send_document))
 
     def test_version_catalog_menu_docker(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.110")
+        self.assertEqual(bot.BOT_VERSION, "v12.111")
         self.assertIn("(108) مرصد الحساب العام", bot.CATALOG_NOTE)
         self.assertIn("60 من 60", bot.CATALOG_NOTE)
         self.assertIn("OBSERVATORY_ENABLED", bot.CATALOG_NOTE)

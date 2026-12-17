@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.110"
+BOT_VERSION = "v12.111"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -2394,7 +2394,7 @@ CATALOG_NOTE = (
     "يشغّل خمسين تلك القلعة من المئة متتابعة، والرابط "
     "أو الملف في أي حالة يُقبل ولا يُرفض أبدًا. "
     "(107) محقق المخالفات /investigate (10 أدوات بالرابط "
-    "فقط لفحص حساب إنستغرام/فيسبوك مخالف، مطوّر v12.110 "
+    "فقط لفحص حساب إنستغرام/فيسبوك مخالف، مطوّر v12.111 "
     "بملف أدلة أقوى): كاشف انتحال عميق بمقارنة رابطين "
     "(المخالف ثم حساب صاحب القضية: تشابه اسم/عرض/بايو/"
     "صورة/كابشن ودرجة تطابق)، كاشف احتيال بروابط البايو، "
@@ -2403,7 +2403,9 @@ CATALOG_NOTE = (
     "قضية وجدول أدلة مرقم كل صف ببصمة SHA256 وختم عدن "
     "وروابط رسمية ونص إبلاغ، نص عربي/إنجليزي، روابط "
     "رسمية، ومتابع قضايا بحالات وعمر تحديث وتذكير إعادة "
-    "قياس بعد 7 أيام وزر إعادة قياس يقارن الدرجة. قائمة "
+    "قياس بعد 7 أيام وزر إعادة قياس يقارن الدرجة. كل فحص "
+    "برابط أو رابطين أو قائمة يسجّل قضيته مُجهَّزة فورًا في "
+    "المتابع، وإعادة فحص الحساب نفسه تحدّث قضيته لا تكررها. قائمة "
     "ثلاثة روابط فأكثر: كل حساب قضيته المسجلة وبلاغه "
     "الواحد الرسمي بيد صاحبه. كل بطاقة بسطر «📏 مقاس» "
     "ومصدرها. البوت لا يبلّغ آليًا ولا جماعيًا ولا يغلق "
@@ -7674,11 +7676,35 @@ def investigator_run_tool(chat_id, user_id, tool_no):
 
 
 def _inv_register_case(user_id, target, findings):
-    """One prepared case per violating account; returns id."""
+    """Register/update the one case for this account; return id.
+
+    Every investigator check (one link, two links, queue, manual
+    button) lands here, so card 10 always shows the case. A
+    re-check of the same account updates category/score/time on
+    the existing row instead of duplicating it; a status the
+    owner already advanced (submitted/review/...) is preserved.
+    """
     sev = (findings or {}).get("severity") or {}
-    case_id = uuid.uuid4().hex[:16]
     now = time.time()
     with db() as conn:
+        row = conn.execute(
+            "SELECT id FROM inv_cases WHERE user_id=?"
+            " AND platform=? AND target_url=?"
+            " ORDER BY created_ts DESC LIMIT 1",
+            (user_id, target["platform"],
+             target["url"])).fetchone()
+        if row:
+            case_id = row[0]
+            conn.execute(
+                "UPDATE inv_cases SET target_username=?,"
+                " category=?, score=?, updated_ts=?"
+                " WHERE id=? AND user_id=?",
+                (_inv.mask_username(target["username"]),
+                 sev.get("category") or "none",
+                 int(sev.get("score") or 0), now,
+                 case_id, user_id))
+            return case_id
+        case_id = uuid.uuid4().hex[:16]
         conn.execute(
             "INSERT INTO inv_cases"
             " (id, user_id, platform, target_username,"
@@ -7757,6 +7783,17 @@ def investigator_message_step(msg, chat_id, user_id, state, text):
         findings = _inv_analyze(
             user_id, target,
             reference_override=reference_override)
+        # v12.111: register/update the case immediately, before
+        # the ten cards run, so card 10 shows it (live defect:
+        # evidence bundle out, tracker said 0 cases).
+        try:
+            case_id = _inv_register_case(
+                user_id, target, findings)
+            case_line = (f"📁 قضية {case_id[:8]} مُجهَّزة "
+                         "ومسجلة في المتابع (الأداة 10)\n")
+        except Exception as exc:
+            case_line = (f"❌ تعذّر تسجيل القضية "
+                         f"({type(exc).__name__})\n")
         sev = findings["severity"]
         comp = findings.get("comparison") or {}
         send(chat_id,
@@ -7768,6 +7805,7 @@ def investigator_message_step(msg, chat_id, user_id, state, text):
                 f"{comp.get('match_score', 0)}/100 مع "
                 f"@{reference_override['username']}\n"
                 if reference_override else "")
+             + case_line
              + "⚔️ النتائج الكاملة للعشر أدوات متتابعة الآن، "
              "بلا أي سؤال:")
         # v12.107: one link -> all ten results sequentially

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Tests for bot v12.110 — stronger investigator evidence file.
+"""Tests for bot v12.111 — stronger investigator evidence file.
 
 PDF+CSV+JSON bundle with numbered hashed evidence rows and an
 Aden seal, two-link owner comparison, a multi-account queue
@@ -66,7 +66,7 @@ def _findings():
 
 class InvestigatorEvidence(unittest.TestCase):
     def test_version_catalog(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.110")
+        self.assertEqual(bot.BOT_VERSION, "v12.111")
         self.assertIn("(107) محقق المخالفات", bot.CATALOG_NOTE)
         self.assertIn("PDF+CSV+JSON", bot.CATALOG_NOTE)
         self.assertIn("ختم عدن", bot.CATALOG_NOTE)
@@ -102,7 +102,7 @@ class InvestigatorEvidence(unittest.TestCase):
         self.assertTrue(all(len(r["sha256"]) == 64
                             for r in rows))
         payload = json.loads(docs[2][1].decode("utf-8"))
-        self.assertEqual(payload["version"], "v12.110")
+        self.assertEqual(payload["version"], "v12.111")
         self.assertIn("عدن", payload["sealed_aden"])
         self.assertEqual(len(payload["evidence_rows"]),
                          len(rows))

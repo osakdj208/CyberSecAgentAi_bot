@@ -852,7 +852,7 @@ class HandlerTests(unittest.TestCase):
             bot.STATE[CHAT]["step"],
             "cert_await_registration")
         self.assertEqual(bot.BOT_VERSION,
-                         "v12.110")
+                         "v12.111")
         self.assertIn("(70) رادار شهادات "
                       "الأسطول", bot.CATALOG_NOTE)
         flat = [btn["callback_data"] for row in

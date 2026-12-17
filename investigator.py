@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""investigator — «🕵️ محقق المخالفات» (bot v12.110).
+"""investigator — «🕵️ محقق المخالفات» (bot v12.111).
 
 Ten link-only tools over a PUBLIC Instagram/Facebook account.
 Every card carries measured values (counts, names, links, grades
@@ -1551,7 +1551,7 @@ def evidence_json(findings, reference=None, when=None):
     findings = findings or {}
     sev = findings.get("severity") or severity(findings)
     payload = {
-        "tool": "investigator", "version": "v12.110",
+        "tool": "investigator", "version": "v12.111",
         "sealed_aden": when or aden_now_str(),
         "target": findings.get("target") or {},
         "reference": ({"username": reference.get("username"),
@@ -1601,7 +1601,7 @@ def _evidence_lines(findings, reference=None, when=None):
         username_analysis(target.get("username"))
     rows = evidence_rows(findings, reference, when)
     lines = [
-        "ملف أدلة — محقق المخالفات v12.110",
+        "ملف أدلة — محقق المخالفات v12.111",
         "== ملخص القضية ==",
         f"الحساب المرصود: @{target.get('username', '')} "
         f"({target.get('platform', '')})",
