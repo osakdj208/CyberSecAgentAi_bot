@@ -120,7 +120,7 @@ class StorageStateGuard(unittest.TestCase):
 
 class VersionTests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.109")
+        self.assertEqual(bot.BOT_VERSION, "v12.110")
 
 
 class QueueSplitBrainRegressionTests(StorageStateGuard):

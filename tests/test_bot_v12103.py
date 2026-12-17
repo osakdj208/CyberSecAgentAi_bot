@@ -416,7 +416,7 @@ class TestBotGlue(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_version_catalog_and_menu(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.109")
+        self.assertEqual(bot.BOT_VERSION, "v12.110")
         self.assertIn("(104) مصنع الوسائط", bot.CATALOG_NOTE)
         flat = [b["callback_data"]
                 for row in bot.MAIN_KB["inline_keyboard"] for b in row]

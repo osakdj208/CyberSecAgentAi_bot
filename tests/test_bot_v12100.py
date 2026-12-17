@@ -784,7 +784,7 @@ class TestGhostFamilyHandlers(unittest.TestCase):
 class TestGhostFamilyHonesty(unittest.TestCase):
 
     def test_version(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.109")
+        self.assertEqual(bot.BOT_VERSION, "v12.110")
 
     def test_catalog_item_101(self):
         self.assertIn("(101) عائلة ظلّ وشبح الحسابات",

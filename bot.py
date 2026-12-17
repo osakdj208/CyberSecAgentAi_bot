@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.109"
+BOT_VERSION = "v12.110"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -2394,17 +2394,22 @@ CATALOG_NOTE = (
     "يشغّل خمسين تلك القلعة من المئة متتابعة، والرابط "
     "أو الملف في أي حالة يُقبل ولا يُرفض أبدًا. "
     "(107) محقق المخالفات /investigate (10 أدوات بالرابط "
-    "فقط لفحص حساب إنستغرام/فيسبوك مخالف): كاشف انتحال "
-    "عميق بمقارنة حساب الطالب، كاشف احتيال بروابط البايو "
-    "وسمعة نطاقاتها بفحص الروابط، كاشف سبام/وهمي، كاشف "
-    "محتوى مسروق، كاشف تحرش/تهديد، درجة خطورة /100 "
-    "بجدول معلن وتصنيف بلغة سياسات ميتا، ملف أدلة PDF "
-    "ببصمة SHA256، نص إبلاغ عربي/إنجليزي جاهز، روابط "
-    "إبلاغ رسمية وخطواتها، ومتابع قضايا بحالات وتذكير "
-    "واعتراض جاهز. البوت لا يبلّغ آليًا ولا يغلق حسابات؛ "
-    "الطالب يرسل البلاغ الرسمي بنفسه، ولا نص بلاغ عند "
-    "غياب إشارات مقاسة. مفتاح إيقاف "
-    "INVESTIGATOR_ENABLED. "
+    "فقط لفحص حساب إنستغرام/فيسبوك مخالف، مطوّر v12.110 "
+    "بملف أدلة أقوى): كاشف انتحال عميق بمقارنة رابطين "
+    "(المخالف ثم حساب صاحب القضية: تشابه اسم/عرض/بايو/"
+    "صورة/كابشن ودرجة تطابق)، كاشف احتيال بروابط البايو، "
+    "سبام/وهمي، محتوى مسروق، تحرش/تهديد، درجة خطورة "
+    "/100 بجدول بنود معلن، حزمة أدلة PDF+CSV+JSON بملخص "
+    "قضية وجدول أدلة مرقم كل صف ببصمة SHA256 وختم عدن "
+    "وروابط رسمية ونص إبلاغ، نص عربي/إنجليزي، روابط "
+    "رسمية، ومتابع قضايا بحالات وعمر تحديث وتذكير إعادة "
+    "قياس بعد 7 أيام وزر إعادة قياس يقارن الدرجة. قائمة "
+    "ثلاثة روابط فأكثر: كل حساب قضيته المسجلة وبلاغه "
+    "الواحد الرسمي بيد صاحبه. كل بطاقة بسطر «📏 مقاس» "
+    "ومصدرها. البوت لا يبلّغ آليًا ولا جماعيًا ولا يغلق "
+    "حسابات؛ صاحب الحساب يرسل البلاغ الرسمي بنفسه مرة "
+    "واحدة، ولا نص بلاغ عند غياب إشارات مقاسة. مفتاح "
+    "إيقاف INVESTIGATOR_ENABLED. "
     "(108) مرصد الحساب العام /observatory — 60 من 60 (قسم جديد "
     "مستقل بجانب القلعتين 50+50 ومحقق المخالفات 10): رابط صفحة "
     "أو @name مرة واحدة لأي منصة يعرفها محرك /social، ملخص "
@@ -7535,8 +7540,12 @@ def investigator_home(chat_id, user_id):
     lines = ["🕵️ محقق المخالفات — عشر أدوات بالرابط فقط لفحص "
              "حساب إنستغرام/فيسبوك تظنه مخالفًا: انتحال، "
              "احتيال، سبام، محتوى مسروق، تحرش، درجة خطورة "
-             "وتصنيف بسياسات ميتا، ملف أدلة PDF، نص إبلاغ "
-             "جاهز، روابط رسمية، ومتابع قضايا.",
+             "وتصنيف بسياسات ميتا، حزمة أدلة PDF+CSV+JSON "
+             "بجدول مرقم وبصمات وختم عدن، نص إبلاغ جاهز، "
+             "روابط رسمية، ومتابع قضايا بإعادة قياس.\n"
+             "رابط واحد = العشر كاملة · رابطان = المخالف ثم "
+             "حسابك لمقارنة التطابق · ثلاثة روابط فأكثر = "
+             "قائمة مخالفين، كلٌّ قضيته وبلاغه الواحد بيدك.",
              "حدّ صادق: البوت لا يبلّغ آليًا ولا يغلق حسابات "
              "ولا يطلب كلمة مرور/كوكيز/كود أبدًا — أنت ترسل "
              "البلاغ الرسمي بنفسك من حسابك مرة واحدة وبأدلة "
@@ -7559,14 +7568,15 @@ def investigator_home(chat_id, user_id):
 def _inv_public(platform, username):
     return _measured_public(platform, username)
 
-def _inv_analyze(user_id, target):
+def _inv_analyze(user_id, target, reference_override=None):
     public = _inv_public(target["platform"], target["username"])
     accounts = castle_accounts(user_id)
-    reference = None
-    for acc in accounts:
-        if acc["platform"] == target["platform"]:
-            reference = acc
-            break
+    reference = reference_override
+    if reference is None:
+        for acc in accounts:
+            if acc["platform"] == target["platform"]:
+                reference = acc
+                break
     if reference is None and accounts:
         reference = accounts[0]
     reference_public = None
@@ -7625,8 +7635,8 @@ def investigator_run_tool(chat_id, user_id, tool_no):
     ctx = {"findings": sess.get("findings") or {},
            "reference": sess.get("reference"),
            "cases": _inv_cases(user_id),
-           "when": time.strftime("%Y-%m-%d %H:%M UTC",
-                                 time.gmtime())}
+           "when": _inv.aden_now_str(),
+           "now_ts": time.time()}
     try:
         result = _inv.tool_card(tool_no, ctx)
     except Exception as exc:
@@ -7637,15 +7647,17 @@ def investigator_run_tool(chat_id, user_id, tool_no):
              f"({type(exc).__name__}) — بقية البوت يعمل. "
              "أعد المحاولة.", _inv_kb([]))
         return
-    document = result.get("document")
-    if document:
-        filename, data, caption = document
+    documents = result.get("documents") or (
+        [result["document"]] if result.get("document")
+        else [])
+    for filename, data, caption in documents:
         try:
             send_document(chat_id, filename, data,
                           caption=caption)
         except Exception as exc:
             send(chat_id,
-                 f"❌ تعذّر إرسال الملف ({type(exc).__name__}).",
+                 f"❌ تعذّر إرسال الملف {filename} "
+                 f"({type(exc).__name__}).",
                  _inv_kb([]))
     rows = []
     if sess.get("findings") and tool_no != 10:
@@ -7654,15 +7666,38 @@ def investigator_run_tool(chat_id, user_id, tool_no):
         for case in ctx["cases"][:5]:
             rows.append([(
                 f"قضية {case['id'][:8]} — تحديث الحالة",
-                f"inv:case:{case['id']}")])
+                f"inv:case:{case['id']}"),
+                ("🔁 إعادة قياس",
+                 f"inv:remeasure:{case['id']}")])
     send_long(chat_id, result.get("card") or "🕵️ تم.",
               _inv_kb(rows))
+
+
+def _inv_register_case(user_id, target, findings):
+    """One prepared case per violating account; returns id."""
+    sev = (findings or {}).get("severity") or {}
+    case_id = uuid.uuid4().hex[:16]
+    now = time.time()
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO inv_cases"
+            " (id, user_id, platform, target_username,"
+            "  target_url, category, score, status,"
+            "  created_ts, updated_ts)"
+            " VALUES (?,?,?,?,?,?,?,'prepared',?,?)",
+            (case_id, user_id, target["platform"],
+             _inv.mask_username(target["username"]),
+             target["url"], sev.get("category") or "none",
+             int(sev.get("score") or 0), now, now))
+    return case_id
 
 
 def investigator_message_step(msg, chat_id, user_id, state, text):
     step = state.get("step")
     if step == "inv_await_target":
-        target = _inv.parse_target(
+        _targets = _inv.parse_targets(
+            text, platform_hint=state.get("platform"))
+        target = _targets[0] if _targets else _inv.parse_target(
             text, platform_hint=state.get("platform"))
         if not target:
             if (text or "").strip().lstrip("@").replace(
@@ -7684,16 +7719,56 @@ def investigator_message_step(msg, chat_id, user_id, state, text):
                  "/investigate للإلغاء.", _inv_kb([]))
             return
         STATE.pop(chat_id, None)
+        targets = _targets
+        if len(targets) >= 3:
+            # Queue: each violating account gets its own
+            # measured summary, evidence bundle and case.
+            send(chat_id,
+                 f"🕵️ قائمة مخالفين: {len(targets)} حسابات — "
+                 "كلٌّ يُقاس وحده وتُسجَّل قضيته، وبلاغه "
+                 "الرسمي الواحد بيدك. لا بلاغ آلي ولا جماعي:")
+            for item in targets:
+                send(chat_id,
+                     f"🕵️ جارٍ قياس @{item['username']}…")
+                item_findings = _inv_analyze(user_id, item)
+                try:
+                    case_id = _inv_register_case(
+                        user_id, item, item_findings)
+                    case_line = f"قضية {case_id[:8]} مُجهَّزة"
+                except Exception as exc:
+                    case_line = (f"تعذّر تسجيل القضية "
+                                 f"({type(exc).__name__})")
+                sev = item_findings["severity"]
+                send(chat_id,
+                     f"📏 مقاس: @{item['username']} درجة "
+                     f"{sev['score']}/100 · إشارات "
+                     f"{sev.get('signals_total', 0)} · "
+                     f"{case_line}\n{sev['grade']}")
+                investigator_run_tool(chat_id, user_id, 7)
+                investigator_run_tool(chat_id, user_id, 8)
+            investigator_run_tool(chat_id, user_id, 10)
+            return
+        reference_override = targets[1] if len(targets) == 2 \
+            else None
         send(chat_id, "🕵️ جارٍ قياس الحساب العام وفحص "
-                      "المخالفات…")
-        findings = _inv_analyze(user_id, target)
+                      "المخالفات…"
+             + (" ومقارنته بحسابك من الرابط الثاني…"
+                if reference_override else ""))
+        findings = _inv_analyze(
+            user_id, target,
+            reference_override=reference_override)
         sev = findings["severity"]
+        comp = findings.get("comparison") or {}
         send(chat_id,
              f"🕵️ اكتمل فحص @{target['username']} "
              f"({_castle_platform_ar(target['platform'])}): "
              f"درجة خطورة المخالفة {sev['score']}/100 — "
              f"{sev['grade']}\n"
-             "⚔️ النتائج الكاملة للعشر أدوات متتابعة الآن، "
+             + (f"📏 مقاس مقارنة الرابطين: درجة التطابق "
+                f"{comp.get('match_score', 0)}/100 مع "
+                f"@{reference_override['username']}\n"
+                if reference_override else "")
+             + "⚔️ النتائج الكاملة للعشر أدوات متتابعة الآن، "
              "بلا أي سؤال:")
         # v12.107: one link -> all ten results sequentially
         for tool_no in range(1, 11):
@@ -7747,21 +7822,9 @@ def investigator_callback(chat_id, user_id, data):
                               [[("🔎 افحص حسابًا", "inv:check")]]))
             return True
         sev = findings.get("severity") or {}
-        case_id = uuid.uuid4().hex[:16]
-        now = time.time()
         try:
-            with db() as conn:
-                conn.execute(
-                    "INSERT INTO inv_cases"
-                    " (id, user_id, platform, target_username,"
-                    "  target_url, category, score, status,"
-                    "  created_ts, updated_ts)"
-                    " VALUES (?,?,?,?,?,?,?,'prepared',?,?)",
-                    (case_id, user_id, target["platform"],
-                     _inv.mask_username(target["username"]),
-                     target["url"],
-                     sev.get("category") or "none",
-                     int(sev.get("score") or 0), now, now))
+            case_id = _inv_register_case(
+                user_id, target, findings)
         except Exception as exc:
             send(chat_id, f"❌ تعذّر تسجيل القضية: {exc}",
                  _inv_kb([]))
@@ -7788,6 +7851,40 @@ def investigator_callback(chat_id, user_id, data):
              f"📁 قضية {case_id[:8]} — "
              f"{case['target_username']} — اختر حالتها "
              "الجديدة:", _inv_kb(rows))
+    elif action == "remeasure" and len(parts) > 2:
+        case_id = parts[2]
+        case = next((c for c in _inv_cases(user_id, 50)
+                     if c["id"] == case_id), None)
+        target = _inv.parse_target(case["target_url"]) \
+            if case else None
+        if not case or not target:
+            send(chat_id, "⌛ القضية غير موجودة.",
+                 _inv_kb([[("📁 قضاياي", "inv:tool:10")]]))
+            return True
+        old_score = int(case.get("score") or 0)
+        send(chat_id, "🔁 جارٍ إعادة قياس الحساب العام…")
+        findings = _inv_analyze(user_id, target)
+        sev = findings["severity"]
+        try:
+            with db() as conn:
+                conn.execute(
+                    "UPDATE inv_cases SET category=?, score=?,"
+                    " updated_ts=? WHERE id=? AND user_id=?",
+                    (sev.get("category") or "none",
+                     int(sev.get("score") or 0), time.time(),
+                     case_id, user_id))
+        except Exception:
+            pass
+        send(chat_id,
+             f"🔁 إعادة قياس قضية {case_id[:8]}: الدرجة "
+             f"{old_score}/100 ← {sev['score']}/100 "
+             f"(الفرق {sev['score'] - old_score:+d}) · "
+             f"إشارات {sev.get('signals_total', 0)}\n"
+             f"{sev['grade']}\n"
+             "الحالة لم تتغير — حدّثها بعد بلاغك الرسمي "
+             "الواحد أو رد المنصة.")
+        investigator_run_tool(chat_id, user_id, 7)
+        investigator_run_tool(chat_id, user_id, 10)
     elif action == "status" and len(parts) > 3:
         case_id, status = parts[2], parts[3]
         if status not in dict(_inv.CASE_STATUSES):

@@ -569,7 +569,7 @@ class TestSocialHandlers(unittest.TestCase):
                          "social_await_url")
 
     def test_version_pin(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.109")
+        self.assertEqual(bot.BOT_VERSION, "v12.110")
 
 
 if __name__ == "__main__":

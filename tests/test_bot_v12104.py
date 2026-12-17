@@ -92,7 +92,7 @@ class CastleGlue(unittest.TestCase):
                 for b in row]
 
     def test_version_catalog_menu(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.109")
+        self.assertEqual(bot.BOT_VERSION, "v12.110")
         self.assertIn("(105) القلعة الأولى", bot.CATALOG_NOTE)
         self.assertIn("castle_card", self._flat(bot.MAIN_KB))
         self.assertEqual(len(bot._CASTLE_TOOLS), 50)

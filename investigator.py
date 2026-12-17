@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""investigator — «🕵️ محقق المخالفات» (bot v12.108).
+"""investigator — «🕵️ محقق المخالفات» (bot v12.110).
 
 Ten link-only tools over a PUBLIC Instagram/Facebook account.
 Every card carries measured values (counts, names, links, grades
@@ -32,6 +32,7 @@ Fixed honesty rules, declared on every card:
   * Exposed e-mails/phones are masked before they can reach a
     card, a report text, or the evidence PDF.
 """
+import csv
 import difflib
 import hashlib
 import io
@@ -41,7 +42,7 @@ import os
 import re
 import unicodedata
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
 __all__ = [
@@ -49,7 +50,9 @@ __all__ = [
     "extract_links", "analyze", "severity", "report_texts",
     "appeal_text", "official_routes", "evidence_fingerprint",
     "evidence_pdf", "tool_card", "mask_username",
-    "username_analysis",
+    "username_analysis", "parse_targets", "aden_now_str",
+    "compare_accounts", "evidence_rows", "evidence_csv",
+    "evidence_json", "evidence_bundle", "case_reminder",
 ]
 
 TOOLS = [
@@ -59,7 +62,7 @@ TOOLS = [
     {"no": 4, "name": "كاشف المحتوى المسروق"},
     {"no": 5, "name": "كاشف التحرش والتهديد"},
     {"no": 6, "name": "درجة خطورة المخالفة /100 وتصنيفها"},
-    {"no": 7, "name": "ملف أدلة PDF ببصمة SHA256"},
+    {"no": 7, "name": "حزمة أدلة PDF+CSV+JSON ببصمات SHA256"},
     {"no": 8, "name": "نص إبلاغ عربي/إنجليزي جاهز"},
     {"no": 9, "name": "روابط الإبلاغ الرسمية وخطواتها"},
     {"no": 10, "name": "متابع قضايا الإبلاغ"},
@@ -252,6 +255,146 @@ def parse_target(text, platform_hint=None):
         return {"platform": platform_hint, "username": cand,
                 "url": f"https://www.{platform_hint}.com/{cand}"}
     return None
+
+
+
+def aden_now_str(now=None):
+    """Aden (UTC+3) timestamp string for evidence sealing."""
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    aden = now.astimezone(timezone(timedelta(hours=3)))
+    return aden.strftime("%Y-%m-%d %H:%M") + " بتوقيت عدن (UTC+3)"
+
+
+def parse_targets(text, platform_hint=None, limit=5):
+    """All IG/FB links (or @names with hint) in one message.
+
+    Order preserved, duplicates dropped, capped at ``limit`` so a
+    queue stays one case per account, never a flood.
+    """
+    raw = _s(text)
+    found, seen = [], set()
+    tokens = re.findall(
+        r"https?://[^\s<>\"')\]]+|(?:www\.)?"
+        r"(?:instagram|facebook|fb)\.com/[^\s<>\"')\]]+|"
+        r"@[A-Za-z0-9._-]{1,64}", raw)
+    if not tokens and raw.strip():
+        tokens = [raw.strip()]
+    for tok in tokens:
+        target = parse_target(tok.rstrip(".,;:!?"),
+                              platform_hint=platform_hint)
+        if not target:
+            continue
+        key = (target["platform"], target["username"])
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(target)
+        if len(found) >= max(1, int(limit or 5)):
+            break
+    return found
+
+
+def compare_accounts(findings, reference=None,
+                     reference_public=None):
+    """Measured violating-vs-owner comparison (two-link mode).
+
+    Every value is a similarity percentage, a count, or a 0/1
+    match computed from the injected public measurement; absent
+    fields measure as explicit zeros with the block declared.
+    """
+    findings = findings or {}
+    ev = findings.get("evidence") or {}
+    reference = reference or {}
+    reference_public = reference_public or {}
+    target = findings.get("target") or {}
+    ref_user = _s(reference.get("username"))
+    ref_profile = _profile_fields(reference_public)
+    ref_name = _s(reference_public.get("name"))
+    ref_bio = _s(reference_public.get("bio")) or ref_profile["bio"]
+    name = _s(ev.get("name"))
+    bio = _s(ev.get("bio"))
+    ref_avatar = _avatar_fields(reference_public)
+    avatar = ev.get("avatar") or {}
+    photo_match = 1 if avatar.get("hash") and \
+        ref_avatar["hash"] and \
+        avatar["hash"] == ref_avatar["hash"] else 0
+    ref_captions = [_s(c) for c in
+                    reference_public.get("captions") or []]
+    mine = [c for c in (findings.get("_captions") or [])
+            if len(_s(c).strip()) >= 20]
+    best_caption = 0
+    for a in mine:
+        for b in ref_captions:
+            if len(b.strip()) >= 20:
+                best_caption = max(
+                    best_caption,
+                    round(100 * _similarity(a, b)))
+    counts = dict((ev.get("profile") or {}).get("counts") or [])
+    ref_counts = dict(ref_profile["counts"])
+    rows = [
+        ("تشابه اسم المستخدم",
+         round(100 * _similarity(target.get("username"),
+                                 ref_user)) if ref_user else 0,
+         "%"),
+        ("تشابه اسم العرض",
+         round(100 * _similarity(name, ref_name))
+         if name and ref_name else 0, "%"),
+        ("تشابه البايو",
+         round(100 * _similarity(bio, ref_bio))
+         if bio and ref_bio else 0, "%"),
+        ("تطابق بصمة صورة البروفايل", photo_match, "/1"),
+        ("أعلى تشابه كابشن", best_caption, "%"),
+    ]
+    lines = [f"• {label}: {value}{unit}"
+             for label, value, unit in rows]
+    for label in sorted(set(counts) | set(ref_counts)):
+        lines.append(
+            f"• عدّاد «{label}»: المخالف "
+            f"{counts.get(label, 0)} · حسابك "
+            f"{ref_counts.get(label, 0)}")
+    score = min(100, round(
+        rows[0][1] * 0.35 + rows[1][1] * 0.2 +
+        rows[2][1] * 0.2 + photo_match * 15 +
+        best_caption * 0.1))
+    return {"reference_username": ref_user,
+            "reference_platform": _s(reference.get("platform")),
+            "rows": [{"label": a, "value": b, "unit": c}
+                     for a, b, c in rows],
+            "lines": lines, "match_score": score,
+            "photo_match": photo_match}
+
+
+def case_reminder(case, now_ts=None):
+    """Re-measure reminder from a case's real timestamps."""
+    case = case or {}
+    now_ts = float(now_ts or datetime.now(timezone.utc)
+                   .timestamp())
+    updated = float(case.get("updated_ts")
+                    or case.get("created_ts") or now_ts)
+    age_days = max(0, int((now_ts - updated) // 86400))
+    status = _s(case.get("status"))
+    due = status in ("submitted", "under_review") and \
+        age_days >= 7
+    if due:
+        text = (f"⏰ إعادة قياس مستحقة: مرّ {age_days} يومًا "
+                "على آخر تحديث بلا حسم — أعد قياس الحساب "
+                "وقارن الدرجة، ثم حدّث الحالة أو اعترض "
+                "بالأدلة نفسها.")
+    elif status == "prepared":
+        text = (f"📝 القضية مُجهَّزة منذ {age_days} يومًا — "
+                "البلاغ الرسمي الواحد بيدك من الأداة 9، "
+                "ثم حدّث الحالة هنا.")
+    elif status in ("submitted", "under_review"):
+        text = (f"⏳ بانتظار المنصة منذ {age_days} يومًا — "
+                "إعادة القياس بعد 7 أيام من آخر تحديث.")
+    elif status == "rejected":
+        text = "↩️ مرفوضة — نص الاعتراض الجاهز أسفل القضية."
+    else:
+        text = f"آخر تحديث منذ {age_days} يومًا."
+    return {"age_days": age_days, "remeasure_due": bool(due),
+            "text": text}
 
 
 def extract_links(texts):
@@ -1074,6 +1217,10 @@ def analyze(target, public=None, reference=None,
                       "spam": spam, "copyright": stolen,
                       "harassment": harass},
     }
+    findings["_captions"] = captions
+    findings["comparison"] = compare_accounts(
+        findings, reference=reference,
+        reference_public=reference_public) if ref_user else None
     findings["severity"] = severity(findings)
     findings["fingerprint"] = evidence_fingerprint(findings)
     return findings
@@ -1329,56 +1476,204 @@ def evidence_fingerprint(findings, when=None):
     return hashlib.sha256(raw).hexdigest()
 
 
+
+def evidence_rows(findings, reference=None, when=None):
+    """Numbered measured-evidence table; each row self-hashed."""
+    findings = findings or {}
+    target = findings.get("target") or {}
+    sev = findings.get("severity") or severity(findings)
+    rows = []
+
+    def add(category, item, measured, source):
+        raw = json.dumps(
+            {"category": category, "item": item,
+             "measured": measured, "source": source,
+             "target": target.get("url", "")},
+            ensure_ascii=False, sort_keys=True).encode("utf-8")
+        rows.append({
+            "id": len(rows) + 1, "category": category,
+            "item": item, "measured": _s(measured),
+            "source": _s(source),
+            "sha256": hashlib.sha256(raw).hexdigest()})
+
+    add("case", "الحساب المرصود",
+        f"@{target.get('username', '')} "
+        f"({target.get('platform', '')}) {target.get('url', '')}",
+        "رابط أرسله صاحب القضية")
+    add("case", "درجة خطورة المخالفة",
+        f"{sev['score']}/100 — {sev['grade']}",
+        "جدول بنود معلن في الأداة 6")
+    add("case", "التصنيف الأقوى",
+        CATEGORIES[sev["category"]]["ar"],
+        "أعلى مساهمة كاشف مقاسة")
+    add("case", "ختم الرصد", when or aden_now_str(),
+        "توقيت عدن UTC+3")
+    for line in _metrics_summary(findings):
+        add("metrics", "عدد مقاس", line,
+            findings.get("source") or "قياس عام مُدخل")
+    for key, det in (findings.get("detectors") or {}).items():
+        add(key, f"درجة {CATEGORIES[key]['ar']}",
+            f"{det.get('score', 0)}/100 · إشارات "
+            f"{len(det.get('signals') or [])}",
+            "كاشف المحقق من القياس العام")
+        for sig in det.get("signals") or []:
+            add(key, "إشارة مرصودة", sig,
+                "نص/رابط عام مقاس")
+    comp = findings.get("comparison")
+    if comp:
+        add("comparison", "درجة تطابق المخالف مع حسابك",
+            f"{comp['match_score']}/100",
+            "مقارنة رابطين: اسم/عرض/بايو/صورة/كابشن")
+        for line in comp["lines"]:
+            add("comparison", "بند مقارنة", line.lstrip("• "),
+                "قياس عام للرابطين")
+    routes = official_routes(target.get("platform"),
+                             sev["category"])
+    for route in routes["routes"]:
+        add("official", route["label"], route["url"],
+            "رابط رسمي للمنصة")
+    return rows
+
+
+def evidence_csv(findings, reference=None, when=None):
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["id", "category", "item", "measured",
+                     "source", "sha256"])
+    for row in evidence_rows(findings, reference, when):
+        writer.writerow([row["id"], row["category"],
+                         row["item"], row["measured"],
+                         row["source"], row["sha256"]])
+    return out.getvalue().encode("utf-8-sig")
+
+
+def evidence_json(findings, reference=None, when=None):
+    findings = findings or {}
+    sev = findings.get("severity") or severity(findings)
+    payload = {
+        "tool": "investigator", "version": "v12.110",
+        "sealed_aden": when or aden_now_str(),
+        "target": findings.get("target") or {},
+        "reference": ({"username": reference.get("username"),
+                       "platform": reference.get("platform")}
+                      if reference else None),
+        "severity": {"score": sev["score"],
+                     "grade": sev["grade"],
+                     "category": sev["category"],
+                     "table": sev["table"]},
+        "metrics": findings.get("metrics") or {},
+        "comparison": findings.get("comparison"),
+        "evidence_rows": evidence_rows(findings, reference,
+                                       when),
+        "fingerprint_sha256": findings.get("fingerprint")
+        or evidence_fingerprint(findings),
+        "honesty": "No automatic or mass reporting; the "
+                   "account owner submits one official "
+                   "report himself.",
+    }
+    return json.dumps(payload, ensure_ascii=False,
+                      indent=2).encode("utf-8")
+
+
+def evidence_bundle(findings, reference=None, when=None):
+    """[(filename, bytes, caption)] PDF + CSV + JSON."""
+    when = when or aden_now_str()
+    pdf = evidence_pdf(findings, reference, when)
+    csv_data = evidence_csv(findings, reference, when)
+    json_data = evidence_json(findings, reference, when)
+    return [
+        ("violation-evidence.pdf", pdf,
+         "🕵️ ملف أدلة المخالفة — ملخص قضية وجدول أدلة "
+         "وبصمات SHA256 وختم عدن"),
+        ("violation-evidence.csv", csv_data,
+         "🕵️ جدول الأدلة المقاسة CSV — كل صف ببصمته"),
+        ("violation-evidence.json", json_data,
+         "🕵️ بيانات القضية والأدلة JSON ببصمة الفحص"),
+    ]
+
+
 def _evidence_lines(findings, reference=None, when=None):
-    when = when or datetime.now(timezone.utc).strftime(
-        "%Y-%m-%d %H:%M UTC")
+    when = when or aden_now_str()
     target = findings.get("target") or {}
     sev = findings.get("severity") or severity(findings)
     cat = CATEGORIES[sev["category"]]
     ua = findings.get("username_analysis") or \
         username_analysis(target.get("username"))
+    rows = evidence_rows(findings, reference, when)
     lines = [
-        "ملف أدلة — محقق المخالفات",
+        "ملف أدلة — محقق المخالفات v12.110",
+        "== ملخص القضية ==",
         f"الحساب المرصود: @{target.get('username', '')} "
         f"({target.get('platform', '')})",
         f"الرابط: {target.get('url', '')}",
-        f"تاريخ الرصد: {when}",
+        f"ختم الرصد: {when}",
         _source_line(findings),
         f"درجة خطورة المخالفة: {sev['score']}/100 — "
         f"{sev['grade']}",
         f"التصنيف: {cat['ar']}",
         f"السياسة: {cat['policy_ar']}",
+        f"صفوف أدلة مقاسة في الجدول: {len(rows)}",
         "",
-        "أعداد مقاسة:",
+        "== جدول الأدلة المقاسة (كل صف ببصمته) ==",
     ]
+    for row in rows:
+        lines.append(
+            f"{row['id']}. [{row['category']}] {row['item']}: "
+            f"{row['measured']} | المصدر: {row['source']} | "
+            f"SHA256: {row['sha256'][:16]}…")
+    lines += ["", "== أعداد مقاسة =="]
     lines += [f"- {s}" for s in _metrics_summary(findings)]
-    lines += ["", "تحليل اسم المستخدم:"]
+    lines += ["", "== تحليل اسم المستخدم =="]
     lines += _username_lines(ua)
-    lines += ["", "جدول الدرجة المعلن (مساهمة كل كاشف من سقفه):"]
+    lines += ["", "== جدول الدرجة المعلن =="]
     for row in sev["table"]:
         lines.append(
             f"• {CATEGORIES[row['key']]['ar']}: "
             f"{row['earned']}/{row['cap']} "
             f"(درجة الكاشف {row['raw']}/100 · إشارات "
             f"{row.get('signals', 0)})")
-    lines += ["", "قياسات كل كاشف:"]
+    comp = findings.get("comparison")
+    if comp:
+        lines += ["", "== مقارنة المخالف بحساب صاحب القضية ==",
+                  f"حسابك: @{comp['reference_username']} "
+                  f"({comp['reference_platform']}) · درجة "
+                  f"التطابق {comp['match_score']}/100"]
+        lines += comp["lines"]
+    lines += ["", "== قياسات كل كاشف =="]
     for key, det in (findings.get("detectors") or {}).items():
         lines.append(f"[{CATEGORIES[key]['ar']}] "
                      f"{det.get('score', 0)}/100")
         lines += [f"- {s}" for s in det.get("metrics") or []]
-    lines += ["", "الإشارات المرصودة:"]
+    lines += ["", "== الإشارات المرصودة =="]
     signals = _signal_lines(findings)
     lines += [f"- {s}" for s in signals] or \
         ["- إشارات مخالفة مقاسة: 0 في هذا الفحص."]
+    routes = official_routes(target.get("platform"),
+                             sev["category"])
+    lines += ["", "== روابط الإبلاغ الرسمية =="]
+    lines += [f"- {r['label']}: {r['url']}"
+              for r in routes["routes"]]
+    lines += [f"{i}. {step}" for i, step in
+              enumerate(routes["steps"], 1)]
+    ar, en = report_texts(findings, reference, when)
+    lines += ["", "== نص الإبلاغ الجاهز =="]
+    if ar:
+        lines += ["— العربية —", ar, "", "— English —", en]
+    else:
+        lines.append(
+            f"لا نص بلاغ: إشارات مقاسة "
+            f"{sev.get('signals_total', 0)} ودرجة "
+            f"{sev['score']}/100 لا تكفي لبلاغ صادق.")
     if reference and reference.get("username"):
-        lines += ["", f"الحساب المرجعي للطالب: "
+        lines += ["", f"الحساب المرجعي لصاحب القضية: "
                       f"@{reference['username']}"]
     lines += ["", "بصمة SHA256 لبيانات الفحص:",
               evidence_fingerprint(findings, when or ""),
               "",
               "حدّ صادق: هذا الملف توثيق رصد عام، لا قرار "
-              "منصة. البلاغ الرسمي يرسله الطالب بنفسه من "
-              "حسابه، والمنصة وحدها تقرر الإجراء."]
+              "منصة. البلاغ الرسمي الواحد يرسله صاحب الحساب "
+              "بنفسه، والمنصة وحدها تقرر الإجراء. لا بلاغ "
+              "آلي ولا جماعي."]
     return lines
 
 
@@ -1573,8 +1868,9 @@ def _detector_card(title, det, findings):
              f"الحساب: @{target.get('username', '')} "
              f"({target.get('platform', '')}) · "
              f"{target.get('url', '')}",
-             f"الدرجة المحسوبة: {det['score']}/100 · إشارات "
-             f"مقاسة: {len(det.get('signals') or [])}",
+             f"📏 مقاس: الدرجة المحسوبة {det['score']}/100 · "
+             f"إشارات مقاسة {len(det.get('signals') or [])} · "
+             f"بنود قياس {len(det.get('metrics') or [])}",
              "قياسات فعلية:"]
     lines += [f"• {s}" for s in det.get("metrics") or []]
     if det.get("signals"):
@@ -1583,6 +1879,13 @@ def _detector_card(title, det, findings):
     else:
         lines.append("إشارات مخالفة في هذا الكاشف: 0 — "
                      "الدرجة والأعداد أعلاه هي النتيجة المقاسة.")
+    comp = findings.get("comparison")
+    if comp and "الانتحال" in title:
+        lines.append(
+            f"مقارنة رابطين — حسابك "
+            f"@{comp['reference_username']}: درجة التطابق "
+            f"{comp['match_score']}/100")
+        lines += comp["lines"]
     lines.append(_source_line(findings))
     return "\n".join(lines) + _FOOTER
 
@@ -1620,6 +1923,8 @@ def tool_card(tool_no, ctx):
     if tool_no == 6:
         lines = [f"🕵️ 6. درجة خطورة المخالفة: "
                  f"{sev['score']}/100",
+                 f"📏 مقاس: {sev['score']}/100 من جدول بنود "
+                 f"معلن · إشارات {sev.get('signals_total', 0)}",
                  sev["grade"],
                  f"الحساب: @{target.get('username', '')} · "
                  f"{target.get('url', '')}",
@@ -1640,28 +1945,36 @@ def tool_card(tool_no, ctx):
         return {"card": "\n".join(lines) + _FOOTER}
 
     if tool_no == 7:
-        pdf = evidence_pdf(findings, reference, when)
-        card = ("🕵️ 7. ملف أدلة PDF\n"
+        when7 = when or aden_now_str()
+        docs = evidence_bundle(findings, reference, when7)
+        rows = evidence_rows(findings, reference, when7)
+        card = ("🕵️ 7. حزمة أدلة PDF+CSV+JSON\n"
                 f"الحساب: @{target.get('username', '')} · "
                 f"{target.get('url', '')}\n"
-                f"الدرجة: {sev['score']}/100 — "
-                f"{CATEGORIES[sev['category']]['ar']} · "
-                f"إشارات {sev.get('signals_total', 0)}\n"
+                f"📏 مقاس: صفوف أدلة {len(rows)} · ملفات "
+                f"مولدة {len(docs)} · درجة {sev['score']}/100 "
+                f"· إشارات {sev.get('signals_total', 0)}\n"
+                f"ختم الرصد: {when7}\n"
                 + "\n".join(f"• {s}" for s in
                             _metrics_summary(findings))
                 + f"\nبصمة SHA256 لبيانات الفحص: {fp}\n"
-                f"حجم الملف المولّد: {len(pdf)} بايت\n"
-                + _source_line(findings)
-                + "\nأُرسل الملف كمستند — احفظه مع لقطاتك.")
+                + "\n".join(
+                    f"• {name}: {len(data)} بايت · SHA256 "
+                    f"{hashlib.sha256(data).hexdigest()[:16]}…"
+                    for name, data, _cap in docs)
+                + "\n" + _source_line(findings)
+                + "\nأُرسلت الحزمة كمستندات — احفظها مع "
+                  "لقطاتك، والبلاغ الرسمي الواحد بيدك.")
         return {"card": card + _FOOTER,
-                "document": ("violation-evidence.pdf", pdf,
-                             "🕵️ ملف أدلة المخالفة ببصمة "
-                             "SHA256")}
+                "document": docs[0], "documents": docs}
 
     if tool_no == 8:
         ar, en = report_texts(findings, reference, when)
         if not ar:
             lines = ["🕵️ 8. نص الإبلاغ",
+                     f"📏 مقاس: درجة {sev['score']}/100 · "
+                     f"إشارات {sev.get('signals_total', 0)} · "
+                     "نص بلاغ مولّد: 0",
                      f"الحساب: @{target.get('username', '')} · "
                      f"{target.get('url', '')}",
                      f"درجة الخطورة المحسوبة: {sev['score']}/100"
@@ -1681,7 +1994,8 @@ def tool_card(tool_no, ctx):
                 _source_line(findings)]
             return {"card": "\n".join(lines) + _FOOTER}
         return {"card": "🕵️ 8. نص إبلاغ جاهز للنسخ\n"
-                        f"الدرجة: {sev['score']}/100 · إشارات "
+                        f"📏 مقاس: نصان مولّدان (عربي/إنجليزي) · "
+                        f"الدرجة {sev['score']}/100 · إشارات "
                         f"{sev.get('signals_total', 0)}\n\n"
                         "— العربية —\n" + ar +
                         "\n\n— English —\n" + en + "\n"
@@ -1691,6 +2005,10 @@ def tool_card(tool_no, ctx):
         routes = official_routes(target.get("platform"),
                                  sev["category"])
         lines = ["🕵️ 9. روابط الإبلاغ الرسمية وخطواتها",
+                 f"📏 مقاس: روابط رسمية "
+                 f"{len(routes['routes'])} · خطوات "
+                 f"{len(routes['steps'])} · درجة "
+                 f"{sev['score']}/100",
                  f"الحساب: @{target.get('username', '')} · "
                  f"{target.get('url', '')}",
                  f"التصنيف: {CATEGORIES[sev['category']]['ar']}"
@@ -1716,6 +2034,9 @@ def tool_card(tool_no, ctx):
                             for c in cases
                             if isinstance(c, dict))
         lines = ["🕵️ 10. متابع قضايا الإبلاغ",
+                 f"📏 مقاس: قضايا مسجلة {len(cases)} · "
+                 f"حالات مميزة {len(by_status)} · درجة الفحص "
+                 f"الحالي {sev['score']}/100",
                  f"قضايا مسجلة: {len(cases)}"
                  + (" · " + " · ".join(
                      f"{_STATUS_AR.get(k, k)}: {v}"
@@ -1734,13 +2055,15 @@ def tool_card(tool_no, ctx):
                 f"{CATEGORIES.get(case.get('category') or 'none', CATEGORIES['none'])['ar']} — "
                 f"الدرجة {case.get('score', 0)}/100 — "
                 f"{_STATUS_AR.get(case.get('status'), case.get('status', ''))}")
+            reminder = case_reminder(
+                case, now_ts=ctx.get("now_ts"))
+            lines.append(
+                f"  ↳ عمر آخر تحديث {reminder['age_days']} "
+                f"يومًا · إعادة قياس مستحقة: "
+                f"{1 if reminder['remeasure_due'] else 0} — "
+                f"{reminder['text']}")
             if case.get("status") == "rejected":
                 lines.append(appeal_text(case))
-            elif case.get("status") in ("submitted",
-                                        "under_review"):
-                lines.append("⏰ تذكير متابعة: إن مرّت 7 أيام "
-                             "بلا رد، حدّث الحالة هنا وجهّز "
-                             "اعتراضك بالأدلة نفسها.")
         lines.append(f"بصمة SHA256 لبيانات الفحص الحالي: {fp}")
         lines.append(_source_line(findings))
         return {"card": "\n".join(lines) + _FOOTER}
