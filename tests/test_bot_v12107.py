@@ -264,7 +264,7 @@ class InvestigatorBotGlue(unittest.TestCase):
         return "\n".join(t for _c, t, _k in self.sent)
 
     def test_version_catalog_menu_docker(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.111")
+        self.assertEqual(bot.BOT_VERSION, "v12.112")
         self.assertIn("(107) محقق المخالفات", bot.CATALOG_NOTE)
         self.assertIn("لا يبلّغ آليًا", bot.CATALOG_NOTE)
         labels = [t for t, _cb in _buttons(bot.MAIN_KB)]

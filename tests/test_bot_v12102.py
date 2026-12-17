@@ -924,13 +924,13 @@ class TestOwnerFlow(HandlerBase):
 class TestWiring(unittest.TestCase):
     def test_version(self):
         self.assertEqual(bot.BOT_VERSION,
-                         "v12.111")
+                         "v12.112")
 
     def test_catalog_item(self):
         self.assertIn("(103)", bot.CATALOG_NOTE)
         self.assertIn("الشبح الأسود",
                       bot.CATALOG_NOTE)
-        self.assertNotIn("(109)", bot.CATALOG_NOTE)
+        self.assertNotIn("(110)", bot.CATALOG_NOTE)
 
     def test_keyboard_button(self):
         blob = json.dumps(bot.MAIN_KB,

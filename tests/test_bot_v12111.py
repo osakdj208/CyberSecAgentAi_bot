@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Tests for bot v12.111 — investigator case auto-registration.
+"""Tests for bot v12.112 — investigator case auto-registration.
 
 Live defect (Mohamed, 2026-12-17): checking @basmatoufq_2026
 produced the evidence bundle, but card 10 said 0 registered
@@ -91,7 +91,7 @@ class CaseAutoRegistration(unittest.TestCase):
                 patch.stop()
 
     def test_version_catalog(self):
-        self.assertEqual(bot.BOT_VERSION, "v12.111")
+        self.assertEqual(bot.BOT_VERSION, "v12.112")
         self.assertIn("يسجّل قضيته مُجهَّزة فورًا",
                       bot.CATALOG_NOTE)
         self.assertIn("لا تكررها", bot.CATALOG_NOTE)
