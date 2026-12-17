@@ -29,7 +29,7 @@ RUN chmod -R a+rX /opt/nuclei-templates 2>/dev/null || true
 WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY main.py bot.py tgdeep.py downloader.py castle_archive.py castle_public.py castle_media.py castle_core.py castle2.py investigator.py observatory.py start.sh ./
+COPY main.py bot.py tgdeep.py downloader.py castle_archive.py castle_public.py castle_media.py castle_core.py castle2.py investigator.py observatory.py vuln_radar.py start.sh ./
 COPY assets ./assets
 RUN chmod +x start.sh && useradd --create-home --uid 10001 runner
 USER runner

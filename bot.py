@@ -58,7 +58,7 @@ APPROVAL_TTL_HOURS = 24          # same as the web workflow
 PERMIT_TTL_MS = 5 * 60 * 1000    # permit is minted at scan time, short-lived
 BOT_MODE = os.environ.get("BOT_MODE", "poll").strip().lower()
 WEBHOOK_BASE = os.environ.get("WEBHOOK_BASE", "").rstrip("/")
-BOT_VERSION = "v12.111"
+BOT_VERSION = "v12.112"
 
 CATALOG_NOTE = (
     "الموصّلات الجاهزة فعلياً: (1) فحص IP: Nmap محدود + استخبارات IP سلبية، "
@@ -2426,6 +2426,18 @@ CATALOG_NOTE = (
     "حالة ويلغي أي انتظار، وملف إثراء اختياري يُقبل دائمًا "
     "ويُدمج ولا يُرفض. لا أسئلة ولا كلمة مرور/كوكيز/كود أبدًا. "
     "مفتاح إيقاف OBSERVATORY_ENABLED. "
+    "(109) رادار الثغرات /vulnradar — قسم مستقل يسحب "
+    "الثغرات الحقيقية المستغلة فعليًا من كتالوج CISA KEV "
+    "الرسمي بلا مفاتيح، مع إثراء NVD العام عند إجابته: "
+    "اليوم والأسبوع والأخطر الآن بحرارة معلنة القاعدة، "
+    "وتصنيفات تواصل/هواتف/متصفحات/خوادم/شبكات/VPN/مكتبي، "
+    "وبحث برقم CVE، ودرس 100 أمر خطر بأشكال مقصوصة "
+    "للتعرّف والابتعاد، وتنبيه يومي باشتراك صريح. كل "
+    "بطاقة تفاصيل دفاعية كاملة: آلية ومتأثر وإصدارات "
+    "واستغلال فعلي وعلامات اكتشاف وتصحيح خطوة بخطوة، "
+    "بسطر «📏 مقاس» ومصدر وتاريخ، وحجب/صمت موثق لا "
+    "اختلاق. حد ثابت: لا كود استغلال عامل ولا أوامر "
+    "هجوم كاملة. مفتاح إيقاف VULN_RADAR_ENABLED. "
     "هذا البوت يعرض الجاهز فقط بصدق."
 )
 
@@ -2693,6 +2705,10 @@ _PG_DDL = (
            id TEXT PRIMARY KEY, user_id BIGINT,
            account_key TEXT, platform TEXT,
            username_masked TEXT, metrics TEXT,
+           ts DOUBLE PRECISION)""",
+    """CREATE TABLE IF NOT EXISTS vuln_radar_subs(
+           user_id BIGINT PRIMARY KEY, chat_id BIGINT,
+           enabled INTEGER DEFAULT 0, last_sent TEXT,
            ts DOUBLE PRECISION)""",
     """CREATE TABLE IF NOT EXISTS bot_meta(
            key TEXT PRIMARY KEY, value TEXT)""",
@@ -3177,6 +3193,12 @@ def _db_sqlite():
                id TEXT PRIMARY KEY, user_id INTEGER,
                account_key TEXT, platform TEXT,
                username_masked TEXT, metrics TEXT,
+               ts REAL)"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS vuln_radar_subs(
+               user_id INTEGER PRIMARY KEY, chat_id INTEGER,
+               enabled INTEGER DEFAULT 0, last_sent TEXT,
                ts REAL)"""
     )
     _migrate_training_progress(conn)
@@ -4364,6 +4386,7 @@ MAIN_KB = kb([
     [("🏰 قلعة حماية البيانات", "castle2_card")],
     [("🕵️ محقق المخالفات", "investigator_card")],
     [("🌐 مرصد الحساب العام", "observatory_card")],
+    [("🚨 رادار الثغرات", "vuln_radar_card")],
     [("👻 عائلة الظل والشبح", "ghost_family")],
     [("🔴 الشبح الأحمر", "redghost_family")],
     [("🖤 الشبح الأسود", "blackghost_family")],
@@ -8438,6 +8461,279 @@ def observatory_callback(chat_id, user_id, data):
         observatory_run_tool(chat_id, user_id, int(parts[2]))
     else:
         observatory_home(chat_id, user_id)
+    return True
+
+
+
+
+# ---------------------------------------------------------------- vuln radar
+# 🚨 رادار الثغرات (bot v12.112): real vulnerabilities pulled
+# live from official public sources with no keys — CISA KEV
+# (confirmed exploited) enriched by public NVD when it answers.
+# Separate section, stronger sibling of «🧬 ثغرات معروفة»
+# (that matches a site's versions; this measures the landscape:
+# today/week/hottest/categories + 100 dangerous-command lesson
+# with truncated shapes). Full defensive detail only; no
+# working exploit code ever. Kill switch: VULN_RADAR_ENABLED=0.
+try:
+    import vuln_radar as _vr
+except Exception:  # section unavailable, bot unaffected
+    _vr = None
+
+_VR_LAZY_LOCK = threading.Lock()
+_VR_LAZY_RUNNING = {"on": False}
+_VR_LAZY_LAST = {"at": 0.0}
+
+
+def _vr_enabled():
+    return os.environ.get("VULN_RADAR_ENABLED", "1").strip() != "0"
+
+
+def _vr_unavailable():
+    if _vr is None:
+        return ("🚨 قسم رادار الثغرات غير متاح في هذه النسخة "
+                "(وحدة مفقودة) — بقية الأدوات تعمل طبيعيًا.")
+    if not _vr_enabled():
+        return ("🚨 قسم رادار الثغرات موقوف حاليًا بمفتاح "
+                "الإيقاف (VULN_RADAR_ENABLED=0) — بقية "
+                "الأدوات تعمل طبيعيًا.")
+    return None
+
+
+def _vr_kb(rows):
+    rows = list(rows) + [[("🚨 الرادار", "vr:home"),
+                          ("🏠 القائمة", "main_menu")]]
+    return kb(rows)
+
+
+def _vr_sub_state(user_id):
+    try:
+        with db() as conn:
+            row = conn.execute(
+                "SELECT enabled FROM vuln_radar_subs "
+                "WHERE user_id=?", (user_id,)).fetchone()
+        return bool(row and row["enabled"])
+    except Exception:
+        return False
+
+
+def vuln_radar_home(chat_id, user_id):
+    unavailable = _vr_unavailable()
+    if unavailable:
+        send(chat_id, unavailable, MAIN_KB)
+        return
+    STATE.pop(chat_id, None)
+    kev = _vr.fetch_kev()
+    rows = [
+        [("🗓️ ثغرات اليوم", "vr:today"),
+         ("📅 ثغرات الأسبوع", "vr:week")],
+        [("🔥 الأخطر الآن", "vr:hot"),
+         ("🗂️ حسب التصنيف", "vr:cats")],
+        [("🚨 درس 100 أمر خطر", "vr:lesson"),
+         ("🔎 بحث برقم CVE", "vr:search")],
+    ]
+    if _vr_sub_state(user_id):
+        rows.append([("🔕 إيقاف التنبيه اليومي", "vr:unsub")])
+    else:
+        rows.append([("🔔 تنبيه يومي بأخطر جديد", "vr:sub")])
+    send(chat_id, _vr.home_card(kev), _vr_kb(rows))
+
+
+def _vr_list(chat_id, user_id, mode, category=None):
+    kev = _vr.fetch_kev()
+    if not kev.get("ok"):
+        send(chat_id, _vr.home_card(kev), _vr_kb([]))
+        return
+    titles = {"today": "ثغرات اليوم — أُضيفت اليوم لكتالوج "
+                       "المستغلة فعليًا",
+              "week": "ثغرات الأسبوع — آخر 7 أيام",
+              "hot": "الأخطر الآن — بحرارة معلنة القاعدة "
+                     "(فدية 40 + مهلة 30 + حداثة 30)",
+              "category": "تصنيف: " + dict(
+                  _vr.CATEGORIES).get(category, category or "")}
+    rows, total = _vr.filter_entries(
+        kev["entries"], mode, category=category, limit=10)
+    buttons = []
+    for i in range(0, len(rows), 2):
+        buttons.append([
+            (f"{j + 1}. {rows[j]['cveID']}",
+             f"vr:cve:{rows[j]['cveID']}")
+            for j in range(i, min(i + 2, len(rows)))])
+    send_long(chat_id,
+              _vr.list_card(titles.get(mode, mode), rows,
+                            total, kev),
+              _vr_kb(buttons))
+
+
+def _vr_detail(chat_id, user_id, cve_id):
+    kev = _vr.fetch_kev()
+    entry = _vr.find_entry(kev.get("entries"), cve_id) \
+        if kev.get("ok") else None
+    nvd = _vr.nvd_lookup(cve_id)
+    if entry is None and nvd.get("ok"):
+        entry = {
+            "cveID": cve_id, "vendorProject": "NVD",
+            "product": "غير مدرجة في KEV",
+            "vulnerabilityName": cve_id,
+            "shortDescription": nvd.get("description") or "",
+            "dateAdded": "—", "dueDate": "—",
+            "knownRansomwareCampaignUse": "Unknown",
+            "requiredAction": "طبّق تحديث الشركة المصحح "
+                              "وراجع مرجع NVD.",
+            "notes": "", "cwes": [],
+        }
+        card = _vr.detail_card(entry, nvd)
+        card = card.replace(
+            "مستغلة فعليًا (KEV)",
+            "غير مدرجة في KEV — لا تأكيد استغلال فعلي")
+        send_long(chat_id, card, _vr_kb([]))
+        return
+    if entry is None:
+        send(chat_id,
+             f"🚨 {cve_id}: غير موجودة في كتالوج KEV، وNVD "
+             f"لم يجب أو لا يعرفها ({nvd.get('error')}) — "
+             "صفر مقاس من المصدرين، لا أختلق بطاقة.\n"
+             + _vr.WARNING, _vr_kb([]))
+        return
+    send_long(chat_id, _vr.detail_card(entry, nvd), _vr_kb([]))
+
+
+def _vr_set_sub(chat_id, user_id, enabled):
+    try:
+        with db() as conn:
+            conn.execute(
+                "INSERT INTO vuln_radar_subs(user_id, chat_id,"
+                " enabled, last_sent, ts) VALUES(?,?,?,?,?) "
+                "ON CONFLICT(user_id) DO UPDATE SET "
+                "chat_id=excluded.chat_id, "
+                "enabled=excluded.enabled, ts=excluded.ts",
+                (user_id, chat_id, 1 if enabled else 0, "",
+                 time.time()))
+    except Exception as exc:
+        print("vuln radar sub error:", type(exc).__name__)
+        send(chat_id, "❌ تعذّر حفظ الاشتراك الآن — أعد "
+                      "المحاولة.", _vr_kb([]))
+        return
+    send(chat_id,
+         "🔔 فُعّل التنبيه اليومي: رسالة واحدة بأخطر جديد "
+         "عند إضافة ثغرات لكتالوج المستغلة، بلا إزعاج."
+         if enabled else
+         "🔕 أُوقف التنبيه اليومي لرادار الثغرات.",
+         _vr_kb([]))
+
+
+def vuln_radar_message_step(msg, chat_id, user_id, state, text):
+    cve_id = _vr.parse_cve(text) if _vr else None
+    if cve_id:
+        STATE.pop(chat_id, None)
+        _vr_detail(chat_id, user_id, cve_id)
+        return
+    send(chat_id,
+         "❌ أرسل رقم CVE بصيغته (مثال CVE-2026-151754)، "
+         "أو /vulnradar للإلغاء.", _vr_kb([]))
+
+
+def vuln_radar_callback(chat_id, user_id, data):
+    if not data.startswith("vr:"):
+        return False
+    unavailable = _vr_unavailable()
+    if unavailable:
+        send(chat_id, unavailable, MAIN_KB)
+        return True
+    parts = data.split(":")
+    action = parts[1] if len(parts) > 1 else "home"
+    if action == "home":
+        vuln_radar_home(chat_id, user_id)
+    elif action in ("today", "week", "hot"):
+        _vr_list(chat_id, user_id, action)
+    elif action == "cats":
+        rows = [[(title, f"vr:cat:{key}")]
+                for key, title in _vr.CATEGORIES]
+        send(chat_id, "🚨 اختر تصنيفًا — أحدث المستغلة "
+                      "فعليًا فيه:", _vr_kb(rows))
+    elif action == "cat" and len(parts) > 2:
+        _vr_list(chat_id, user_id, "category",
+                 category=parts[2])
+    elif action == "cve" and len(parts) > 2:
+        _vr_detail(chat_id, user_id, parts[2])
+    elif action == "lesson":
+        for card in _vr.lesson_cards():
+            send_long(chat_id, card, _vr_kb([]))
+    elif action == "search":
+        STATE[chat_id] = {"step": "vr_await_cve"}
+        send(chat_id,
+             "🔎 أرسل رقم CVE (مثال CVE-2026-151754) "
+             "فتخرج بطاقته الدفاعية الكاملة بمصدرها.",
+             _vr_kb([]))
+    elif action == "sub":
+        _vr_set_sub(chat_id, user_id, True)
+    elif action == "unsub":
+        _vr_set_sub(chat_id, user_id, False)
+    else:
+        vuln_radar_home(chat_id, user_id)
+    return True
+
+
+def _vr_daily_run():
+    """One message per subscriber per Aden day, only when
+    KEV gained entries that day. Explicit opt-in only."""
+    if _vr is None or not _vr_enabled():
+        return
+    today = _vr.datetime.now(_vr.ADEN).date()
+    kev = _vr.fetch_kev()
+    if not kev.get("ok"):
+        return
+    rows, total = _vr.filter_entries(
+        kev["entries"], "today", today=today, limit=5)
+    if not total:
+        return
+    try:
+        with db() as conn:
+            subs = conn.execute(
+                "SELECT user_id, chat_id, last_sent FROM "
+                "vuln_radar_subs WHERE enabled=1").fetchall()
+    except Exception:
+        return
+    card = ("🔔 تنبيه رادار الثغرات اليومي\n" +
+            _vr.list_card("ثغرات اليوم", rows, total, kev,
+                          today=today))
+    for sub in subs:
+        if str(sub["last_sent"] or "") == today.isoformat():
+            continue
+        send(sub["chat_id"], card, _vr_kb([]))
+        try:
+            with db() as conn:
+                conn.execute(
+                    "UPDATE vuln_radar_subs SET last_sent=? "
+                    "WHERE user_id=?",
+                    (today.isoformat(), sub["user_id"]))
+        except Exception:
+            pass
+
+
+def vuln_radar_lazy_tick(now=None):
+    """Lazy daily scheduler riding handled updates, hourly
+    check at most, background thread, never blocks."""
+    now = time.time() if now is None else now
+    if now - _VR_LAZY_LAST["at"] < 3600:
+        return False
+    _VR_LAZY_LAST["at"] = now
+    with _VR_LAZY_LOCK:
+        if _VR_LAZY_RUNNING["on"]:
+            return False
+        _VR_LAZY_RUNNING["on"] = True
+
+    def _run():
+        try:
+            _vr_daily_run()
+        except Exception as exc:
+            print("vuln radar daily error:",
+                  type(exc).__name__)
+        finally:
+            with _VR_LAZY_LOCK:
+                _VR_LAZY_RUNNING["on"] = False
+
+    threading.Thread(target=_run, daemon=True).start()
     return True
 
 
@@ -67011,6 +67307,14 @@ def handle_message(msg):
         else:
             observatory_home(chat_id, user.get("id"))
         return
+    if text.startswith("/vulnradar"):
+        arg = text[len("/vulnradar"):].strip()
+        cve_id = _vr.parse_cve(arg) if (_vr and arg) else None
+        if cve_id:
+            _vr_detail(chat_id, user.get("id"), cve_id)
+        else:
+            vuln_radar_home(chat_id, user.get("id"))
+        return
     if text.startswith("/investigate"):
         arg = text[len("/investigate"):].strip()
         if arg:
@@ -69282,6 +69586,10 @@ def handle_message(msg):
     if state and str(state.get("step", "")).startswith("obs_"):
         observatory_message_step(msg, chat_id, user.get("id"),
                                  state, text)
+        return
+    if state and str(state.get("step", "")).startswith("vr_"):
+        vuln_radar_message_step(msg, chat_id, user.get("id"),
+                                state, text)
         return
     if state and str(state.get("step", "")).startswith("inv_"):
         investigator_message_step(msg, chat_id, user.get("id"),
@@ -71889,6 +72197,10 @@ def handle_callback(cb):
         observatory_home(chat_id, user.get("id"))
     elif data.startswith("obs:"):
         observatory_callback(chat_id, user.get("id"), data)
+    elif data == "vuln_radar_card":
+        vuln_radar_home(chat_id, user.get("id"))
+    elif data.startswith("vr:"):
+        vuln_radar_callback(chat_id, user.get("id"), data)
     elif data == "investigator_card":
         investigator_home(chat_id, user.get("id"))
     elif data.startswith("inv:"):
@@ -72391,6 +72703,7 @@ def process_update(update):
     brandwatch_lazy_tick()
     ghost_radar_lazy_tick()
     black_lazy_tick()
+    vuln_radar_lazy_tick()
     if "message" in update:
         handle_message(update["message"])
     elif "callback_query" in update:
